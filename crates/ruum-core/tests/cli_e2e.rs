@@ -123,6 +123,7 @@ impl Sandbox {
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ruum"));
         cmd.env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .env("XDG_CONFIG_HOME", &self.xdg_config)
             .env("XDG_RUNTIME_DIR", &self.xdg_runtime)
             .env("TMPDIR", &self.tmp)

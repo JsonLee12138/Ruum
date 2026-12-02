@@ -92,8 +92,51 @@ fn is_windows_batch_script(program: &Path) -> bool {
         })
 }
 
+// Leave generous headroom below cmd.exe's 8,191-char command-line cap
+// after adding `cmd.exe /d /c`, the script path, flags, and quoting.
+const WINDOWS_BATCH_MAX_ARG_CHARS: usize = 5_500;
+
 fn sanitize_windows_batch_arg(arg: &str) -> String {
     arg.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
+fn compact_windows_batch_arg(arg: &str, max_chars: usize) -> String {
+    const TAIL_MARKER: &str = "OUTPUT LANGUAGE REQUIREMENT:";
+    const SEPARATOR: &str =
+        " ... (snapshot trimmed for Windows batch limit) ... ";
+
+    let sanitized = sanitize_windows_batch_arg(arg);
+    let total_chars = sanitized.chars().count();
+    if total_chars <= max_chars {
+        return sanitized;
+    }
+
+    let sep_chars = SEPARATOR.chars().count();
+    let Some(available) = max_chars.checked_sub(sep_chars) else {
+        return sanitized.chars().take(max_chars).collect();
+    };
+    if available < 16 {
+        return sanitized.chars().take(max_chars).collect();
+    }
+
+    let max_tail = available / 2;
+    let tail: String = sanitized
+        .rfind(TAIL_MARKER)
+        .and_then(|idx| {
+            let candidate = &sanitized[idx..];
+            (candidate.chars().count() <= max_tail)
+                .then(|| candidate.to_owned())
+        })
+        .unwrap_or_else(|| {
+            let fallback_len = (available / 4).min(max_tail);
+            let skip = total_chars.saturating_sub(fallback_len);
+            sanitized.chars().skip(skip).collect()
+        });
+
+    let tail_chars = tail.chars().count();
+    let head_budget = available.saturating_sub(tail_chars);
+    let head: String = sanitized.chars().take(head_budget).collect();
+    format!("{head}{SEPARATOR}{tail}")
 }
 
 fn extract_npm_shim_script_path(
@@ -226,7 +269,12 @@ fn run_command_with_timeout_and_cancel(
                     program.to_path_buf(),
                     args.iter()
                         .copied()
-                        .map(sanitize_windows_batch_arg)
+                        .map(|arg| {
+                            compact_windows_batch_arg(
+                                arg,
+                                WINDOWS_BATCH_MAX_ARG_CHARS,
+                            )
+                        })
                         .collect(),
                 )
             }
@@ -1968,5 +2016,62 @@ mod tests {
             "stdout: {}",
             output.stdout
         );
+    }
+
+    #[test]
+    fn compact_windows_batch_arg_preserves_short_and_compacts_long() {
+        let short = "line1\r\nline2\nshort";
+        assert_eq!(compact_windows_batch_arg(short, 500), "line1 line2 short");
+
+        let filler = "文档/缓存 ".repeat(2_000);
+        let tail = "OUTPUT LANGUAGE REQUIREMENT: Reply in 中文\nJSON: {}";
+        let long_prompt = format!("HEADER_START\n{filler}\n{tail}");
+        let compacted = compact_windows_batch_arg(&long_prompt, 5_500);
+        assert!(
+            compacted.chars().count() <= 5_500,
+            "compacted len: {}",
+            compacted.chars().count()
+        );
+        assert!(compacted.starts_with("HEADER_START "));
+        assert!(compacted.contains("OUTPUT LANGUAGE REQUIREMENT:"));
+        assert!(compacted.contains("JSON: {}"));
+        assert!(!compacted.contains('\n'));
+        assert!(!compacted.contains('\r'));
+
+        let no_marker = "x".repeat(500);
+        let fallback = compact_windows_batch_arg(&no_marker, 120);
+        assert!(fallback.chars().count() <= 120);
+        assert!(fallback.contains("trimmed for Windows batch limit"));
+
+        assert_eq!(
+            compact_windows_batch_arg(&no_marker, 10).chars().count(),
+            10
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_real_cmd_executes_with_long_prompt_within_cmd_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("invoked.txt");
+        let cmd_path = temp.path().join("long-prompt.cmd");
+        fs::write(
+            &cmd_path,
+            format!(
+                "@echo off\r\necho ok> \"{}\"\r\necho {{\"proposals\":[]}}\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+
+        let body = "A".repeat(12_000);
+        let prompt = format!(
+            "HEADER\n{body}\nOUTPUT LANGUAGE REQUIREMENT: English\nSCHEMA"
+        );
+        let output = DefaultCommandRunner
+            .run(&cmd_path, &[&prompt], &[])
+            .unwrap();
+        assert!(output.success(), "stderr: {}", output.stderr);
+        assert!(marker.exists(), "batch script should execute");
     }
 }

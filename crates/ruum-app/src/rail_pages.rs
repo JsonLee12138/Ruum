@@ -2753,7 +2753,7 @@ fn ai_settings_section(
             Some(known) => known,
             None => app.cred_store.as_ref().is_some_and(
                 ruum_core::credentials::LazyCredentialStore::has_encrypted_file,
-            ) || ruum_core::ai_cli::env_api_key_present(),
+            ) || ruum_core::ai::env_api_key_present(),
         };
         let key_hint = if has_saved_hint {
             crate::i18n::pages::api_key_keep_hint(locale)
@@ -3282,7 +3282,7 @@ fn cloud_entitlement_status_row(
 }
 
 const fn speed_result_color(
-    res: &ruum_core::ai_cli::ModelSpeedResult,
+    res: &ruum_core::ai::ModelSpeedResult,
     theme: &gpui_omarchy::Theme,
 ) -> Hsla {
     if !res.ok || res.elapsed_ms >= 4_000 {
@@ -6961,7 +6961,7 @@ pub fn update_modal(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
                             )),
                     ),
             );
-            let active_scan = app.scan.is_some() || app.remote_scan.is_some();
+            let active_scan = app.is_scanning_any();
             let marks_count = app.marks.len();
             if active_scan || marks_count > 0 {
                 let mut warn_box = div()

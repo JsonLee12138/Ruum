@@ -882,12 +882,16 @@ async fn cloud_agent_consumes_sse_stages_tool_calls_and_survives_past_single_chu
 #[tokio::test]
 async fn cloud_agent_sse_rejects_premature_eof_midstream_error_idle_stall_and_never_retries_504()
  {
-    // 1. Premature EOF (no [DONE] and no finish_reason) fails cleanly without retry.
-    let eof_server = start_mock_server(vec![MockReply::sse(vec![(
-        Duration::ZERO,
-        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half\"}}]}\n\n"
-            .to_owned(),
-    )])]);
+    // 1. Premature EOF (no [DONE] and no finish_reason) fails cleanly without retry
+    //    and preserves response `x-trace-id`.
+    let eof_server = start_mock_server(vec![
+        MockReply::sse(vec![(
+            Duration::ZERO,
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half\"}}]}\n\n"
+                .to_owned(),
+        )])
+        .with_header("X-Trace-Id", "tr-premature-eof"),
+    ]);
     let provider = Arc::new(StubTokenProvider::new("jwt-valid", "jwt-new"));
     let eof_cfg = RuumCloudConfig::new(
         &eof_server.base_url,
@@ -901,7 +905,13 @@ async fn cloud_agent_sse_rejects_premature_eof_midstream_error_idle_stall_and_ne
         .await
         .expect_err("premature EOF must error");
     assert_eq!(eof_server.recorded().len(), 1);
-    assert!(matches!(eof_err, AdkClientError::CloudGateway { .. }));
+    assert!(matches!(
+        eof_err,
+        AdkClientError::CloudGateway {
+            ref trace_id,
+            ..
+        } if trace_id.as_deref() == Some("tr-premature-eof")
+    ));
 
     // 2. Mid-stream data: {"error": ...} fails immediately without retry.
     let mid_err_server = start_mock_server(vec![MockReply::sse(vec![(

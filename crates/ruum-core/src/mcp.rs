@@ -4,10 +4,13 @@
 //! findings, Git checkout safety checks, and removal guard planning without
 //! initializing GPUI or opening any window.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, Read as _, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustc_hash::FxHashMap;
@@ -33,7 +36,11 @@ use crate::removal::{
     Blocked, Plan, RemovalEvent, RemovalMode, Target, TrashBackend,
     detect_trash_backend, normalize, plan_for_mode, plan_remote, spawn,
 };
-use crate::scan::{ScanOptions, scan};
+use crate::scan::{ScanHandle, ScanOptions, scan};
+use crate::scan_cache::{
+    EXTERNAL_SCAN_CANCELLED, LocalScanCoordinator, SCAN_CACHE_TTL,
+    normalize_local_cache_key,
+};
 use crate::size::human_bytes;
 use crate::space::{SpaceInfo, space_info, volume_root_for, volumes};
 use crate::ssh_session::{SshAuthMaterial, SshEndpoint, SshSession};
@@ -64,6 +71,7 @@ pub struct CachedScan {
     pub identity: Option<HostIdentity>,
     pub options: ScanOptions,
     pub scan_count: usize,
+    pub captured_at: Instant,
 }
 
 impl CachedScan {
@@ -256,6 +264,8 @@ impl RemoteTarget {
 /// Stateful MCP session server holding the scan cache and OS auth adapter.
 pub struct McpServer {
     cache: FxHashMap<(Option<String>, PathBuf), CachedScan>,
+    cache_ttl: Duration,
+    local_coordinator: Option<Arc<LocalScanCoordinator>>,
     auth: Box<dyn AuthAdapter>,
     confirm: Box<dyn CleanupConfirmAdapter>,
     remote_confirm: Box<dyn RemoteConnectConfirmAdapter>,
@@ -271,6 +281,7 @@ impl fmt::Debug for McpServer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("McpServer")
             .field("cached_roots", &self.cache.len())
+            .field("has_local_coordinator", &self.local_coordinator.is_some())
             .field("auth_os", &self.auth.os_kind())
             .field("confirm", &self.confirm)
             .field("remote_confirm", &self.remote_confirm)
@@ -301,6 +312,8 @@ impl McpServer {
     ) -> Self {
         Self {
             cache: FxHashMap::default(),
+            cache_ttl: SCAN_CACHE_TTL,
+            local_coordinator: None,
             auth,
             confirm,
             remote_confirm: Box::new(GuiRemoteConnectConfirm::new()),
@@ -311,6 +324,25 @@ impl McpServer {
             lease_ttl_override: None,
             read_only: false,
         }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    const fn with_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.cache_ttl = ttl;
+        self
+    }
+
+    /// Attach a shared [`LocalScanCoordinator`] so MCP local scans reuse 60s
+    /// snapshots (including clean ancestor slices) and coalesce onto running
+    /// GUI/AI scans.
+    #[must_use]
+    pub fn with_local_coordinator(
+        mut self,
+        coord: Arc<LocalScanCoordinator>,
+    ) -> Self {
+        self.local_coordinator = Some(coord);
+        self
     }
 
     /// Attach default local `StorageDb` and `LazyCredentialStore` without
@@ -448,8 +480,48 @@ impl McpServer {
             identity: crate::identity::HostIdentity::current(),
             options: ScanOptions::default(),
             scan_count: 1,
+            captured_at: Instant::now(),
         };
         self.cache.insert((None, root_norm), entry);
+    }
+
+    /// Return a fresh (within 60s TTL) local [`Node`] tree for `root` from
+    /// either the session cache or the attached shared [`LocalScanCoordinator`]
+    /// (including clean ancestor subtree slices).
+    #[must_use]
+    pub(crate) fn cached_local_tree(&self, root: &Path) -> Option<Node> {
+        self.fresh_local_tree(root).map(Cow::into_owned)
+    }
+
+    fn fresh_local_tree(&self, root: &Path) -> Option<Cow<'_, Node>> {
+        let root_norm = if root.is_absolute() {
+            normalize(root)
+        } else if let Ok(cwd) = std::env::current_dir() {
+            normalize(&cwd.join(root))
+        } else {
+            normalize(root)
+        };
+        if let Some(existing) = self.cache.get(&(None, root_norm.clone()))
+            && existing.captured_at.elapsed() <= self.cache_ttl
+            && existing.options.is_default_cache_compatible()
+        {
+            return Some(Cow::Borrowed(&existing.tree));
+        }
+        let canon = normalize_local_cache_key(&root_norm);
+        if canon != root_norm
+            && let Some(existing) = self.cache.get(&(None, canon.clone()))
+            && existing.captured_at.elapsed() <= self.cache_ttl
+            && existing.options.is_default_cache_compatible()
+        {
+            return Some(Cow::Borrowed(&existing.tree));
+        }
+        if let Some(coord) = &self.local_coordinator
+            && let Some(tree) =
+                coord.get_fresh_or_ancestor_with_ttl(&canon, self.cache_ttl)
+        {
+            return Some(Cow::Owned((*tree).clone()));
+        }
+        None
     }
 
     /// Execute one of the 6 local read-only MCP tools in-process, rejecting
@@ -500,6 +572,11 @@ impl McpServer {
             };
             !(root_norm.starts_with(&norm) || norm.starts_with(&root_norm))
         });
+        if ssh_host.is_none()
+            && let Some(coord) = &self.local_coordinator
+        {
+            coord.invalidate_all();
+        }
     }
 
     /// Serve newline-delimited JSON-RPC 2.0 messages until `reader` hits EOF.
@@ -1149,12 +1226,13 @@ impl McpServer {
             }));
         }
         let root_path = resolve_local_path(root_str)?;
-        let cached_tree =
-            self.cache.get(&(None, root_path.clone())).map(|c| &c.tree);
-        let targets =
-            build_targets(&raw_targets, &root_path, cached_tree, false);
-        let local_plan =
-            plan_for_mode(&targets, &root_path, RemovalMode::Permanent);
+        let cached_tree = self.fresh_local_tree(&root_path);
+        let (_targets, local_plan) = plan_local_targets_guarded(
+            &raw_targets,
+            &root_path,
+            cached_tree.as_deref(),
+            RemovalMode::Permanent,
+        );
         let backend = detect_trash_backend();
         let trash_available = !matches!(backend, TrashBackend::Unavailable);
         let has_trash_target = trash_available
@@ -1201,12 +1279,13 @@ impl McpServer {
         }
 
         let root_path = resolve_local_path(root_str)?;
-        let cached_tree =
-            self.cache.get(&(None, root_path.clone())).map(|c| &c.tree);
-        let targets =
-            build_targets(&raw_targets, &root_path, cached_tree, false);
-        let local_plan =
-            plan_for_mode(&targets, &root_path, RemovalMode::Trash);
+        let cached_tree = self.fresh_local_tree(&root_path);
+        let (targets, local_plan) = plan_local_targets_guarded(
+            &raw_targets,
+            &root_path,
+            cached_tree.as_deref(),
+            RemovalMode::Trash,
+        );
         if local_plan.targets.is_empty() || !local_plan.blocked.is_empty() {
             return Err(format_plan_rejection(
                 "trash_paths",
@@ -1326,12 +1405,13 @@ impl McpServer {
         let raw_targets = required_string_array(args, "targets")?;
         let caller_reason = args.get("reason").and_then(Value::as_str);
         let root_path = resolve_local_path(root_str)?;
-        let cached_tree =
-            self.cache.get(&(None, root_path.clone())).map(|c| &c.tree);
-        let targets =
-            build_targets(&raw_targets, &root_path, cached_tree, false);
-        let local_plan =
-            plan_for_mode(&targets, &root_path, RemovalMode::Permanent);
+        let cached_tree = self.fresh_local_tree(&root_path);
+        let (targets, local_plan) = plan_local_targets_guarded(
+            &raw_targets,
+            &root_path,
+            cached_tree.as_deref(),
+            RemovalMode::Permanent,
+        );
         if local_plan.targets.is_empty() || !local_plan.blocked.is_empty() {
             return Err(format_plan_rejection(
                 "delete_permanently",
@@ -1456,7 +1536,9 @@ impl McpServer {
         };
         let cache_host = remote.map(|t| t.cache_key().to_owned());
         let key = (cache_host, candidate_root.clone());
-        if self.cache.contains_key(&key) {
+        if let Some(existing) = self.cache.get(&key)
+            && existing.captured_at.elapsed() <= self.cache_ttl
+        {
             return Ok((candidate_root, true));
         }
         let default_options = ScanOptions::default();
@@ -1489,6 +1571,7 @@ impl McpServer {
                 let norm = normalize_remote_path(Path::new(raw));
                 let key = (Some(cache_host.clone()), norm.clone());
                 if let Some(existing) = self.cache.get(&key)
+                    && existing.captured_at.elapsed() <= self.cache_ttl
                     && same_scan_options(&existing.options, options)
                 {
                     return Ok((norm, true));
@@ -1550,6 +1633,7 @@ impl McpServer {
                     identity: snapshot.header.identity,
                     options: options.clone(),
                     scan_count: prev_count + 1,
+                    captured_at: Instant::now(),
                 },
             );
             return Ok((root_path, false));
@@ -1559,13 +1643,92 @@ impl McpServer {
         let key = (None, root_path.clone());
         if !rescan
             && let Some(existing) = self.cache.get(&key)
+            && existing.captured_at.elapsed() <= self.cache_ttl
             && same_scan_options(&existing.options, options)
         {
             return Ok((root_path, true));
         }
+
+        let prev_count = self.cache.get(&key).map_or(0, |c| c.scan_count);
+        let default_compat = options.is_default_cache_compatible();
+        if !rescan
+            && default_compat
+            && let Some(coord) = self.local_coordinator.clone()
+        {
+            let coord_key = normalize_local_cache_key(&root_path);
+            if let Some(cached_tree) =
+                coord.get_fresh_or_ancestor_with_ttl(&coord_key, self.cache_ttl)
+            {
+                let entry = CachedScan {
+                    tree: (*cached_tree).clone(),
+                    space: space_info(&root_path).ok(),
+                    home: std::env::home_dir(),
+                    platform: std::env::consts::OS.to_owned(),
+                    identity: crate::identity::HostIdentity::current(),
+                    options: options.clone(),
+                    scan_count: prev_count.max(1),
+                    captured_at: Instant::now(),
+                };
+                self.cache.insert(key, entry);
+                return Ok((root_path, true));
+            }
+            let cancel = AtomicBool::new(false);
+            let mut tree_arc = None;
+            for attempt in 0..2 {
+                let scan_root = root_path.clone();
+                let scan_opts = options.clone();
+                let res = coord.get_or_scan_with_ancestor(
+                    &coord_key,
+                    &cancel,
+                    self.cache_ttl,
+                    move |worker_cancel| {
+                        let handle = ScanHandle::spawn(scan_root, scan_opts);
+                        handle
+                            .wait_cancellable(&worker_cancel)
+                            .map(Arc::new)
+                            .map_err(|err| err.to_string())
+                    },
+                );
+                match res {
+                    Ok(tree) => {
+                        tree_arc = Some(tree);
+                        break;
+                    }
+                    Err(err)
+                        if err == EXTERNAL_SCAN_CANCELLED && attempt == 0 => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            let tree = (*tree_arc.ok_or_else(|| {
+                "scan cancelled before completing".to_owned()
+            })?)
+            .clone();
+            let entry = CachedScan {
+                tree,
+                space: space_info(&root_path).ok(),
+                home: std::env::home_dir(),
+                platform: std::env::consts::OS.to_owned(),
+                identity: crate::identity::HostIdentity::current(),
+                options: options.clone(),
+                scan_count: prev_count + 1,
+                captured_at: Instant::now(),
+            };
+            self.cache.insert(key, entry);
+            return Ok((root_path, false));
+        }
+
         let tree =
             scan(&root_path, options.clone()).map_err(|err| err.to_string())?;
-        let prev_count = self.cache.get(&key).map_or(0, |c| c.scan_count);
+        if rescan
+            && default_compat
+            && let Some(coord) = &self.local_coordinator
+        {
+            coord.invalidate_all();
+            coord.seed(
+                normalize_local_cache_key(&root_path),
+                Arc::new(tree.clone()),
+            );
+        }
         let entry = CachedScan {
             tree,
             space: space_info(&root_path).ok(),
@@ -1574,6 +1737,7 @@ impl McpServer {
             identity: crate::identity::HostIdentity::current(),
             options: options.clone(),
             scan_count: prev_count + 1,
+            captured_at: Instant::now(),
         };
         self.cache.insert(key, entry);
         Ok((root_path, false))
@@ -1609,6 +1773,7 @@ pub fn serve_stdio_with_options(read_only: bool) -> io::Result<()> {
     let mut writer = stdout.lock();
     let mut server = McpServer::default()
         .with_default_services()
+        .with_local_coordinator(Arc::new(LocalScanCoordinator::default()))
         .with_read_only(read_only);
     server.serve(&mut reader, &mut writer)
 }
@@ -1889,6 +2054,101 @@ fn normalize_remote_path(path: &Path) -> PathBuf {
     }
 }
 
+fn scan_or_measure_local_path(path: &Path) -> u64 {
+    let sys_path = crate::removal::host_syscall_path(path);
+    let Ok(meta) = fs::symlink_metadata(&sys_path) else {
+        return 0;
+    };
+    let ftype = meta.file_type();
+    if !ftype.is_symlink()
+        && !crate::removal::is_dir_link(&meta)
+        && ftype.is_dir()
+    {
+        scan(path, ScanOptions::default()).map_or(0, |node| node.bytes)
+    } else {
+        crate::scan::measure(&meta, false)
+    }
+}
+
+/// Build local removal targets and enforce removal guards **before** scanning
+/// any uncached directory so blocked paths (such as `/`, `$HOME`, or symlinks)
+/// can never trigger unbounded disk walks.
+fn plan_local_targets_guarded(
+    raw_targets: &[String],
+    root_path: &Path,
+    cached_tree: Option<&Node>,
+    mode: RemovalMode,
+) -> (Vec<Target>, Plan) {
+    let mut initial_targets = Vec::with_capacity(raw_targets.len());
+    let mut uncached_paths: Vec<PathBuf> = Vec::new();
+
+    for raw in raw_targets {
+        let path = PathBuf::from(raw);
+        let norm = normalize(&path);
+        if let Some(tree) = cached_tree
+            && let Ok(rel) = norm.strip_prefix(root_path)
+            && let Some(node) = find_relative_node(tree, rel)
+        {
+            initial_targets.push(Target {
+                path,
+                bytes: node.bytes,
+                is_dir: node.is_dir(),
+                hidden: node.name.starts_with('.'),
+            });
+            continue;
+        }
+        let sys_path = crate::removal::host_syscall_path(&path);
+        if let Ok(meta) = fs::symlink_metadata(&sys_path) {
+            let ftype = meta.file_type();
+            let is_dir = !ftype.is_symlink()
+                && !crate::removal::is_dir_link(&meta)
+                && ftype.is_dir();
+            let hidden = path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            uncached_paths.push(norm);
+            initial_targets.push(Target {
+                path,
+                bytes: 0,
+                is_dir,
+                hidden,
+            });
+        } else {
+            initial_targets.push(Target {
+                path,
+                bytes: 0,
+                is_dir: false,
+                hidden: false,
+            });
+        }
+    }
+
+    let plan = plan_for_mode(&initial_targets, root_path, mode);
+    if uncached_paths.is_empty() || plan.targets.is_empty() {
+        return (initial_targets, plan);
+    }
+
+    let mut measured: FxHashMap<PathBuf, u64> = FxHashMap::default();
+    for surviving in &plan.targets {
+        let norm = normalize(&surviving.path);
+        if uncached_paths.contains(&norm) {
+            measured.insert(norm, scan_or_measure_local_path(&surviving.path));
+        }
+    }
+    if measured.is_empty() {
+        return (initial_targets, plan);
+    }
+
+    for target in &mut initial_targets {
+        let norm = normalize(&target.path);
+        if let Some(&bytes) = measured.get(&norm) {
+            target.bytes = bytes;
+        }
+    }
+    let updated_plan = plan_for_mode(&initial_targets, root_path, mode);
+    (initial_targets, updated_plan)
+}
+
 fn build_targets(
     raw_targets: &[String],
     root_path: &Path,
@@ -1915,17 +2175,6 @@ fn build_targets(
                     hidden: node.name.starts_with('.'),
                 };
             }
-            if !remote && let Ok(meta) = fs::symlink_metadata(&path) {
-                let hidden = path
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with('.'));
-                return Target {
-                    path,
-                    bytes: meta.len(),
-                    is_dir: meta.is_dir(),
-                    hidden,
-                };
-            }
             Target {
                 path,
                 bytes: 0,
@@ -1937,18 +2186,7 @@ fn build_targets(
 }
 
 fn find_relative_node<'a>(root: &'a Node, rel: &Path) -> Option<&'a Node> {
-    let mut current = root;
-    for component in rel.components() {
-        match component {
-            Component::CurDir => {}
-            Component::Normal(name) => {
-                let name_str = name.to_str()?;
-                current = current.child_named(name_str)?;
-            }
-            _ => return None,
-        }
-    }
-    Some(current)
+    root.find_relative(rel)
 }
 
 fn format_scan_summary(
@@ -2690,6 +2928,7 @@ mod tests {
                 identity: None,
                 options: ScanOptions::default(),
                 scan_count: 1,
+                captured_at: Instant::now(),
             },
         );
 
@@ -2805,6 +3044,7 @@ mod tests {
                 }),
                 options: ScanOptions::default(),
                 scan_count: 1,
+                captured_at: Instant::now(),
             },
         );
 
@@ -2890,6 +3130,7 @@ mod tests {
             }),
             options: ScanOptions::default(),
             scan_count: 1,
+            captured_at: Instant::now(),
         };
         server.insert_cached(
             Some("box".to_owned()),
@@ -4112,6 +4353,7 @@ mod tests {
                 identity: snap.header.identity,
                 options: ScanOptions::default(),
                 scan_count: 1,
+                captured_at: Instant::now(),
             },
         );
 
@@ -4452,6 +4694,212 @@ mod tests {
         assert_eq!(
             reclaim_res["candidates"][0]["path"],
             cache_dir.display().to_string()
+        );
+    }
+
+    #[test]
+    fn mcp_scan_enforces_60s_ttl_and_shares_local_coordinator() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_path = normalize(dir.path());
+        let sub_dir = root_path.join("project");
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::write(sub_dir.join("data.bin"), vec![b'x'; 16 * 1024]).unwrap();
+
+        let coord = Arc::new(LocalScanCoordinator::default());
+        let mut server = McpServer::new(Box::new(DenyAuth))
+            .with_local_coordinator(Arc::clone(&coord));
+
+        // First scan populates both MCP cache and shared LocalScanCoordinator.
+        let first = run_session(
+            &mut server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "scan_directory",
+                    "arguments": { "path": root_path.display().to_string() }
+                }
+            })],
+        )
+        .unwrap();
+        let (is_err, payload1) = parse_tool_payload(&first[0]);
+        assert!(!is_err, "first scan failed: {payload1}");
+        assert_eq!(payload1["cached"], false);
+        assert_eq!(payload1["scan_count"], 1);
+        assert!(
+            coord
+                .get_fresh(&normalize_local_cache_key(&root_path))
+                .is_some()
+        );
+
+        // Subdirectory scan hits the parent's 60s coordinator slice immediately.
+        let sub_resp = run_session(
+            &mut server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "scan_directory",
+                    "arguments": { "path": sub_dir.display().to_string() }
+                }
+            })],
+        )
+        .unwrap();
+        let (sub_err, sub_payload) = parse_tool_payload(&sub_resp[0]);
+        assert!(!sub_err, "sub scan failed: {sub_payload}");
+        assert_eq!(sub_payload["cached"], true);
+        assert!(sub_payload["totals"]["bytes"].as_u64().unwrap() >= 16 * 1024);
+
+        // Expire both MCP cache and coordinator deterministically via zero TTL
+        // -> next call must rescan instead of reading stale cache.
+        server = server.with_cache_ttl(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(2));
+
+        let after_ttl = run_session(
+            &mut server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "scan_directory",
+                    "arguments": { "path": root_path.display().to_string() }
+                }
+            })],
+        )
+        .unwrap();
+        let (err3, payload3) = parse_tool_payload(&after_ttl[0]);
+        assert!(!err3, "post-ttl scan failed: {payload3}");
+        assert_eq!(payload3["cached"], false);
+        assert_eq!(payload3["scan_count"], 2);
+
+        // Non-default scan options (`apparent_size: true` / `include_hidden: false`)
+        // must neither populate the shared coordinator nor leak through
+        // `fresh_local_tree`.
+        let non_default_dir = tempfile::tempdir().unwrap();
+        let non_default_root = normalize(non_default_dir.path());
+        fs::write(non_default_root.join("visible.bin"), vec![b'v'; 8 * 1024])
+            .unwrap();
+        fs::write(non_default_root.join(".hidden.bin"), vec![b'h'; 8 * 1024])
+            .unwrap();
+
+        let isolated_coord = Arc::new(LocalScanCoordinator::default());
+        let mut isolated_server = McpServer::new(Box::new(DenyAuth))
+            .with_local_coordinator(Arc::clone(&isolated_coord));
+        let apparent_resp = run_session(
+            &mut isolated_server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "scan_directory",
+                    "arguments": {
+                        "path": non_default_root.display().to_string(),
+                        "apparent_size": true
+                    }
+                }
+            })],
+        )
+        .unwrap();
+        let (err4, payload4) = parse_tool_payload(&apparent_resp[0]);
+        assert!(!err4, "apparent_size scan failed: {payload4}");
+        assert!(
+            isolated_server
+                .fresh_local_tree(&non_default_root)
+                .is_none()
+        );
+        assert!(
+            isolated_coord
+                .get_fresh(&normalize_local_cache_key(&non_default_root))
+                .is_none()
+        );
+
+        let no_hidden_resp = run_session(
+            &mut isolated_server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "scan_directory",
+                    "arguments": {
+                        "path": non_default_root.display().to_string(),
+                        "include_hidden": false
+                    }
+                }
+            })],
+        )
+        .unwrap();
+        let (err5, payload5) = parse_tool_payload(&no_hidden_resp[0]);
+        assert!(!err5, "include_hidden=false scan failed: {payload5}");
+        assert!(
+            isolated_server
+                .fresh_local_tree(&non_default_root)
+                .is_none()
+        );
+        assert!(
+            isolated_coord
+                .get_fresh(&normalize_local_cache_key(&non_default_root))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn plan_removal_measures_uncached_dir_via_scanner_and_guards_before_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_path = normalize(dir.path());
+        let nested_dir = root_path.join("artifacts");
+        fs::create_dir_all(nested_dir.join("sub")).unwrap();
+        fs::write(nested_dir.join("sub/blob.bin"), vec![b'z'; 32 * 1024])
+            .unwrap();
+
+        let outside = tempfile::tempdir().unwrap();
+        let outside_dir = normalize(outside.path());
+        fs::write(outside_dir.join("secret.bin"), vec![b's'; 16 * 1024])
+            .unwrap();
+
+        let expected_bytes =
+            scan(&nested_dir, ScanOptions::default()).unwrap().bytes;
+        assert!(expected_bytes >= 32 * 1024);
+
+        // No prior `scan_directory`: `plan_removal` must guard first and scan
+        // ONLY the surviving `nested_dir` via `ruum_core::scan`.
+        let mut server = McpServer::new(Box::new(DenyAuth));
+        let resps = run_session(
+            &mut server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "plan_removal",
+                    "arguments": {
+                        "root": root_path.display().to_string(),
+                        "targets": [
+                            nested_dir.display().to_string(),
+                            root_path.display().to_string(),
+                            outside_dir.display().to_string(),
+                        ]
+                    }
+                }
+            })],
+        )
+        .unwrap();
+        let (is_err, payload) = parse_tool_payload(&resps[0]);
+        assert!(!is_err, "plan_removal failed: {payload}");
+        let targets = payload["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["bytes"].as_u64(), Some(expected_bytes));
+        assert_eq!(payload["total_bytes"].as_u64(), Some(expected_bytes));
+
+        let blocked = payload["blocked"].as_array().unwrap();
+        assert_eq!(
+            blocked.len(),
+            2,
+            "root and outside path must be blocked: {blocked:?}"
         );
     }
 }

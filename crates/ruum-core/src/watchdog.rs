@@ -17,9 +17,8 @@ use ruum_watchdog::{
     SpaceProbe, SpaceSample, WatchdogEvent, WatchdogEventSink,
 };
 
-use crate::ai_cli::{
-    self, AiExecutionContext, CommandRunner, DefaultCommandRunner,
-};
+use crate::ai::{self, AiExecutionContext};
+use crate::ai_cli::{CommandRunner, DefaultCommandRunner};
 use crate::confirm::{
     CleanupConfirmAdapter, CleanupConfirmDecision, CleanupConfirmItem,
     CleanupConfirmRequest, GuiCleanupConfirm,
@@ -243,46 +242,44 @@ impl WatchdogEventSink for CoreWatchdogEventHandler<'_> {
             });
         }
 
-        let proposal =
-            match ai_cli::run_analysis_with_tree_for_config_with_context(
-                &ai_cfg,
-                mount_path,
-                &self.current_exe,
-                *timestamp_secs,
-                None,
-                self.cmd_runner,
-                &ai_ctx,
-            ) {
-                Ok(prop) => {
-                    let ai_state =
-                        AiState::from_proposal(&prop, *timestamp_secs)?;
-                    self.db.save_ai_state(&ai_state)?;
-                    self.send_ipc_watchdog_update();
-                    Some(prop)
-                }
-                Err(err) if ai_cli::is_ai_cancelled_error(&err) => {
-                    self.send_ipc_watchdog_update();
-                    None
-                }
-                Err(err) => {
-                    eprintln!("ruum watchdog: AI analysis error: {err}");
-                    let summary = notify_watchdog_ai_failure(
-                        self.notifier,
-                        &err,
-                        self.locale,
-                    );
-                    if let Err(db_err) =
-                        self.db.record_ai_error(&summary, *timestamp_secs)
-                    {
-                        eprintln!(
-                            "ruum watchdog: failed to record ai_state error: \
+        let proposal = match ai::run_analysis_with_tree_for_config_with_context(
+            &ai_cfg,
+            mount_path,
+            &self.current_exe,
+            *timestamp_secs,
+            None,
+            self.cmd_runner,
+            &ai_ctx,
+        ) {
+            Ok(prop) => {
+                let ai_state = AiState::from_proposal(&prop, *timestamp_secs)?;
+                self.db.save_ai_state(&ai_state)?;
+                self.send_ipc_watchdog_update();
+                Some(prop)
+            }
+            Err(err) if ai::is_ai_cancelled_error(&err) => {
+                self.send_ipc_watchdog_update();
+                None
+            }
+            Err(err) => {
+                eprintln!("ruum watchdog: AI analysis error: {err}");
+                let summary = notify_watchdog_ai_failure(
+                    self.notifier,
+                    &err,
+                    self.locale,
+                );
+                if let Err(db_err) =
+                    self.db.record_ai_error(&summary, *timestamp_secs)
+                {
+                    eprintln!(
+                        "ruum watchdog: failed to record ai_state error: \
                              {db_err}"
-                        );
-                    }
-                    self.send_ipc_watchdog_update();
-                    None
+                    );
                 }
-            };
+                self.send_ipc_watchdog_update();
+                None
+            }
+        };
 
         if let Some(prop) = proposal.as_ref().filter(|p| !p.items.is_empty()) {
             let confirm_items = prop
@@ -967,7 +964,7 @@ fn run_once_in(
         if let Ok(sp) = crate::space::space_info(home_dir) {
             ai_ctx = ai_ctx.with_volume_space(sp);
         }
-        match ai_cli::run_analysis_with_context(
+        match ai::run_analysis_with_context(
             &config,
             home_dir,
             current_exe,
@@ -1232,6 +1229,7 @@ pub fn run_default_loop(cancel: &AtomicBool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai_cli;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -2787,7 +2785,7 @@ mod tests {
 
     #[test]
     fn core_event_handler_runs_direct_api_analysis_and_triggers_confirm() {
-        use crate::ai_cli::AiExecutionContext;
+        use crate::ai::AiExecutionContext;
         use crate::storage::AiConfig;
         use crate::watchdog_config::{AiCliProvider, ApiProtocol};
         use std::io::{Read as _, Write as _};

@@ -13,10 +13,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
-use ruum_core::ai_cli::{
-    AiExecutionContext, DefaultCommandRunner, env_api_key_present,
+use ruum_core::ai::{
+    AiExecutionContext, env_api_key_present,
     run_analysis_with_tree_for_config_with_context,
 };
+use ruum_core::ai_cli::DefaultCommandRunner;
 use ruum_core::credentials::{
     LazyCredentialStore, SshCredentialSecret,
     delete_ssh_profile_with_credentials,

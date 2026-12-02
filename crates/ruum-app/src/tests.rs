@@ -3191,7 +3191,7 @@ fn open_confirm_window_toggles_confirms_and_fails_closed_on_close(
 fn settings_feedback_model_selection_and_watchdog_refresh_ui(
     cx: &mut TestAppContext,
 ) {
-    use ruum_core::ai_cli::{DiscoveredModel, ModelSpeedResult};
+    use ruum_core::ai::{DiscoveredModel, ModelSpeedResult};
     use ruum_core::watchdog_config::AiCliProvider;
 
     cx.update(init_test_theme);
@@ -4362,7 +4362,7 @@ fn settings_model_list_scroll_is_isolated_from_outer_page(
     use gpui_kit::{
         Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, point,
     };
-    use ruum_core::ai_cli::DiscoveredModel;
+    use ruum_core::ai::DiscoveredModel;
 
     cx.update(init_test_theme);
     let temp = fixture();
@@ -5592,7 +5592,7 @@ fn settings_categories_preserve_drafts_webhook_crud_guide_and_icon_model_select(
     });
     assert!(read(&view, cx, |a| a.watchdog_draft.apparent_size));
     update(&view, cx, |app, cx| {
-        app.watchdog_models = vec![ruum_core::ai_cli::DiscoveredModel {
+        app.watchdog_models = vec![ruum_core::ai::DiscoveredModel {
             id: "m1".into(),
             label: "M1".into(),
             provider: None,
@@ -11115,10 +11115,9 @@ fn explore_ai_button_local_click_dispatches_and_guards_reentry(
     });
 
     let (view, win_cx) = view_over(temp.path(), cx);
-    let home_root =
-        std::env::home_dir().unwrap_or_else(|| temp.path().to_path_buf());
+    let sandbox_home = temp.path().to_path_buf();
     update(&view, win_cx, |app, cx| {
-        app.root_path = home_root;
+        app.home = Some(sandbox_home);
         app.db_path = Some(db_path);
         app.cred_store = Some(store);
         app.set_locale(crate::i18n::Locale::En);
@@ -14161,7 +14160,7 @@ fn e2e_cloud_full_lifecycle_onboarding_trial_402_alipay_qr_unlock_and_pro_analys
         .expect("trial chat completion request");
     assert_valid_cloud_chat_request(
         chat_trial_req,
-        ruum_core::ai_cli::CLOUD_AUTO_MODEL_ID,
+        ruum_core::ai::CLOUD_AUTO_MODEL_ID,
         "jwt-e2e-trial",
     );
 
@@ -14552,7 +14551,7 @@ fn e2e_cloud_redemption_code_unlock_leads_to_paid_pro_analysis(
         .expect("pro chat req after redeem");
     assert_valid_cloud_chat_request(
         chat_req,
-        ruum_core::ai_cli::CLOUD_AUTO_MODEL_ID,
+        ruum_core::ai::CLOUD_AUTO_MODEL_ID,
         "jwt-redeemed-e2e",
     );
 
@@ -14741,7 +14740,7 @@ fn e2e_cloud_reinstall_recovery_restores_paid_entitlement_and_models(
         .expect("restored pro chat req");
     assert_valid_cloud_chat_request(
         chat_req,
-        ruum_core::ai_cli::CLOUD_AUTO_MODEL_ID,
+        ruum_core::ai::CLOUD_AUTO_MODEL_ID,
         "jwt-reinstalled-paid",
     );
 
@@ -16430,7 +16429,7 @@ fn option_b_local_supersede_cancels_first_silently_and_accepts_second(
 
 #[gpui_kit::test]
 fn benchmark_all_watchdog_models_probes_concurrently(cx: &mut TestAppContext) {
-    use ruum_core::ai_cli::DiscoveredModel;
+    use ruum_core::ai::DiscoveredModel;
     use ruum_core::watchdog_config::AiCliProvider;
     use std::net::TcpListener;
     use std::sync::{Arc, Barrier};
@@ -16508,7 +16507,8 @@ fn benchmark_all_watchdog_models_probes_concurrently(cx: &mut TestAppContext) {
 fn benchmark_cancel_and_non_blocking_completion_respect_switched_view(
     cx: &mut TestAppContext,
 ) {
-    use ruum_core::ai_cli::{AiExecutionContext, CommandOutput, CommandRunner};
+    use ruum_core::ai::AiExecutionContext;
+    use ruum_core::ai_cli::{CommandOutput, CommandRunner};
     use ruum_core::confirm::{
         CleanupConfirmAdapter, CleanupConfirmDecision, CleanupConfirmRequest,
     };
@@ -16890,7 +16890,7 @@ fn scan_coordinator_60s_cache_coalescing_and_waiter_safe_cancel() {
         .join()
         .expect("join waiter")
         .expect_err("cancelled waiter fails");
-    assert!(ruum_core::ai_cli::is_ai_cancelled_error(&err));
+    assert!(ruum_core::ai::is_ai_cancelled_error(&err));
 
     // Cancelling waiter 2 must NOT abort the shared worker still serving t_owner.
     std::thread::sleep(Duration::from_millis(20));
@@ -17113,7 +17113,7 @@ fn local_scan_coordinator_external_flight_coalesces_survives_cancel_and_unblocks
 
     std::thread::sleep(Duration::from_millis(25));
     cancel_w1.store(true, Ordering::Release);
-    assert!(ruum_core::ai_cli::is_ai_cancelled_error(
+    assert!(ruum_core::ai::is_ai_cancelled_error(
         &h1.join().unwrap().unwrap_err()
     ));
 
@@ -17149,5 +17149,837 @@ fn local_scan_coordinator_external_flight_coalesces_survives_cancel_and_unblocks
     drop(dropped_flight);
     let err3 = h3.join().unwrap().unwrap_err();
     assert_eq!(err3, "external scan cancelled");
-    assert!(!ruum_core::ai_cli::is_ai_cancelled_error(&err3));
+    assert!(!ruum_core::ai::is_ai_cancelled_error(&err3));
+}
+
+#[gpui_kit::test]
+fn set_root_and_widen_reuse_cache_ancestor_slice_and_join_without_cancelling(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let other_dir = tempfile::TempDir::new().expect("other tempdir");
+    std::fs::write(other_dir.path().join("big.bin"), vec![b'z'; 8192])
+        .expect("write other file");
+    let third_dir = tempfile::TempDir::new().expect("third tempdir");
+    std::fs::write(third_dir.path().join("promoted.bin"), vec![b'p'; 8192])
+        .expect("write third file");
+
+    let (view, win_cx) = view_over(temp.path(), cx);
+    update(&view, win_cx, |app, _| {
+        app.options = ScanOptions::default();
+    });
+    let local_coord = win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+
+    // Seed parent tree with a clean child directory `junk`.
+    let mut sub = Node::directory("junk");
+    sub.children
+        .push(Node::entry("blob.bin", NodeKind::File, 16_384));
+    let mut parent = Node::directory("root");
+    parent.children.push(sub);
+    parent
+        .children
+        .push(Node::entry("top.bin", NodeKind::File, 4_096));
+    aggregate(&mut parent, Metric::Bytes);
+    let parent_bytes = parent.bytes;
+    let parent_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    local_coord.seed(parent_key, Arc::new(parent));
+
+    // 1. Exact cache hit on set_root -> zero disk walk.
+    update(&view, win_cx, |app, cx| {
+        app.set_root(temp.path().to_path_buf(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_local());
+        assert!(app.scan.is_none());
+        assert!(app.joined_local_scan.is_none());
+        assert_eq!(app.scan_elapsed, Some(Duration::ZERO));
+        assert!(app.progress.finished);
+        assert_eq!(app.tree().map(|t| t.bytes), Some(parent_bytes));
+    });
+
+    // 2. Clean ancestor subtree slice on set_root(parent/junk) -> zero disk walk.
+    let junk_path = temp.path().join("junk");
+    update(&view, win_cx, |app, cx| {
+        app.set_root(junk_path.clone(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_local());
+        assert!(app.scan.is_none());
+        assert!(app.joined_local_scan.is_none());
+        assert_eq!(app.scan_elapsed, Some(Duration::ZERO));
+        assert_eq!(app.tree().map(|t| t.name.as_ref()), Some("junk"));
+        assert_eq!(app.tree().map(|t| t.bytes), Some(16_384));
+    });
+
+    // 3. widen_to(parent) hits 60s cache and executes full widening transition.
+    update(&view, win_cx, |app, cx| {
+        app.widen_to(temp.path().to_path_buf(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_local());
+        assert_eq!(app.root_path, temp.path());
+        assert_eq!(app.tree().map(|t| t.bytes), Some(parent_bytes));
+        let sel = app.selected.as_ref().expect("came_from selected");
+        assert_eq!(app.node_at(sel).map(|n| n.name.as_ref()), Some("junk"));
+    });
+
+    // 4. Join an already-running background scan via joined_local_scan without
+    // cancelling the worker.
+    let other_key =
+        crate::scan_cache::normalize_local_cache_key(other_dir.path());
+    let started = Arc::new(Barrier::new(2));
+    let release = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = Arc::new(AtomicBool::new(false));
+
+    let bg_coord = Arc::clone(&local_coord);
+    let bg_key = other_key;
+    let started_w = Arc::clone(&started);
+    let release_w = Arc::clone(&release);
+    let cancel_seen = Arc::clone(&worker_cancelled);
+    let bg_handle = std::thread::spawn(move || {
+        let caller_cancel = AtomicBool::new(false);
+        bg_coord.get_or_scan_with(
+            &bg_key,
+            &caller_cancel,
+            crate::scan_cache::SCAN_CACHE_TTL,
+            move |wc| {
+                started_w.wait();
+                while !release_w.load(Ordering::Acquire) {
+                    if wc.load(Ordering::Acquire) {
+                        cancel_seen.store(true, Ordering::Release);
+                        return Err(
+                            ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let mut tree = Node::directory("other");
+                tree.children.push(Node::entry(
+                    "big.bin",
+                    NodeKind::File,
+                    8_192,
+                ));
+                aggregate(&mut tree, Metric::Bytes);
+                Ok(Arc::new(tree))
+            },
+        )
+    });
+    started.wait();
+
+    update(&view, win_cx, |app, cx| {
+        app.set_root(other_dir.path().to_path_buf(), cx);
+    });
+    let join_epoch = read(&view, win_cx, |app| {
+        assert!(app.scan.is_none(), "must not spawn duplicate ScanHandle");
+        assert!(app.joined_local_scan.is_some());
+        assert!(app.is_scanning_local());
+        assert!(app.is_indexing());
+        app.scan_epoch
+    });
+    draw(win_cx);
+    assert!(
+        !worker_cancelled.load(Ordering::Acquire),
+        "non-forced set_root must never cancel an already-running scan"
+    );
+
+    release.store(true, Ordering::Release);
+    let bg_tree = bg_handle.join().expect("join bg").expect("bg ok");
+    assert_eq!(bg_tree.bytes, 8_192);
+
+    let still_polling =
+        update(&view, win_cx, |app, cx| app.poll_scan_once(join_epoch, cx));
+    assert!(!still_polling);
+    read(&view, win_cx, |app| {
+        assert!(app.joined_local_scan.is_none());
+        assert!(!app.is_scanning_local());
+        assert_eq!(app.tree().map(|t| t.bytes), Some(8_192));
+    });
+
+    // 5. If a joined external flight is dropped/cancelled, the active Explore
+    // tab seamlessly promotes to its own scan instead of stranding in error.
+    let third_key =
+        crate::scan_cache::normalize_local_cache_key(third_dir.path());
+    let ext_flight = local_coord.begin_external_flight(third_key);
+    update(&view, win_cx, |app, cx| {
+        app.set_root(third_dir.path().to_path_buf(), cx);
+    });
+    let promo_epoch = read(&view, win_cx, |app| {
+        assert!(app.joined_local_scan.is_some());
+        assert!(app.scan.is_none());
+        app.scan_epoch
+    });
+    drop(ext_flight);
+    let keep_old =
+        update(&view, win_cx, |app, cx| app.poll_scan_once(promo_epoch, cx));
+    assert!(!keep_old, "old poller yields to promoted scan epoch");
+    read(&view, win_cx, |app| {
+        assert!(app.scan.is_some(), "active tab promoted to owned scan");
+        assert!(app.joined_local_scan.is_none());
+        assert_eq!(app.scan_error, None);
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.files), Some(1));
+        assert_eq!(app.tree().map(|t| t.bytes), Some(8_192));
+    });
+}
+
+#[test]
+fn remote_scan_flight_coalesces_ssh_ai_and_caches_tilde_and_resolved_root() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    use ruum_core::remote::{Header, Snapshot};
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+
+    let coords = crate::scan_cache::RemoteScanCoordinators::default();
+    let coord = coords.for_profile("srv-ssh");
+    let tilde_key = crate::scan_cache::normalize_remote_cache_key(None);
+    assert_eq!(tilde_key, "~");
+
+    let flight = match coord
+        .join_or_begin_external(&tilde_key, crate::scan_cache::SCAN_CACHE_TTL)
+    {
+        crate::scan_cache::ExternalFlightStart::Owned(f) => f,
+        other => panic!("expected Owned flight, got {other:?}"),
+    };
+
+    let mut joined = match coord
+        .join_or_begin_external(&tilde_key, crate::scan_cache::SCAN_CACHE_TTL)
+    {
+        crate::scan_cache::ExternalFlightStart::Joined(h) => h,
+        other => panic!("expected Joined handle, got {other:?}"),
+    };
+    assert!(joined.poll().is_none());
+
+    let ai_entered = Arc::new(Barrier::new(2));
+    let ai_calls = Arc::new(AtomicUsize::new(0));
+    let c_ai = Arc::clone(&coord);
+    let k_ai = tilde_key.clone();
+    let entered_w = Arc::clone(&ai_entered);
+    let calls_w = Arc::clone(&ai_calls);
+    let ai_thread = std::thread::spawn(move || {
+        let cancel = AtomicBool::new(false);
+        entered_w.wait();
+        c_ai.get_or_scan_with(
+            &k_ai,
+            &cancel,
+            crate::scan_cache::SCAN_CACHE_TTL,
+            move |_| {
+                calls_w.fetch_add(1, Ordering::AcqRel);
+                unreachable!("SSH AI must coalesce onto active UI remote scan")
+            },
+        )
+    });
+    ai_entered.wait();
+    std::thread::sleep(Duration::from_millis(20));
+
+    let mut tree = Node::directory("deploy");
+    tree.children
+        .push(Node::entry("archive.tar", NodeKind::File, 65_536));
+    aggregate(&mut tree, Metric::Bytes);
+    let mut header = Header::new(
+        PathBuf::from("/home/deploy"),
+        Some(PathBuf::from("/home/deploy")),
+        "linux",
+        None,
+    );
+    header.disk_root = Some(PathBuf::from("/"));
+    let snap = Arc::new(Snapshot {
+        header,
+        tree,
+        docker: ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
+    });
+    let resolved_key =
+        crate::scan_cache::normalize_remote_cache_key(Some(&snap.header.root));
+    assert_eq!(resolved_key, "/home/deploy");
+    assert!(
+        flight.seed_alias_if_current(resolved_key.clone(), Arc::clone(&snap))
+    );
+    flight.finish(Ok(Arc::clone(&snap)));
+
+    let ai_res = ai_thread.join().expect("join ai").expect("ai ok");
+    assert_eq!(ai_res.header.root, PathBuf::from("/home/deploy"));
+    assert_eq!(ai_res.tree.bytes, 65_536);
+    assert_eq!(ai_calls.load(Ordering::Acquire), 0);
+
+    let joined_res = joined.poll().expect("joined ready").expect("joined ok");
+    assert_eq!(joined_res.header.root, PathBuf::from("/home/deploy"));
+
+    // Both "~" and resolved "/home/deploy" are warm in the 60s cache.
+    assert_eq!(
+        coord.get_fresh(&tilde_key).map(|s| s.tree.bytes),
+        Some(65_536)
+    );
+    assert_eq!(
+        coord.get_fresh(&resolved_key).map(|s| s.tree.bytes),
+        Some(65_536)
+    );
+
+    // Invalidating the profile drops both aliases and prevents stale flights
+    // from poisoning the cache.
+    let stale_flight = coord.begin_external_flight("/var/log".to_owned());
+    coords.invalidate_profile("srv-ssh");
+    assert!(coord.get_fresh(&tilde_key).is_none());
+    assert!(coord.get_fresh(&resolved_key).is_none());
+    assert!(
+        !stale_flight.seed_alias_if_current(
+            "/var/log/alias".to_owned(),
+            Arc::clone(&snap)
+        )
+    );
+    stale_flight.finish(Ok(snap));
+    assert!(coord.get_fresh(&"/var/log".to_owned()).is_none());
+    assert!(coord.get_fresh(&"/var/log/alias".to_owned()).is_none());
+}
+
+#[gpui_kit::test]
+fn remote_set_root_reuses_cached_snapshot_and_joins_inflight_scan(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use ruum_core::remote::{Header, Snapshot};
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, win_cx) = view_over(temp.path(), cx);
+    update(&view, win_cx, |app, _| {
+        app.options = ScanOptions::default();
+    });
+    let remote_coords = win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::remote_scan_coordinators(app_cx).expect("remote coordinators")
+    });
+
+    let coord = remote_coords.for_profile("srv-gui");
+    let mut tree = Node::directory("deploy");
+    tree.children
+        .push(Node::entry("backup.tar", NodeKind::File, 32_768));
+    aggregate(&mut tree, Metric::Bytes);
+    let header = Header::new(
+        PathBuf::from("/home/deploy"),
+        Some(PathBuf::from("/home/deploy")),
+        "linux",
+        None,
+    );
+    let snap = Arc::new(Snapshot {
+        header,
+        tree,
+        docker: ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
+    });
+    coord.seed("~".to_owned(), Arc::clone(&snap));
+
+    // 1. Non-forced remote set_root("~") hits 60s cache -> zero SSH walk.
+    update(&view, win_cx, |app, cx| {
+        app.remote = Some("prod-box".to_owned());
+        app.active_ssh_profile_id = Some("srv-gui".to_owned());
+        app.set_root(PathBuf::from("~"), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_remote());
+        assert!(app.remote_scan.is_none());
+        assert!(app.joined_remote_scan.is_none());
+        assert_eq!(app.root_path, PathBuf::from("/home/deploy"));
+        assert_eq!(app.scan_elapsed, Some(Duration::ZERO));
+        assert_eq!(app.tree().map(|t| t.bytes), Some(32_768));
+    });
+
+    // 2. Non-forced remote set_root("/var/data") joins active external flight
+    // via `joined_remote_scan` and applies result when flight resolves.
+    let data_flight = coord.begin_external_flight("/var/data".to_owned());
+    update(&view, win_cx, |app, cx| {
+        app.set_root(PathBuf::from("/var/data"), cx);
+    });
+    let epoch = read(&view, win_cx, |app| {
+        assert!(app.remote_scan.is_none());
+        assert!(app.joined_remote_scan.is_some());
+        assert!(app.is_scanning_remote());
+        assert!(app.is_indexing());
+        app.scan_epoch
+    });
+    draw(win_cx);
+
+    let mut data_tree = Node::directory("data");
+    data_tree
+        .children
+        .push(Node::entry("db.bin", NodeKind::File, 49_152));
+    aggregate(&mut data_tree, Metric::Bytes);
+    let data_snap = Arc::new(Snapshot {
+        header: Header::new(
+            PathBuf::from("/var/data"),
+            Some(PathBuf::from("/home/deploy")),
+            "linux",
+            None,
+        ),
+        tree: data_tree,
+        docker: ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
+    });
+    data_flight.finish(Ok(data_snap));
+
+    let running =
+        update(&view, win_cx, |app, cx| app.poll_scan_once(epoch, cx));
+    assert!(!running);
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_remote());
+        assert!(app.joined_remote_scan.is_none());
+        assert_eq!(app.root_path, PathBuf::from("/var/data"));
+        assert_eq!(app.tree().map(|t| t.bytes), Some(49_152));
+    });
+}
+
+#[gpui_kit::test]
+fn forced_start_scan_cancels_stale_worker_and_forwards_waiters(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    use ruum_core::tree::Node;
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, win_cx) = view_over(temp.path(), cx);
+    update(&view, win_cx, |app, _| {
+        app.options = ScanOptions::default();
+    });
+    let local_coord = win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+
+    let key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let worker_started = Arc::new(Barrier::new(2));
+    let worker_saw_cancel = Arc::new(AtomicBool::new(false));
+
+    let c1 = Arc::clone(&local_coord);
+    let k1 = key.clone();
+    let started_w = Arc::clone(&worker_started);
+    let cancel_w = Arc::clone(&worker_saw_cancel);
+    let stale_waiter = std::thread::spawn(move || {
+        let caller_cancel = AtomicBool::new(false);
+        c1.get_or_scan_with(
+            &k1,
+            &caller_cancel,
+            crate::scan_cache::SCAN_CACHE_TTL,
+            move |wc| {
+                started_w.wait();
+                for _ in 0..400 {
+                    if wc.load(Ordering::Acquire) {
+                        cancel_w.store(true, Ordering::Release);
+                        return Err(
+                            ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(Arc::new(Node::directory("stale")))
+            },
+        )
+    });
+    worker_started.wait();
+
+    let mut joined = match local_coord
+        .join_or_begin_external_local(&key, crate::scan_cache::SCAN_CACHE_TTL)
+    {
+        crate::scan_cache::ExternalFlightStart::Joined(h) => h,
+        other => panic!("expected Joined handle, got {other:?}"),
+    };
+
+    // Forced `start_scan` replaces the stale flight, cancels the obsolete
+    // internal worker, and forwards waiters across `Superseded`.
+    update(&view, win_cx, Ruum::start_scan);
+    finish_scan(&view, win_cx);
+
+    let expected_bytes = read(&view, win_cx, |app| {
+        app.tree().expect("fresh forced tree").bytes
+    });
+    let forwarded_res = stale_waiter
+        .join()
+        .expect("join waiter")
+        .expect("waiter seamlessly forwarded to forced scan");
+    assert_eq!(forwarded_res.bytes, expected_bytes);
+    assert!(
+        worker_saw_cancel.load(Ordering::Acquire),
+        "forced start_scan must cancel stale internal worker"
+    );
+    let joined_res = joined
+        .poll()
+        .expect("joined handle resolves after forced scan")
+        .expect("joined forwarded cleanly");
+    assert_eq!(joined_res.bytes, expected_bytes);
+}
+
+#[test]
+fn coalesced_ai_scan_retries_once_on_external_cancel_unless_caller_cancelled() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let temp = fixture();
+    let coord = Arc::new(crate::scan_cache::LocalScanCoordinator::default());
+    let key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let ext_flight = coord.begin_external_flight(key.clone());
+
+    let c_bg = Arc::clone(&coord);
+    let k_bg = key;
+    let root_bg = temp.path().to_path_buf();
+    let ai_thread = std::thread::spawn(move || {
+        let cancel = AtomicBool::new(false);
+        crate::state::coalesced_local_scan_with_retry(
+            &c_bg,
+            &k_bg,
+            &root_bg,
+            &options(),
+            &cancel,
+        )
+    });
+
+    std::thread::sleep(Duration::from_millis(25));
+    // Simulate user cancelling the Explore UI scan while AI is waiting on it.
+    drop(ext_flight);
+
+    let tree = ai_thread
+        .join()
+        .expect("join ai retry thread")
+        .expect("AI retries once and completes own scan");
+    assert!(tree.files >= 3);
+    assert!(tree.bytes >= 300_000);
+
+    // Direct helper check: never retries more than once, and never retries
+    // when the AI caller itself was cancelled.
+    let active_cancel = AtomicBool::new(false);
+    let attempts = AtomicUsize::new(0);
+    let res: Result<(), String> =
+        crate::state::retry_on_external_cancel(&active_cancel, || {
+            attempts.fetch_add(1, Ordering::AcqRel);
+            Err(crate::scan_cache::EXTERNAL_SCAN_CANCELLED.to_owned())
+        });
+    assert_eq!(res.unwrap_err(), crate::scan_cache::EXTERNAL_SCAN_CANCELLED);
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+
+    let caller_cancelled = AtomicBool::new(true);
+    let cancelled_attempts = AtomicUsize::new(0);
+    let res2: Result<(), String> =
+        crate::state::retry_on_external_cancel(&caller_cancelled, || {
+            cancelled_attempts.fetch_add(1, Ordering::AcqRel);
+            Err(crate::scan_cache::EXTERNAL_SCAN_CANCELLED.to_owned())
+        });
+    assert_eq!(
+        res2.unwrap_err(),
+        crate::scan_cache::EXTERNAL_SCAN_CANCELLED
+    );
+    assert_eq!(cancelled_attempts.load(Ordering::Acquire), 1);
+}
+
+#[gpui_kit::test]
+fn non_default_scan_options_do_not_poison_or_hit_shared_cache_or_ai(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+
+    cx.update(init_test_theme);
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(&root).expect("mkdir project");
+    std::fs::write(root.join("visible.bin"), vec![b'v'; 8_192])
+        .expect("write visible");
+    std::fs::write(root.join(".hidden.bin"), vec![b'h'; 16_384])
+        .expect("write hidden");
+
+    let (view, win_cx) = view_over(&root, cx);
+    update(&view, win_cx, |app, _| {
+        app.options = ScanOptions::default();
+    });
+    let local_coord = win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(root.clone(), false, Some(handle), app_cx);
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+
+    // Establish canonical default-options cache entry (includes `.hidden.bin`).
+    update(&view, win_cx, Ruum::start_scan);
+    finish_scan(&view, win_cx);
+    let key = crate::scan_cache::normalize_local_cache_key(&root);
+    let default_bytes = read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.files), Some(2));
+        let (target_root, ai_tree, _) =
+            app.resolve_local_analysis_target().expect("ai target");
+        assert_eq!(target_root, root);
+        assert!(ai_tree.is_some(), "default options tree is reusable for AI");
+        app.tree().expect("default tree").bytes
+    });
+    assert_eq!(
+        local_coord.get_fresh(&key).map(|t| t.bytes),
+        Some(default_bytes)
+    );
+
+    // Toggle `include_hidden = false` via `i`: runs standalone, does not poison
+    // the coordinator, does not falsely hit it on `set_root`, and is not reused
+    // by `resolve_local_analysis_target`.
+    press(win_cx, "i");
+    read(&view, win_cx, |app| {
+        assert!(!app.options.include_hidden);
+        assert!(app.local_scan_flight.is_none());
+        assert!(app.joined_local_scan.is_none());
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.files), Some(1));
+        assert!(app.tree().expect("no-hidden tree").bytes < default_bytes);
+        let (_, ai_tree, _) =
+            app.resolve_local_analysis_target().expect("ai target");
+        assert!(
+            ai_tree.is_none(),
+            "include_hidden=false UI tree must not be reused for AI"
+        );
+    });
+    assert_eq!(
+        local_coord.get_fresh(&key).map(|t| t.bytes),
+        Some(default_bytes),
+        "include_hidden=false scan must not overwrite canonical cache entry"
+    );
+
+    // Non-forced `set_root` with `include_hidden = false` must NOT falsely hit
+    // the canonical cached tree in `LocalScanCoordinator`.
+    update(&view, win_cx, |app, cx| {
+        app.set_root(root.clone(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(app.scan.is_some(), "must run standalone disk scan");
+        assert!(app.local_scan_flight.is_none());
+        assert!(app.joined_local_scan.is_none());
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.files), Some(1));
+    });
+
+    // Restore `include_hidden = true`, then toggle `apparent_size = true` via
+    // `d` and seed a sentinel tree in `LocalScanCoordinator`.
+    press(win_cx, "i");
+    finish_scan(&view, win_cx);
+    let mut sentinel = Node::directory("project");
+    sentinel.children.push(Node::entry(
+        "sentinel.bin",
+        NodeKind::File,
+        777_777,
+    ));
+    aggregate(&mut sentinel, Metric::Bytes);
+    local_coord.seed(key.clone(), Arc::new(sentinel));
+
+    press(win_cx, "d");
+    read(&view, win_cx, |app| {
+        assert!(app.options.apparent_size);
+        assert!(app.local_scan_flight.is_none());
+        assert!(app.joined_local_scan.is_none());
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.bytes), Some(24_576));
+        let (_, ai_tree, _) =
+            app.resolve_local_analysis_target().expect("ai target");
+        assert!(
+            ai_tree.is_none(),
+            "apparent_size=true UI tree must not be reused for AI"
+        );
+    });
+    assert_eq!(
+        local_coord.get_fresh(&key).map(|t| t.bytes),
+        Some(777_777),
+        "apparent_size=true scan must not poison canonical cache entry"
+    );
+
+    // Non-forced `set_root` and `widen_to` with `apparent_size = true` must NOT
+    // falsely hit `LocalScanCoordinator`.
+    update(&view, win_cx, |app, cx| {
+        app.set_root(root.clone(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(app.scan.is_some());
+        assert!(app.local_scan_flight.is_none());
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.tree().map(|t| t.bytes), Some(24_576));
+    });
+
+    let parent_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let mut parent_sentinel = Node::directory("parent");
+    parent_sentinel.children.push(Node::entry(
+        "sentinel.bin",
+        NodeKind::File,
+        888_888,
+    ));
+    aggregate(&mut parent_sentinel, Metric::Bytes);
+    local_coord.seed(parent_key.clone(), Arc::new(parent_sentinel));
+
+    update(&view, win_cx, |app, cx| {
+        app.widen_to(temp.path().to_path_buf(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(app.scan.is_some());
+        assert!(app.local_scan_flight.is_none());
+        assert!(app.joined_local_scan.is_none());
+    });
+    finish_scan(&view, win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(app.root_path, temp.path());
+        assert_eq!(app.tree().map(|t| t.bytes), Some(24_576));
+    });
+    assert_eq!(
+        local_coord.get_fresh(&parent_key).map(|t| t.bytes),
+        Some(888_888),
+        "apparent_size=true widen_to must not poison canonical parent cache"
+    );
+}
+
+#[gpui_kit::test]
+fn set_root_during_active_widen_discards_stale_child_tree_and_keeps_scan(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+
+    cx.update(init_test_theme);
+    let parent_dir = tempfile::TempDir::new().expect("parent tempdir");
+    let child_dir = parent_dir.path().join("child");
+    std::fs::create_dir_all(&child_dir).expect("mkdir child");
+    std::fs::write(child_dir.join("leaf.bin"), vec![b'c'; 8_192])
+        .expect("write child file");
+
+    let (view, win_cx) = view_over(&child_dir, cx);
+    update(&view, win_cx, |app, _| {
+        app.options = ScanOptions::default();
+    });
+    let local_coord = win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            child_dir.clone(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+
+    // Hold an active flight on the parent so `widen_to(parent)` stays in-flight
+    // deterministically while `set_root(parent)` is invoked.
+    let parent_key =
+        crate::scan_cache::normalize_local_cache_key(parent_dir.path());
+    let parent_flight = local_coord.begin_external_flight(parent_key);
+
+    update(&view, win_cx, |app, cx| {
+        app.widen_to(parent_dir.path().to_path_buf(), cx);
+    });
+    let widen_epoch = read(&view, win_cx, |app| {
+        assert!(app.is_scanning_local());
+        assert!(app.joined_local_scan.is_some());
+        assert_eq!(app.root_path, child_dir);
+        assert_eq!(app.scan_root, parent_dir.path());
+        assert!(
+            app.tree().is_some(),
+            "widen_to keeps child tree on screen while widening"
+        );
+        app.scan_epoch
+    });
+
+    // Calling `set_root(parent)` while `widen_to(parent)` is still running must
+    // immediately discard the stale child tree and clear child view state while
+    // keeping the running widening flight alive.
+    update(&view, win_cx, |app, cx| {
+        app.set_root(parent_dir.path().to_path_buf(), cx);
+    });
+    read(&view, win_cx, |app| {
+        assert_eq!(app.root_path, parent_dir.path());
+        assert!(
+            app.tree().is_none(),
+            "stale child tree must be discarded when root_path changes to above"
+        );
+        assert!(app.crumbs.is_empty());
+        assert!(app.selected.is_none());
+        assert!(app.hovered.is_none());
+        assert!(app.insights.is_empty());
+        assert!(app.is_scanning_local());
+        assert!(app.joined_local_scan.is_some());
+        assert_eq!(
+            app.scan_epoch, widen_epoch,
+            "active widening scan must stay alive without restarting"
+        );
+    });
+    draw(win_cx);
+
+    let mut parent_tree = Node::directory("parent");
+    let mut child_node = Node::directory("child");
+    child_node
+        .children
+        .push(Node::entry("leaf.bin", NodeKind::File, 8_192));
+    parent_tree.children.push(child_node);
+    parent_tree.children.push(Node::entry(
+        "sibling.bin",
+        NodeKind::File,
+        16_384,
+    ));
+    aggregate(&mut parent_tree, Metric::Bytes);
+    let expected_bytes = parent_tree.bytes;
+    parent_flight.finish(Ok(Arc::new(parent_tree)));
+
+    let running =
+        update(&view, win_cx, |app, cx| app.poll_scan_once(widen_epoch, cx));
+    assert!(!running);
+    read(&view, win_cx, |app| {
+        assert!(!app.is_scanning_local());
+        assert_eq!(app.root_path, parent_dir.path());
+        assert_eq!(app.tree().map(|t| t.bytes), Some(expected_bytes));
+    });
 }

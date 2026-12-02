@@ -1840,7 +1840,7 @@ fn host_tabs_strip(
 fn trail(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
     let steps = app.breadcrumbs();
     let last = steps.len().saturating_sub(1);
-    let widening = app.scan.is_some() && app.scan_root != app.root_path;
+    let widening = app.is_scanning_local() && app.scan_root != app.root_path;
     let hidden = if steps.len() > TRAIL_STEPS {
         2..steps.len() - (TRAIL_STEPS - 3)
     } else {
@@ -3950,8 +3950,7 @@ fn scanning_panel(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
             ));
     }
     let progress = &app.progress;
-    let cancelled =
-        app.scan.is_none() && app.remote_scan.is_none() && progress.cancelled;
+    let cancelled = !app.is_scanning_any() && progress.cancelled;
     let recent_dir = if app.remote.is_some() {
         app.remote_progress.directory.as_ref()
     } else {
@@ -4061,18 +4060,7 @@ fn scanning_panel(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
                 }),
         )
         // A failed scan has nothing left to cancel either.
-        .child(if app.scan.is_none() && app.remote_scan.is_none() {
-            button(
-                "scan-again",
-                crate::i18n::explore::scanning::scan_again(locale),
-                ButtonVariant::Outline,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.start_scan(cx);
-                window.focus(&this.focus, cx);
-            }))
-        } else {
+        .child(if app.is_scanning_any() {
             button(
                 "cancel-scan",
                 crate::i18n::explore::scanning::cancel(locale),
@@ -4081,6 +4069,17 @@ fn scanning_panel(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.cancel_scan(cx);
+                window.focus(&this.focus, cx);
+            }))
+        } else {
+            button(
+                "scan-again",
+                crate::i18n::explore::scanning::scan_again(locale),
+                ButtonVariant::Outline,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.start_scan(cx);
                 window.focus(&this.focus, cx);
             }))
         })
@@ -5020,7 +5019,7 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
     if let Some(space) = app.space {
         body = body.child(widgets::space_meter_in(space, 0, locale, cx));
     }
-    if app.scan.is_some() {
+    if app.is_scanning_any() {
         body = body
             .child(
                 div()

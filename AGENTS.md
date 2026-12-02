@@ -129,6 +129,16 @@ and `cargo build --release` directly; CI runs the gate on both systems.
     mark and removal APIs. Only a complete scan may replace the real tree.
     Counters and sampled paths belong in fixed, monospace progress lanes.
 
+12. **Single scanner source of truth & 60s TTL single-flight reuse.** All
+    directory and file size accounting across GUI, AI, MCP, and CLI comes from
+    `ruum_core::scan` (`st_blocks * 512` + hardlink de-duplication) and
+    `ruum_core::remote::RemoteScan` via `Node` trees — never ad-hoc
+    `fs::read_dir` or `meta.len()` directory walkers. Normal callers coalesce
+    and reuse 60-second snapshots (including clean ancestor subtree slices)
+    through `ruum_core::scan_cache` and never cancel an already-running scan;
+    only explicit user refreshes, option toggles, or post-deletion invalidation
+    may supersede an in-flight scan.
+
 ## Where changes belong
 
 | change | where |
@@ -136,7 +146,10 @@ and `cargo build --release` directly; CI runs the gate on both systems.
 | bounded Unix SSH traversal | `crates/ruum-core/src/remote_walk.rs` |
 | SSH protocol, discovery and transport | `crates/ruum-core/src/remote.rs` |
 | measurement, filtering, parallelism | `crates/ruum-core/src/scan.rs` |
+| 60s scan cache & single-flight coordinator | `crates/ruum-core/src/scan_cache.rs` |
 | what a node is, or a derived total | `crates/ruum-core/src/tree.rs` |
+| unified AI routing, prompt & proposal rules | `crates/ruum-core/src/ai/` |
+| external AI CLI invocation & subprocess runner | `crates/ruum-core/src/ai_cli.rs` |
 | watchdog service lifecycle & OS autostart | `crates/ruum-core/src/watchdog_service.rs` |
 | self-CLI PATH registration across OSes | `crates/ruum-core/src/cli_install.rs` |
 | tile geometry, nesting, the merged tail | `crates/ruum-core/src/treemap.rs` |

@@ -593,12 +593,18 @@ fn retry_backoff_duration(err: &CloudGatewayError, attempt: u32) -> Duration {
     Duration::from_millis(ms)
 }
 
-fn protocol_error(message: impl Into<String>) -> CloudGatewayError {
+fn protocol_error(
+    message: impl Into<String>,
+    trace_id: Option<&str>,
+) -> CloudGatewayError {
     CloudGatewayError {
         status: None,
         code: Some("COMMON_UPSTREAM_PROTOCOL_ERROR".to_owned()),
         message: message.into(),
-        trace_id: None,
+        trace_id: trace_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
         retry_after_secs: None,
         is_timeout: false,
     }
@@ -721,11 +727,13 @@ impl SseAccumulator {
         &mut self,
         buf: &mut String,
         piece: &str,
+        trace_id: Option<&str>,
     ) -> Result<(), CloudGatewayError> {
         let next = self.accum_bytes.saturating_add(piece.len());
         if next > MAX_SSE_ACCUM_BYTES {
             return Err(protocol_error(
                 "Ruum Cloud SSE response exceeded 2 MiB limit",
+                trace_id,
             ));
         }
         self.accum_bytes = next;
@@ -737,6 +745,7 @@ impl SseAccumulator {
         &mut self,
         arr: &[Value],
         cb: Option<&CloudStageCallback>,
+        trace_id: Option<&str>,
     ) -> Result<(), CloudGatewayError> {
         for item in arr {
             let fallback_idx = self.tool_calls.len();
@@ -766,6 +775,7 @@ impl SseAccumulator {
                     if next > MAX_SSE_ACCUM_BYTES {
                         return Err(protocol_error(
                             "Ruum Cloud SSE response exceeded 2 MiB limit",
+                            trace_id,
                         ));
                     }
                     self.accum_bytes = next;
@@ -794,7 +804,10 @@ impl SseAccumulator {
             return Ok(true);
         }
         let val: Value = serde_json::from_str(payload).map_err(|err| {
-            protocol_error(format!("invalid Ruum Cloud SSE JSON chunk: {err}"))
+            protocol_error(
+                format!("invalid Ruum Cloud SSE JSON chunk: {err}"),
+                header_trace,
+            )
         })?;
         if val.get("error").is_some_and(|e| !e.is_null()) {
             return Err(parse_sse_error_frame(&val, header_trace));
@@ -817,7 +830,7 @@ impl SseAccumulator {
                 .filter(|s| !s.is_empty())
             {
                 let mut tmp = std::mem::take(&mut self.reasoning);
-                let res = self.push_bounded(&mut tmp, reasoning);
+                let res = self.push_bounded(&mut tmp, reasoning, header_trace);
                 self.reasoning = tmp;
                 res?;
                 self.emit_stage(cb, CloudStreamStage::Thinking);
@@ -828,7 +841,7 @@ impl SseAccumulator {
                 .filter(|s| !s.is_empty())
             {
                 let mut tmp = std::mem::take(&mut self.content);
-                let res = self.push_bounded(&mut tmp, text);
+                let res = self.push_bounded(&mut tmp, text, header_trace);
                 self.content = tmp;
                 res?;
                 self.emit_stage(cb, CloudStreamStage::Generating);
@@ -836,7 +849,7 @@ impl SseAccumulator {
             if let Some(tc_arr) =
                 delta.get("tool_calls").and_then(Value::as_array)
             {
-                self.apply_delta_tool_calls(tc_arr, cb)?;
+                self.apply_delta_tool_calls(tc_arr, cb, header_trace)?;
             }
         }
         if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
@@ -854,7 +867,10 @@ impl SseAccumulator {
     ) -> Result<bool, CloudGatewayError> {
         let stripped = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
         let line = std::str::from_utf8(stripped).map_err(|err| {
-            protocol_error(format!("invalid UTF-8 in Ruum Cloud SSE: {err}"))
+            protocol_error(
+                format!("invalid UTF-8 in Ruum Cloud SSE: {err}"),
+                header_trace,
+            )
         })?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -878,10 +894,14 @@ impl SseAccumulator {
         Ok(false)
     }
 
-    fn into_completion_json(self) -> Result<Value, CloudGatewayError> {
+    fn into_completion_json(
+        self,
+        header_trace: Option<&str>,
+    ) -> Result<Value, CloudGatewayError> {
         if !self.saw_terminal {
             return Err(protocol_error(
                 "Ruum Cloud SSE stream ended before [DONE] or finish_reason",
+                header_trace,
             ));
         }
         let mut message = Map::new();
@@ -960,9 +980,10 @@ impl RuumCloudLlm {
                     }));
                 }
                 Ok(Err(err)) => {
-                    return Ok(Err(protocol_error(format!(
-                        "Ruum Cloud SSE stream error: {err}"
-                    ))));
+                    return Ok(Err(protocol_error(
+                        format!("Ruum Cloud SSE stream error: {err}"),
+                        header_trace,
+                    )));
                 }
                 Ok(Ok(None)) => break,
                 Ok(Ok(Some(bytes))) => bytes,
@@ -975,6 +996,7 @@ impl RuumCloudLlm {
                 {
                     return Ok(Err(protocol_error(
                         "Ruum Cloud SSE line exceeded 1 MiB limit",
+                        header_trace,
                     )));
                 }
                 let stop_now = if pending.is_empty() {
@@ -1009,6 +1031,7 @@ impl RuumCloudLlm {
                 {
                     return Ok(Err(protocol_error(
                         "Ruum Cloud SSE line exceeded 1 MiB limit",
+                        header_trace,
                     )));
                 }
                 pending.extend_from_slice(slice);
@@ -1026,7 +1049,7 @@ impl RuumCloudLlm {
             return Ok(Err(err));
         }
 
-        Ok(accum.into_completion_json())
+        Ok(accum.into_completion_json(header_trace))
     }
 }
 
@@ -1131,14 +1154,15 @@ impl Llm for RuumCloudLlm {
                         code: Some("COMMON_UPSTREAM_TIMEOUT".to_owned()),
                         message: "Ruum Cloud inference response timed out"
                             .to_owned(),
-                        trace_id: header_trace,
+                        trace_id: header_trace.clone(),
                         retry_after_secs: None,
                         is_timeout: true,
                     })?
                     .map_err(|err| {
-                        protocol_error(format!(
-                            "invalid Ruum Cloud JSON response: {err}"
-                        ))
+                        protocol_error(
+                            format!("invalid Ruum Cloud JSON response: {err}"),
+                            header_trace.as_deref(),
+                        )
                     })
             };
             match race_cancel(self.cancel.as_ref(), json_fut).await {
@@ -1149,7 +1173,9 @@ impl Llm for RuumCloudLlm {
         };
 
         let llm_resp = parse_cloud_chat_response(&raw_json, &declared_tools)
-            .map_err(|msg| self.record_error(protocol_error(msg)))?;
+            .map_err(|msg| {
+                self.record_error(protocol_error(msg, header_trace.as_deref()))
+            })?;
 
         let stream_out: Pin<
             Box<dyn futures::Stream<Item = AdkResult<LlmResponse>> + Send>,

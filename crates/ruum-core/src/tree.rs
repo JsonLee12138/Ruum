@@ -200,6 +200,94 @@ impl Node {
         self.children.iter().find(|child| &*child.name == name)
     }
 
+    /// The child with this name, optionally matching ASCII case-insensitively
+    /// for macOS / Windows filesystems. Exact matches win first.
+    pub fn child_named_for_os(
+        &self,
+        name: &str,
+        case_insensitive: bool,
+    ) -> Option<&Self> {
+        if let Some(exact) = self.child_named(name) {
+            return Some(exact);
+        }
+        if case_insensitive {
+            self.children
+                .iter()
+                .find(|child| child.name.eq_ignore_ascii_case(name))
+        } else {
+            None
+        }
+    }
+
+    /// Follow a relative path beneath this node using exact segment matching.
+    pub fn find_relative(&self, rel: &Path) -> Option<&Self> {
+        self.find_relative_for_os(rel, false)
+    }
+
+    /// Follow a relative path beneath this node, optionally using ASCII
+    /// case-insensitive segment matching for macOS / Windows filesystems.
+    pub fn find_relative_for_os(
+        &self,
+        rel: &Path,
+        case_insensitive: bool,
+    ) -> Option<&Self> {
+        let mut current = self;
+        for component in rel.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::Normal(name) => {
+                    if !current.is_dir() {
+                        return None;
+                    }
+                    let name_str = name.to_str()?;
+                    current = current
+                        .child_named_for_os(name_str, case_insensitive)?;
+                }
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_) => return None,
+            }
+        }
+        Some(current)
+    }
+
+    /// Follow a relative path beneath this node, requiring `self` and every
+    /// traversed segment to be a clean directory (`is_dir() && !read_error`).
+    pub fn find_relative_dir_clean(&self, rel: &Path) -> Option<&Self> {
+        self.find_relative_dir_clean_for_os(rel, false)
+    }
+
+    /// Like [`Self::find_relative_dir_clean`], with optional ASCII
+    /// case-insensitive matching for macOS / Windows filesystems.
+    pub fn find_relative_dir_clean_for_os(
+        &self,
+        rel: &Path,
+        case_insensitive: bool,
+    ) -> Option<&Self> {
+        if !self.is_dir() || self.read_error {
+            return None;
+        }
+        let mut current = self;
+        for component in rel.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::Normal(name) => {
+                    let name_str = name.to_str()?;
+                    let child = current
+                        .child_named_for_os(name_str, case_insensitive)?;
+                    if !child.is_dir() || child.read_error {
+                        return None;
+                    }
+                    current = child;
+                }
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_) => return None,
+            }
+        }
+        Some(current)
+    }
+
     pub fn child(&self, index: usize) -> Option<&Self> {
         self.children.get(index)
     }
@@ -600,5 +688,101 @@ mod tests {
         root.children.push(nested);
         assert_eq!(root.depth(), 2);
         assert_eq!(leaf("x", 0).depth(), 0);
+    }
+
+    #[test]
+    fn find_relative_handles_exact_case_curdir_symlinks_and_files() {
+        let mut root = Node::directory("root");
+        let mut proj = Node::directory("Projects");
+        let mut sub = Node::directory("Ruum");
+        sub.children.push(leaf("Cargo.toml", 42));
+        proj.children.push(sub);
+        proj.children
+            .push(Node::entry("alias", NodeKind::Symlink, 0));
+        root.children.push(proj);
+
+        assert_eq!(
+            root.find_relative(Path::new(".")).map(|n| &*n.name),
+            Some("root")
+        );
+        assert_eq!(
+            root.find_relative(Path::new("./Projects/./Ruum/Cargo.toml"))
+                .map(|n| n.bytes),
+            Some(42)
+        );
+        assert_eq!(
+            root.find_relative(Path::new("Projects/alias"))
+                .map(|n| n.kind),
+            Some(NodeKind::Symlink)
+        );
+        // Case sensitivity: exact fails, case-insensitive succeeds.
+        assert!(root.find_relative(Path::new("projects/ruum")).is_none());
+        assert_eq!(
+            root.find_relative_for_os(Path::new("projects/ruum"), true)
+                .map(|n| &*n.name),
+            Some("Ruum")
+        );
+        // Parent traversal and absolute paths are rejected.
+        assert!(root.find_relative(Path::new("../Projects")).is_none());
+        assert!(root.find_relative(Path::new("/Projects")).is_none());
+    }
+
+    #[test]
+    fn find_relative_dir_clean_rejects_files_symlinks_and_read_errors() {
+        let mut root = Node::directory("root");
+        let mut clean = Node::directory("Clean");
+        clean.children.push(Node::directory("Nested"));
+        clean.children.push(leaf("file.bin", 128));
+        clean
+            .children
+            .push(Node::entry("link", NodeKind::Symlink, 0));
+
+        let mut bad_mid = Node::directory("Unreadable");
+        bad_mid.read_error = true;
+        bad_mid.children.push(Node::directory("Inside"));
+
+        let mut bad_leaf = Node::directory("BadLeaf");
+        bad_leaf.read_error = true;
+
+        root.children.push(clean);
+        root.children.push(bad_mid);
+        root.children.push(bad_leaf);
+
+        assert_eq!(
+            root.find_relative_dir_clean(Path::new("./Clean/./Nested"))
+                .map(|n| &*n.name),
+            Some("Nested")
+        );
+        assert_eq!(
+            root.find_relative_dir_clean_for_os(
+                Path::new("clean/nested"),
+                true,
+            )
+            .map(|n| &*n.name),
+            Some("Nested")
+        );
+        // Files and symlinks are never clean directories.
+        assert!(
+            root.find_relative_dir_clean(Path::new("Clean/file.bin"))
+                .is_none()
+        );
+        assert!(
+            root.find_relative_dir_clean(Path::new("Clean/link"))
+                .is_none()
+        );
+        // Intermediate or target `read_error` invalidates clean descent.
+        assert!(
+            root.find_relative_dir_clean(Path::new("Unreadable/Inside"))
+                .is_none()
+        );
+        assert!(root.find_relative_dir_clean(Path::new("BadLeaf")).is_none());
+
+        // Root `read_error` rejects even empty / `.` lookups.
+        root.read_error = true;
+        assert!(root.find_relative_dir_clean(Path::new("")).is_none());
+        assert!(
+            root.find_relative_dir_clean(Path::new("Clean/Nested"))
+                .is_none()
+        );
     }
 }

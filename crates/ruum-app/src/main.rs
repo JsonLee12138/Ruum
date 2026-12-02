@@ -2188,7 +2188,7 @@ pub(crate) enum AiAnalysisOrigin {
 
 #[derive(Clone, Debug)]
 struct ActiveAiJob {
-    token: ruum_core::ai_cli::CancelToken,
+    token: ruum_core::ai::CancelToken,
     origin: AiAnalysisOrigin,
     seq: u64,
 }
@@ -2200,8 +2200,8 @@ pub(crate) fn begin_ai_job(
     key: AiEventKey,
     origin: AiAnalysisOrigin,
     cx: &mut App,
-) -> Option<(u64, ruum_core::ai_cli::CancelToken)> {
-    let token = ruum_core::ai_cli::CancelToken::new();
+) -> Option<(u64, ruum_core::ai::CancelToken)> {
+    let token = ruum_core::ai::CancelToken::new();
     if !cx.has_global::<AppRuntime>() {
         return Some((1, token));
     }
@@ -3216,7 +3216,7 @@ fn maybe_run_in_app_watchdog_tick(cx: &mut App) {
         let now_secs = now_unix_secs();
         let adapter = InProcessConfirmAdapter { tx: confirm_tx };
         let notifier = InProcessNotificationAdapter { tx: notif_tx };
-        let mut ai_ctx = ruum_core::ai_cli::AiExecutionContext::default()
+        let mut ai_ctx = ruum_core::ai::AiExecutionContext::default()
             .with_db_path(db.db_path().to_path_buf())
             .with_event_key(event_key);
         if let Some(tok) = cancel_token {
@@ -3303,14 +3303,12 @@ pub(crate) fn trigger_background_ai_analysis_with(
 
     let task = cx.background_executor().spawn(async move {
         let home =
-            home_override
-                .or_else(std::env::home_dir)
-                .ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        "cannot find home directory",
-                    )
-                })?;
+            home_override.or_else(std::env::home_dir).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "cannot find home directory",
+                )
+            })?;
         let db = match db_path.as_deref() {
             Some(path) => {
                 StorageDb::open(path).map_err(std::io::Error::other)?
@@ -3329,7 +3327,7 @@ pub(crate) fn trigger_background_ai_analysis_with(
         let now_secs = now_unix_secs();
         let runner = ruum_core::ai_cli::DefaultCommandRunner;
         let docker = DockerFactory::create().probe(&DockerEnv::current());
-        let mut ai_ctx = ruum_core::ai_cli::AiExecutionContext::default()
+        let mut ai_ctx = ruum_core::ai::AiExecutionContext::default()
             .with_db_path(db.db_path().to_path_buf())
             .with_locale(locale)
             .with_user_home(home.clone())
@@ -3344,47 +3342,36 @@ pub(crate) fn trigger_background_ai_analysis_with(
         if let Some(store) = shared_cred_store {
             ai_ctx = ai_ctx.with_credential_store(store);
         }
+        if let Some(coord) = local_coord.as_ref() {
+            ai_ctx = ai_ctx.with_local_scan_coordinator(Arc::clone(coord));
+        }
+        if !allow_bg_scan {
+            ai_ctx = ai_ctx.with_disable_fallback_scan(true);
+        }
         let cache_key = crate::scan_cache::normalize_local_cache_key(&home);
-        let existing_tree = if let Some(fresh) =
-            local_coord.as_ref().and_then(|c| c.get_fresh(&cache_key))
+        let existing_tree = if let Some(fresh) = local_coord
+            .as_ref()
+            .and_then(|c| c.get_fresh_or_ancestor(&cache_key))
         {
             Some(fresh)
         } else if allow_bg_scan && let Some(coord) = local_coord.as_ref() {
             if cancel_flag.load(Ordering::Acquire) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Interrupted,
-                    ruum_core::ai_cli::AI_CANCELLED_SENTINEL,
+                    ruum_core::ai::AI_CANCELLED_SENTINEL,
                 ));
             }
             ai_ctx.report_stage(ruum_core::AiProgressStage::Scanning);
             stage_signal.notify();
-            let scan_root = home.clone();
-            match coord.get_or_scan_with(
+            match crate::state::coalesced_local_scan_with_retry(
+                coord,
                 &cache_key,
+                &home,
+                &ruum_core::scan::ScanOptions::default(),
                 &cancel_flag,
-                crate::scan_cache::SCAN_CACHE_TTL,
-                move |worker_cancel| {
-                    let handle = ruum_core::scan::ScanHandle::spawn(
-                        scan_root,
-                        ruum_core::scan::ScanOptions::default(),
-                    );
-                    handle
-                        .wait_cancellable(&worker_cancel)
-                        .map(Arc::new)
-                        .map_err(|err| {
-                            if worker_cancel.load(Ordering::Acquire)
-                                || err.kind() == std::io::ErrorKind::Interrupted
-                            {
-                                ruum_core::ai_cli::AI_CANCELLED_SENTINEL
-                                    .to_owned()
-                            } else {
-                                err.to_string()
-                            }
-                        })
-                },
             ) {
                 Ok(tree) => Some(tree),
-                Err(err) if ruum_core::ai_cli::is_ai_cancelled_error(&err) => {
+                Err(err) if ruum_core::ai::is_ai_cancelled_error(&err) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         err,
@@ -3396,7 +3383,7 @@ pub(crate) fn trigger_background_ai_analysis_with(
             None
         };
         let proposal =
-            match ruum_core::ai_cli::run_analysis_with_tree_for_config_with_context(
+            match ruum_core::ai::run_analysis_with_tree_for_config_with_context(
                 &ai_cfg,
                 &home,
                 &exe,
@@ -3406,7 +3393,7 @@ pub(crate) fn trigger_background_ai_analysis_with(
                 &ai_ctx,
             ) {
                 Ok(proposal) => proposal,
-                Err(err) if ruum_core::ai_cli::is_ai_cancelled_error(&err) => {
+                Err(err) if ruum_core::ai::is_ai_cancelled_error(&err) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         err,
@@ -3414,9 +3401,10 @@ pub(crate) fn trigger_background_ai_analysis_with(
                 }
                 Err(err) => {
                     let err_secs = now_unix_secs();
-                    let summary = ruum_core::watchdog::format_ai_failure_summary(
-                        &err, locale,
-                    );
+                    let summary =
+                        ruum_core::watchdog::format_ai_failure_summary(
+                            &err, locale,
+                        );
                     let _ = db.record_ai_error(&summary, err_secs);
                     return Err(std::io::Error::other(err));
                 }
@@ -3467,7 +3455,7 @@ pub(crate) fn trigger_background_ai_analysis_with(
                 }
                 Err(err) => {
                     let raw = err.to_string();
-                    if ruum_core::ai_cli::is_ai_cancelled_error(&raw) {
+                    if ruum_core::ai::is_ai_cancelled_error(&raw) {
                         return;
                     }
                     let kind = ruum_core::watchdog::classify_ai_failure(&raw);

@@ -1353,8 +1353,23 @@ pub struct ExploreSessionSnapshot {
     pub scan: Option<ScanHandle>,
     pub local_scan_flight:
         Option<crate::scan_cache::ExternalFlightHandle<PathBuf, Arc<Node>>>,
+    pub joined_local_scan:
+        Option<crate::scan_cache::JoinedFlightHandle<PathBuf, Arc<Node>>>,
     pub remote_scan: Option<ruum_core::remote::RemoteScan>,
+    pub remote_scan_flight: Option<
+        crate::scan_cache::ExternalFlightHandle<
+            String,
+            Arc<ruum_core::remote::Snapshot>,
+        >,
+    >,
+    pub joined_remote_scan: Option<
+        crate::scan_cache::JoinedFlightHandle<
+            String,
+            Arc<ruum_core::remote::Snapshot>,
+        >,
+    >,
     pub remote_disk: bool,
+    pub remote_scan_is_disk: bool,
     pub remote_progress: ruum_core::remote_progress::Progress,
     pub scan_preview: Option<Arc<ruum_core::scan_preview::Preview>>,
     pub preview_updated: Option<Instant>,
@@ -1411,8 +1426,12 @@ impl Default for ExploreSessionSnapshot {
             tree: None,
             scan: None,
             local_scan_flight: None,
+            joined_local_scan: None,
             remote_scan: None,
+            remote_scan_flight: None,
+            joined_remote_scan: None,
             remote_disk: false,
+            remote_scan_is_disk: false,
             remote_progress: ruum_core::remote_progress::Progress::default(),
             scan_preview: None,
             preview_updated: None,
@@ -1460,6 +1479,23 @@ impl Default for ExploreSessionSnapshot {
             active_ssh_profile_id: None,
             active_ssh_session: None,
         }
+    }
+}
+
+impl ExploreSessionSnapshot {
+    #[must_use]
+    pub const fn is_scanning_local(&self) -> bool {
+        self.scan.is_some() || self.joined_local_scan.is_some()
+    }
+
+    #[must_use]
+    pub const fn is_scanning_remote(&self) -> bool {
+        self.remote_scan.is_some() || self.joined_remote_scan.is_some()
+    }
+
+    #[must_use]
+    pub const fn is_scanning_any(&self) -> bool {
+        self.is_scanning_local() || self.is_scanning_remote()
     }
 }
 
@@ -1523,7 +1559,20 @@ pub struct Ruum {
     pub root_path: PathBuf,
     pub remote: Option<String>,
     remote_disk: bool,
+    remote_scan_is_disk: bool,
     pub remote_scan: Option<ruum_core::remote::RemoteScan>,
+    pub remote_scan_flight: Option<
+        crate::scan_cache::ExternalFlightHandle<
+            String,
+            Arc<ruum_core::remote::Snapshot>,
+        >,
+    >,
+    pub joined_remote_scan: Option<
+        crate::scan_cache::JoinedFlightHandle<
+            String,
+            Arc<ruum_core::remote::Snapshot>,
+        >,
+    >,
     pub remote_progress: ruum_core::remote_progress::Progress,
     pub scan_preview: Option<Arc<ruum_core::scan_preview::Preview>>,
     preview_updated: Option<Instant>,
@@ -1593,6 +1642,8 @@ pub struct Ruum {
     pub scan: Option<ScanHandle>,
     pub local_scan_flight:
         Option<crate::scan_cache::ExternalFlightHandle<PathBuf, Arc<Node>>>,
+    pub joined_local_scan:
+        Option<crate::scan_cache::JoinedFlightHandle<PathBuf, Arc<Node>>>,
     pub scan_epoch: u64,
     pub progress: ScanSnapshot,
     pub scan_error: Option<String>,
@@ -1847,15 +1898,15 @@ pub struct Ruum {
     /// Generation counter for discarding stale model list fetches.
     pub watchdog_fetch_epoch: u64,
     /// Models discovered for the active AI CLI provider.
-    pub watchdog_models: Vec<ruum_core::ai_cli::DiscoveredModel>,
+    pub watchdog_models: Vec<ruum_core::ai::DiscoveredModel>,
     /// Model IDs currently running a speed benchmark (or `(default)`).
     pub watchdog_benchmarking_models: FxHashSet<String>,
     /// Generation counter for discarding stale model speed probes on switch.
     pub watchdog_benchmark_epoch: u64,
     /// Cooperative cancel token aborting in-flight batch speed benchmarks.
-    pub benchmark_cancel_token: Option<ruum_core::ai_cli::CancelToken>,
+    pub benchmark_cancel_token: Option<ruum_core::ai::CancelToken>,
     /// Latest per-model speed test results in milliseconds.
-    pub watchdog_speed_results: Vec<ruum_core::ai_cli::ModelSpeedResult>,
+    pub watchdog_speed_results: Vec<ruum_core::ai::ModelSpeedResult>,
     /// True while saving settings / updating OS background service.
     pub watchdog_saving: bool,
     /// True while a manual Watchdog AI analysis runs in the background.
@@ -2155,7 +2206,10 @@ impl Ruum {
             root_path,
             remote,
             remote_disk,
+            remote_scan_is_disk: false,
             remote_scan: None,
+            remote_scan_flight: None,
+            joined_remote_scan: None,
             scan_preview: None,
             preview_updated: None,
             remote_progress: ruum_core::remote_progress::Progress::default(),
@@ -2205,6 +2259,7 @@ impl Ruum {
             tree: None,
             scan: None,
             local_scan_flight: None,
+            joined_local_scan: None,
             scan_epoch: 0,
             progress: ScanSnapshot::default(),
             scan_error: None,
@@ -2413,7 +2468,7 @@ impl Ruum {
             ruum_core::removal::prime_mount_points();
         }
         if start {
-            tree.start_scan(cx);
+            tree.start_scan_reusable(cx);
         } else {
             tree.open_volumes(cx);
         }
@@ -2439,6 +2494,9 @@ impl Ruum {
         if let Some(scan) = app.scan.take() {
             scan.cancel();
         }
+        app.joined_local_scan = None;
+        app.joined_remote_scan = None;
+        app.remote_scan_flight = None;
         app.scan_epoch += 1;
         app.marks.refresh(&app.root_path, &tree, app.options.metric);
         let tree_arc = Arc::new(tree);
@@ -2446,6 +2504,7 @@ impl Ruum {
             flight.finish(Ok(Arc::clone(&tree_arc)));
         }
         app.tree = Some(tree_arc);
+        app.selected = None;
         app.cache = None;
         app.refresh_insights();
         app.select_largest(cx);
@@ -2458,7 +2517,7 @@ impl Ruum {
         if self.remote.is_some() {
             self.root_path = root;
             self.remote_disk = false;
-            self.start_scan(cx);
+            self.start_scan_reusable(cx);
             return;
         }
         self.space = space_info(&root).ok();
@@ -2468,9 +2527,27 @@ impl Ruum {
         self.disk_root =
             volume_root_for(&root).or_else(|| self.disk_root.take());
         self.file_table = file_table_readable(&root);
+        let root_key = crate::scan_cache::normalize_local_cache_key(&root);
+        if self.is_scanning_local()
+            && crate::scan_cache::normalize_local_cache_key(&self.scan_root)
+                == root_key
+            && crate::scan_cache::normalize_local_cache_key(&self.root_path)
+                != root_key
+        {
+            discard(self.tree.take());
+            self.crumbs.clear();
+            self.selected = None;
+            self.hovered = None;
+            self.view = View::default();
+            self.cache = None;
+            self.insights.clear();
+            self.git.clear();
+            self.git_pending.clear();
+            self.clear_filter();
+        }
         self.root_path = root;
         self.screen = Screen::Explore;
-        self.start_scan(cx);
+        self.start_scan_reusable(cx);
     }
 
     /// Go up to `above`, a directory containing the scanned root.
@@ -2490,10 +2567,18 @@ impl Ruum {
         if !self.root_path.starts_with(&above) || self.root_path == above {
             return;
         }
+        let above_key = crate::scan_cache::normalize_local_cache_key(&above);
+        if self.is_scanning_local()
+            && crate::scan_cache::normalize_local_cache_key(&self.scan_root)
+                == above_key
+        {
+            return;
+        }
         if let Some(scan) = self.scan.take() {
             scan.cancel();
         }
         self.local_scan_flight = None;
+        self.joined_local_scan = None;
         self.scan_epoch += 1;
         let epoch = self.scan_epoch;
         self.progress = ScanSnapshot::default();
@@ -2502,16 +2587,41 @@ impl Ruum {
         self.scan_elapsed = None;
         self.scan_root.clone_from(&above);
         self.remember();
+        if self.options.is_default_cache_compatible()
+            && let Some(coord) = crate::local_scan_coordinator(cx)
+        {
+            match coord.join_or_begin_external_local(
+                &above_key,
+                crate::scan_cache::SCAN_CACHE_TTL,
+            ) {
+                crate::scan_cache::ExternalFlightStart::Cached(tree_arc) => {
+                    self.apply_completed_local_tree(
+                        tree_arc,
+                        Some(Duration::ZERO),
+                        true,
+                        cx,
+                    );
+                    if self.has_any_active_scan() {
+                        Self::poll_scan(epoch, cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                crate::scan_cache::ExternalFlightStart::Joined(handle) => {
+                    self.joined_local_scan = Some(handle);
+                    Self::poll_scan(epoch, cx);
+                    cx.notify();
+                    return;
+                }
+                crate::scan_cache::ExternalFlightStart::Owned(flight) => {
+                    self.local_scan_flight = Some(flight);
+                }
+            }
+        }
         let known = Known {
             path: self.root_path.clone(),
             tree,
         };
-        if let Some(coord) = crate::local_scan_coordinator(cx) {
-            coord.invalidate_all();
-            self.local_scan_flight = Some(coord.begin_external_flight(
-                crate::scan_cache::normalize_local_cache_key(&above),
-            ));
-        }
         self.scan = Some(ScanHandle::spawn_with(
             above,
             self.options.clone(),
@@ -3025,7 +3135,7 @@ impl Ruum {
         }
         self.docker_probing = true;
         self.start_scan(cx);
-        if self.remote_scan.is_none() {
+        if !self.is_scanning_remote() {
             self.docker_probing = false;
             if let Some(err) = self.scan_error.clone() {
                 self.push_toast(err, Status::Error, cx);
@@ -3952,8 +4062,8 @@ impl Ruum {
     fn snapshot_ai_execution_context(
         &self,
         cx: &App,
-    ) -> ruum_core::ai_cli::AiExecutionContext {
-        let mut ctx = ruum_core::ai_cli::AiExecutionContext::default();
+    ) -> ruum_core::ai::AiExecutionContext {
+        let mut ctx = ruum_core::ai::AiExecutionContext::default();
         if let Some(ref db_path) = self.db_path {
             ctx = ctx.with_db_path(db_path.clone());
         }
@@ -3978,8 +4088,8 @@ impl Ruum {
 
     fn snapshot_cloud_execution_context(
         &self,
-    ) -> ruum_core::ai_cli::AiExecutionContext {
-        let mut ctx = ruum_core::ai_cli::AiExecutionContext::default();
+    ) -> ruum_core::ai::AiExecutionContext {
+        let mut ctx = ruum_core::ai::AiExecutionContext::default();
         if let Some(ref db_path) = self.db_path {
             ctx = ctx.with_db_path(db_path.clone());
         }
@@ -3992,8 +4102,8 @@ impl Ruum {
 
     fn attach_lazy_credential_store(
         &self,
-        mut ctx: ruum_core::ai_cli::AiExecutionContext,
-    ) -> ruum_core::ai_cli::AiExecutionContext {
+        mut ctx: ruum_core::ai::AiExecutionContext,
+    ) -> ruum_core::ai::AiExecutionContext {
         if let Some(ref store) = self.cred_store {
             ctx = ctx.with_credential_store(store.clone());
         } else if let Some(ref db_path) = self.db_path
@@ -4001,7 +4111,7 @@ impl Ruum {
             && !dir.as_os_str().is_empty()
         {
             ctx = ctx.with_credential_store(LazyCredentialStore::platform(dir));
-        } else if cfg!(test) && !ruum_core::ai_cli::env_api_key_present() {
+        } else if cfg!(test) && !ruum_core::ai::env_api_key_present() {
             ctx = ctx.with_credential_store(LazyCredentialStore::unavailable(
                 "no credential store configured in test",
             ));
@@ -6393,7 +6503,7 @@ impl Ruum {
                     ruum_core::ai_cli::SHORT_COMMAND_TIMEOUT_SECS,
                 ),
             );
-            ruum_core::ai_cli::test_connection_for_config_with_context(
+            ruum_core::ai::test_connection_for_config_with_context(
                 &temp_cfg, &runner, &ai_ctx,
             )
         });
@@ -6456,7 +6566,7 @@ impl Ruum {
                     ruum_core::ai_cli::SHORT_COMMAND_TIMEOUT_SECS,
                 ),
             );
-            ruum_core::ai_cli::discover_models_for_config_with_context(
+            ruum_core::ai::discover_models_for_config_with_context(
                 &temp_cfg, &runner, &ai_ctx,
             )
         });
@@ -6515,10 +6625,7 @@ impl Ruum {
         .detach();
     }
 
-    fn upsert_speed_result(
-        &mut self,
-        result: ruum_core::ai_cli::ModelSpeedResult,
-    ) {
+    fn upsert_speed_result(&mut self, result: ruum_core::ai::ModelSpeedResult) {
         if let Some(existing) = self
             .watchdog_speed_results
             .iter_mut()
@@ -6549,7 +6656,7 @@ impl Ruum {
         }
         let bench_cancel = self
             .benchmark_cancel_token
-            .get_or_insert_with(ruum_core::ai_cli::CancelToken::new)
+            .get_or_insert_with(ruum_core::ai::CancelToken::new)
             .clone();
         let ai_ctx = self
             .snapshot_ai_execution_context(cx)
@@ -6562,7 +6669,7 @@ impl Ruum {
             let runner = ruum_core::ai_cli::TimedCommandRunner::new(
                 Duration::from_secs(ruum_core::ai_cli::BENCHMARK_TIMEOUT_SECS),
             );
-            ruum_core::ai_cli::benchmark_model_for_config_with_context(
+            ruum_core::ai::benchmark_model_for_config_with_context(
                 &temp_cfg,
                 model_override.as_deref(),
                 &runner,
@@ -6576,7 +6683,7 @@ impl Ruum {
                 this.watchdog_benchmarking_models.remove(&target_key);
                 let cancelled = epoch != this.watchdog_benchmark_epoch
                     || bench_cancel.is_cancelled()
-                    || ruum_core::ai_cli::is_ai_cancelled_error(&result.detail);
+                    || ruum_core::ai::is_ai_cancelled_error(&result.detail);
                 if this.watchdog_benchmarking_models.is_empty()
                     && epoch == this.watchdog_benchmark_epoch
                 {
@@ -6657,7 +6764,7 @@ impl Ruum {
         }
         let bench_cancel = self
             .benchmark_cancel_token
-            .get_or_insert_with(ruum_core::ai_cli::CancelToken::new)
+            .get_or_insert_with(ruum_core::ai::CancelToken::new)
             .clone();
         ai_ctx = ai_ctx.with_cancel(bench_cancel.clone());
         for model_id in &models_to_test {
@@ -6665,12 +6772,12 @@ impl Ruum {
         }
         let epoch = self.watchdog_benchmark_epoch;
         let total = models_to_test.len();
-        let worker_count = match ruum_core::ai_cli::AiBackendFactory::kind_for(
+        let worker_count = match ruum_core::ai::AiBackendFactory::kind_for(
             temp_cfg.provider,
         ) {
-            ruum_core::ai_cli::AiBackendKind::Cli => 2,
-            ruum_core::ai_cli::AiBackendKind::DirectApi
-            | ruum_core::ai_cli::AiBackendKind::RuumCloud => 4,
+            ruum_core::ai::AiBackendKind::Cli => 2,
+            ruum_core::ai::AiBackendKind::DirectApi
+            | ruum_core::ai::AiBackendKind::RuumCloud => 4,
         }
         .min(total)
         .max(1);
@@ -6682,7 +6789,7 @@ impl Ruum {
         );
 
         let (tx, rx) =
-            std::sync::mpsc::channel::<ruum_core::ai_cli::ModelSpeedResult>();
+            std::sync::mpsc::channel::<ruum_core::ai::ModelSpeedResult>();
         let done = Arc::new(AtomicBool::new(false));
         let bg_done = Arc::clone(&done);
         let models_clone = models_to_test.clone();
@@ -6690,7 +6797,7 @@ impl Ruum {
             let runner = ruum_core::ai_cli::TimedCommandRunner::new(
                 Duration::from_secs(ruum_core::ai_cli::BENCHMARK_TIMEOUT_SECS),
             );
-            ruum_core::ai_cli::benchmark_models_concurrently(
+            ruum_core::ai::benchmark_models_concurrently(
                 &temp_cfg,
                 &models_clone,
                 worker_count,
@@ -6720,7 +6827,7 @@ impl Ruum {
                                     .remove(&res.model);
                                 if !stale
                                     && !bench_cancel.is_cancelled()
-                                    && !ruum_core::ai_cli::is_ai_cancelled_error(
+                                    && !ruum_core::ai::is_ai_cancelled_error(
                                         &res.detail,
                                     )
                                 {
@@ -6758,7 +6865,7 @@ impl Ruum {
                 for res in tail {
                     this.watchdog_benchmarking_models.remove(&res.model);
                     if !stale
-                        && !ruum_core::ai_cli::is_ai_cancelled_error(&res.detail)
+                        && !ruum_core::ai::is_ai_cancelled_error(&res.detail)
                     {
                         if res.ok {
                             ok_count += 1;
@@ -6880,13 +6987,13 @@ impl Ruum {
     }
 
     fn has_any_active_scan(&self) -> bool {
-        self.scan.is_some()
-            || self.remote_scan.is_some()
+        self.is_scanning_any()
             || self.host_tabs.iter().any(|tab| {
                 tab.key != self.active_host_tab
-                    && tab.session.as_ref().is_some_and(|s| {
-                        s.scan.is_some() || s.remote_scan.is_some()
-                    })
+                    && tab
+                        .session
+                        .as_ref()
+                        .is_some_and(ExploreSessionSnapshot::is_scanning_any)
             })
     }
 
@@ -6902,10 +7009,11 @@ impl Ruum {
         }
     }
 
-    fn resolve_local_analysis_target(
+    pub(crate) fn resolve_local_analysis_target(
         &self,
     ) -> Option<(PathBuf, Option<Arc<Node>>, Option<SpaceInfo>)> {
         let now = now_seconds();
+        let cache_compat = self.options.is_default_cache_compatible();
         if self.active_host_tab == HostTabKey::Local {
             if !self.awaiting_root
                 && self.remote.is_none()
@@ -6913,11 +7021,15 @@ impl Ruum {
             {
                 return Some((
                     self.root_path.clone(),
-                    Self::fresh_local_tree_if_valid(
-                        self.tree.as_ref(),
-                        self.scanned_at,
-                        now,
-                    ),
+                    cache_compat
+                        .then(|| {
+                            Self::fresh_local_tree_if_valid(
+                                self.tree.as_ref(),
+                                self.scanned_at,
+                                now,
+                            )
+                        })
+                        .flatten(),
                     self.space,
                 ));
             }
@@ -6932,11 +7044,15 @@ impl Ruum {
         {
             return Some((
                 snap.root_path.clone(),
-                Self::fresh_local_tree_if_valid(
-                    snap.tree.as_ref(),
-                    snap.scanned_at,
-                    now,
-                ),
+                cache_compat
+                    .then(|| {
+                        Self::fresh_local_tree_if_valid(
+                            snap.tree.as_ref(),
+                            snap.scanned_at,
+                            now,
+                        )
+                    })
+                    .flatten(),
                 snap.space,
             ));
         }
@@ -6973,7 +7089,9 @@ impl Ruum {
         let existing_tree = ui_tree.or_else(|| {
             let key =
                 crate::scan_cache::normalize_local_cache_key(&target_root);
-            local_coord.as_ref().and_then(|c| c.get_fresh(&key))
+            local_coord
+                .as_ref()
+                .and_then(|c| c.get_fresh_or_ancestor(&key))
         });
         let ai_cfg = self.snapshot_ai_config(cx);
         if self.abort_if_cloud_models_locked(&ai_cfg, None, cx) {
@@ -7012,11 +7130,20 @@ impl Ruum {
         if let Some(sp) = volume_space {
             ai_ctx = ai_ctx.with_volume_space(sp);
         }
+        if let Some(coord) = local_coord.as_ref() {
+            ai_ctx = ai_ctx.with_local_scan_coordinator(Arc::clone(coord));
+        }
         let provider_label = ai_cfg.provider.label_in(self.locale);
         let cli_exe = crate::resolve_cli_exe();
         let now_secs = u64::try_from(now_seconds()).unwrap_or(0);
-        let scan_options = self.options.clone();
+        let scan_options = ScanOptions {
+            threads: self.options.threads,
+            ..ScanOptions::default()
+        };
         let allow_fallback_scan = !cfg!(test) || self.home.is_some();
+        if !allow_fallback_scan {
+            ai_ctx = ai_ctx.with_disable_fallback_scan(true);
+        }
 
         let db_path = self.db_path.clone();
         let locale = self.locale;
@@ -7050,40 +7177,22 @@ impl Ruum {
                     return (
                         target_root,
                         probed_docker,
-                        Err(ruum_core::ai_cli::AI_CANCELLED_SENTINEL.to_owned()),
+                        Err(ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()),
                     );
                 }
                 ai_ctx.report_stage(ruum_core::AiProgressStage::Scanning);
                 stage_signal.notify();
                 let cache_key =
                     crate::scan_cache::normalize_local_cache_key(&target_root);
-                let scan_root = target_root.clone();
-                match coord.get_or_scan_with(
+                match coalesced_local_scan_with_retry(
+                    coord,
                     &cache_key,
+                    &target_root,
+                    &scan_options,
                     &cancel_flag,
-                    crate::scan_cache::SCAN_CACHE_TTL,
-                    move |worker_cancel| {
-                        let handle = ScanHandle::spawn(scan_root, scan_options);
-                        handle
-                            .wait_cancellable(&worker_cancel)
-                            .map(Arc::new)
-                            .map_err(|err| {
-                                if worker_cancel.load(Ordering::Acquire)
-                                    || err.kind()
-                                        == std::io::ErrorKind::Interrupted
-                                {
-                                    ruum_core::ai_cli::AI_CANCELLED_SENTINEL
-                                        .to_owned()
-                                } else {
-                                    err.to_string()
-                                }
-                            })
-                    },
                 ) {
                     Ok(tree) => Some(tree),
-                    Err(err)
-                        if ruum_core::ai_cli::is_ai_cancelled_error(&err) =>
-                    {
+                    Err(err) if ruum_core::ai::is_ai_cancelled_error(&err) => {
                         return (target_root, probed_docker, Err(err));
                     }
                     Err(_) => None,
@@ -7094,7 +7203,7 @@ impl Ruum {
             let ai_ctx = ai_ctx.with_local_docker(effective_docker);
             let runner = ruum_core::ai_cli::DefaultCommandRunner;
             let res =
-                ruum_core::ai_cli::run_analysis_with_tree_for_config_with_context(
+                ruum_core::ai::run_analysis_with_tree_for_config_with_context(
                     &ai_cfg,
                     &target_root,
                     &cli_exe,
@@ -7116,7 +7225,7 @@ impl Ruum {
                 let cancelled = cancel_token.is_cancelled()
                     || err_raw
                         .as_deref()
-                        .is_some_and(ruum_core::ai_cli::is_ai_cancelled_error);
+                        .is_some_and(ruum_core::ai::is_ai_cancelled_error);
                 let mut notif: Option<(
                     ruum_core::watchdog::AiFailureKind,
                     crate::i18n::Locale,
@@ -7844,8 +7953,12 @@ impl Ruum {
             tree: self.tree.take(),
             scan: self.scan.take(),
             local_scan_flight: self.local_scan_flight.take(),
+            joined_local_scan: self.joined_local_scan.take(),
             remote_scan: self.remote_scan.take(),
+            remote_scan_flight: self.remote_scan_flight.take(),
+            joined_remote_scan: self.joined_remote_scan.take(),
             remote_disk: std::mem::take(&mut self.remote_disk),
+            remote_scan_is_disk: std::mem::take(&mut self.remote_scan_is_disk),
             remote_progress: std::mem::take(&mut self.remote_progress),
             scan_preview: self.scan_preview.take(),
             preview_updated: self.preview_updated.take(),
@@ -7905,8 +8018,12 @@ impl Ruum {
         self.tree = None;
         self.scan = None;
         self.local_scan_flight = None;
+        self.joined_local_scan = None;
         self.remote_scan = None;
+        self.remote_scan_flight = None;
+        self.joined_remote_scan = None;
         self.remote_disk = false;
+        self.remote_scan_is_disk = false;
         self.remote_progress = ruum_core::remote_progress::Progress::default();
         self.scan_preview = None;
         self.preview_updated = None;
@@ -7964,8 +8081,12 @@ impl Ruum {
         self.tree = snap.tree;
         self.scan = snap.scan;
         self.local_scan_flight = snap.local_scan_flight;
+        self.joined_local_scan = snap.joined_local_scan;
         self.remote_scan = snap.remote_scan;
+        self.remote_scan_flight = snap.remote_scan_flight;
+        self.joined_remote_scan = snap.joined_remote_scan;
         self.remote_disk = snap.remote_disk;
+        self.remote_scan_is_disk = snap.remote_scan_is_disk;
         self.remote_progress = snap.remote_progress;
         self.scan_preview = snap.scan_preview;
         self.preview_updated = snap.preview_updated;
@@ -8085,7 +8206,10 @@ impl Ruum {
                 scan.cancel();
             }
             self.local_scan_flight = None;
+            self.joined_local_scan = None;
             self.remote_scan = None;
+            self.remote_scan_flight = None;
+            self.joined_remote_scan = None;
             self.active_ssh_session = None;
             self.active_ssh_profile_id = None;
             self.host_tabs.remove(pos);
@@ -8109,7 +8233,10 @@ impl Ruum {
                     scan.cancel();
                 }
                 snap.local_scan_flight = None;
+                snap.joined_local_scan = None;
                 snap.remote_scan = None;
+                snap.remote_scan_flight = None;
+                snap.joined_remote_scan = None;
                 snap.active_ssh_session = None;
             }
         }
@@ -8121,13 +8248,13 @@ impl Ruum {
     pub fn is_ssh_profile_scanning(&self, id: &str) -> bool {
         let key = HostTabKey::Ssh(id.to_owned());
         if self.active_host_tab == key {
-            return self.remote_scan.is_some();
+            return self.is_scanning_remote();
         }
         self.host_tabs
             .iter()
             .find(|t| t.key == key)
             .and_then(|t| t.session.as_ref())
-            .is_some_and(|s| s.remote_scan.is_some())
+            .is_some_and(ExploreSessionSnapshot::is_scanning_remote)
     }
 
     /// Report whether an SSH tab has both a known profile and a live session.
@@ -8238,14 +8365,14 @@ impl Ruum {
             && let Some(existing_idx) =
                 self.host_tabs.iter().position(|t| t.key == target_key)
         {
-            let has_live_state =
-                if self.active_host_tab == target_key {
-                    self.tree.is_some() || self.remote_scan.is_some()
-                } else {
-                    self.host_tabs[existing_idx].session.as_ref().is_some_and(
-                        |s| s.tree.is_some() || s.remote_scan.is_some(),
-                    )
-                };
+            let has_live_state = if self.active_host_tab == target_key {
+                self.tree.is_some() || self.is_scanning_remote()
+            } else {
+                self.host_tabs[existing_idx]
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.tree.is_some() || s.is_scanning_remote())
+            };
             if has_live_state {
                 self.switch_host_tab(target_key, cx);
                 return;
@@ -8544,46 +8671,51 @@ impl Ruum {
             requested_root.as_deref(),
         );
         let now_i64 = now_seconds();
-        let ui_snapshot =
-            if self.active_host_tab == HostTabKey::Ssh(profile.id.clone()) {
-                if self.scanned_at > 0
-                    && now_i64.saturating_sub(self.scanned_at) <= 60
-                    && let (Some(header), Some(tree)) =
-                        (&self.remote_header, &self.tree)
-                    && crate::scan_cache::normalize_remote_cache_key(Some(
-                        &self.root_path,
-                    )) == requested_root_key
-                {
+        let ui_snapshot = if !self.options.is_default_cache_compatible() {
+            None
+        } else if self.active_host_tab == HostTabKey::Ssh(profile.id.clone()) {
+            if self.scanned_at > 0
+                && now_i64.saturating_sub(self.scanned_at) <= 60
+                && let (Some(header), Some(tree)) =
+                    (&self.remote_header, &self.tree)
+                && remote_snapshot_matches_requested(
+                    &self.root_path,
+                    header,
+                    &requested_root_key,
+                )
+            {
+                Some(Arc::new(ruum_core::remote::Snapshot {
+                    header: header.clone(),
+                    tree: (**tree).clone(),
+                    docker: self.docker.clone(),
+                }))
+            } else {
+                None
+            }
+        } else {
+            self.host_tabs
+                .iter()
+                .find(|t| t.key == HostTabKey::Ssh(profile.id.clone()))
+                .and_then(|t| t.session.as_ref())
+                .and_then(|snap| {
+                    (snap.scanned_at > 0
+                        && now_i64.saturating_sub(snap.scanned_at) <= 60)
+                        .then_some(())?;
+                    let (header, tree) =
+                        (snap.remote_header.as_ref()?, snap.tree.as_ref()?);
+                    remote_snapshot_matches_requested(
+                        &snap.root_path,
+                        header,
+                        &requested_root_key,
+                    )
+                    .then_some(())?;
                     Some(Arc::new(ruum_core::remote::Snapshot {
                         header: header.clone(),
                         tree: (**tree).clone(),
-                        docker: self.docker.clone(),
+                        docker: snap.docker.clone(),
                     }))
-                } else {
-                    None
-                }
-            } else {
-                self.host_tabs
-                    .iter()
-                    .find(|t| t.key == HostTabKey::Ssh(profile.id.clone()))
-                    .and_then(|t| t.session.as_ref())
-                    .and_then(|snap| {
-                        (snap.scanned_at > 0
-                            && now_i64.saturating_sub(snap.scanned_at) <= 60)
-                            .then_some(())?;
-                        let (header, tree) =
-                            (snap.remote_header.as_ref()?, snap.tree.as_ref()?);
-                        (crate::scan_cache::normalize_remote_cache_key(Some(
-                            &snap.root_path,
-                        )) == requested_root_key)
-                            .then_some(())?;
-                        Some(Arc::new(ruum_core::remote::Snapshot {
-                            header: header.clone(),
-                            tree: (**tree).clone(),
-                            docker: snap.docker.clone(),
-                        }))
-                    })
-            };
+                })
+        };
         let remote_coord = crate::remote_scan_coordinators(cx)
             .map(|coords| coords.for_profile(&profile.id));
         let ai_ctx = self
@@ -8594,7 +8726,10 @@ impl Ruum {
             .with_stage_slot(stage_slot)
             .with_on_stage(on_stage);
         let provider_label = ai_cfg.provider.label_in(self.locale);
-        let options = self.options.clone();
+        let options = ScanOptions {
+            threads: self.options.threads,
+            ..ScanOptions::default()
+        };
         let now_secs = u64::try_from(now_i64).unwrap_or(0);
         let profile_id = profile.id.clone();
         let alias = profile.alias.clone();
@@ -8622,7 +8757,7 @@ impl Ruum {
 
         let task = cx.background_executor().spawn(async move {
             if cancel_flag.load(Ordering::Acquire) {
-                return Err(ruum_core::ai_cli::AI_CANCELLED_SENTINEL.to_owned());
+                return Err(ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned());
             }
             let captured_session =
                 Arc::new(Mutex::new(existing_session.clone()));
@@ -8635,61 +8770,71 @@ impl Ruum {
             } else {
                 ai_ctx.report_stage(ruum_core::AiProgressStage::Scanning);
                 stage_signal.notify();
-                let session_slot = Arc::clone(&captured_session);
-                let run_scan = move |worker_cancel: Arc<AtomicBool>| {
-                    if worker_cancel.load(Ordering::Acquire) {
-                        return Err(
-                            ruum_core::ai_cli::AI_CANCELLED_SENTINEL.to_owned()
-                        );
+                let make_run_scan = || {
+                    let session_slot = Arc::clone(&captured_session);
+                    let existing_session = existing_session.clone();
+                    let profile = profile.clone();
+                    let store = store.clone();
+                    let requested_root = requested_root.clone();
+                    let options = options.clone();
+                    move |worker_cancel: Arc<AtomicBool>| {
+                        if worker_cancel.load(Ordering::Acquire) {
+                            return Err(
+                                ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()
+                            );
+                        }
+                        let session = match existing_session {
+                            Some(s) if !s.is_closed() && !s.is_expired() => s,
+                            _ => Arc::new(start_ssh_session_with_store(
+                                &profile,
+                                &store,
+                                duration_minutes,
+                            )?),
+                        };
+                        if let Ok(mut guard) = session_slot.lock() {
+                            *guard = Some(Arc::clone(&session));
+                        }
+                        if worker_cancel.load(Ordering::Acquire) {
+                            return Err(
+                                ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()
+                            );
+                        }
+                        let request = ruum_core::remote::Request {
+                            root: requested_root,
+                            disk: false,
+                            options,
+                        };
+                        let scan =
+                            ruum_core::remote::RemoteScan::spawn_with_session(
+                                &session, &request,
+                            )
+                            .map_err(|err| err.to_string())?;
+                        scan.wait_cancellable(&worker_cancel)
+                            .map(Arc::new)
+                            .map_err(|err| {
+                                if worker_cancel.load(Ordering::Acquire)
+                                    || err.kind()
+                                        == std::io::ErrorKind::Interrupted
+                                {
+                                    ruum_core::ai::AI_CANCELLED_SENTINEL
+                                        .to_owned()
+                                } else {
+                                    err.to_string()
+                                }
+                            })
                     }
-                    let session = match existing_session {
-                        Some(s) if !s.is_closed() && !s.is_expired() => s,
-                        _ => Arc::new(start_ssh_session_with_store(
-                            &profile,
-                            &store,
-                            duration_minutes,
-                        )?),
-                    };
-                    if let Ok(mut guard) = session_slot.lock() {
-                        *guard = Some(Arc::clone(&session));
-                    }
-                    if worker_cancel.load(Ordering::Acquire) {
-                        return Err(
-                            ruum_core::ai_cli::AI_CANCELLED_SENTINEL.to_owned()
-                        );
-                    }
-                    let request = ruum_core::remote::Request {
-                        root: requested_root,
-                        disk: false,
-                        options,
-                    };
-                    let scan =
-                        ruum_core::remote::RemoteScan::spawn_with_session(
-                            &session, &request,
-                        )
-                        .map_err(|err| err.to_string())?;
-                    scan.wait_cancellable(&worker_cancel).map(Arc::new).map_err(
-                        |err| {
-                            if worker_cancel.load(Ordering::Acquire)
-                                || err.kind() == std::io::ErrorKind::Interrupted
-                            {
-                                ruum_core::ai_cli::AI_CANCELLED_SENTINEL
-                                    .to_owned()
-                            } else {
-                                err.to_string()
-                            }
-                        },
-                    )
                 };
                 if let Some(coord) = remote_coord.as_ref() {
-                    coord.get_or_scan_with(
-                        &requested_root_key,
-                        &cancel_flag,
-                        crate::scan_cache::SCAN_CACHE_TTL,
-                        run_scan,
-                    )?
+                    retry_on_external_cancel(&cancel_flag, || {
+                        coord.get_or_scan_with(
+                            &requested_root_key,
+                            &cancel_flag,
+                            crate::scan_cache::SCAN_CACHE_TTL,
+                            make_run_scan(),
+                        )
+                    })?
                 } else {
-                    run_scan(Arc::clone(&cancel_flag))?
+                    make_run_scan()(Arc::clone(&cancel_flag))?
                 }
             };
             let runner = ruum_core::ai_cli::DefaultCommandRunner;
@@ -8711,7 +8856,7 @@ impl Ruum {
                 let cancelled = cancel_token.is_cancelled()
                     || err_raw
                         .as_deref()
-                        .is_some_and(ruum_core::ai_cli::is_ai_cancelled_error);
+                        .is_some_and(ruum_core::ai::is_ai_cancelled_error);
                 let mut notif: Option<(
                     ruum_core::watchdog::AiFailureKind,
                     crate::i18n::Locale,
@@ -9112,25 +9257,47 @@ impl Ruum {
     /// and a widening scan leaves the tree it started from on screen.
     pub fn cancel_scan(&mut self, cx: &mut Context<'_, Self>) {
         self.scan_preview = None;
-        if self.remote_scan.take().is_some() {
+        if self.remote_scan.take().is_some()
+            || self.joined_remote_scan.take().is_some()
+        {
+            self.remote_scan_flight = None;
             self.scan_epoch += 1;
             self.progress.cancelled = true;
             self.progress.finished = true;
             self.scan_elapsed = self.scan_started.map(|t| t.elapsed());
+            if self.has_any_active_scan() {
+                Self::poll_scan(self.scan_epoch, cx);
+            }
             cx.notify();
             return;
         }
-        let Some(scan) = self.scan.take() else {
+        if let Some(scan) = self.scan.take() {
+            scan.cancel();
+            self.local_scan_flight = None;
+            // The poller stops at its next tick instead of taking the result.
+            self.scan_epoch += 1;
+            self.progress = scan.progress.snapshot();
+            self.scan_elapsed =
+                self.scan_started.map(|started| started.elapsed());
+            self.scan_root.clone_from(&self.root_path);
+            if self.has_any_active_scan() {
+                Self::poll_scan(self.scan_epoch, cx);
+            }
+            cx.notify();
             return;
-        };
-        scan.cancel();
-        self.local_scan_flight = None;
-        // The poller stops at its next tick instead of taking the result.
-        self.scan_epoch += 1;
-        self.progress = scan.progress.snapshot();
-        self.scan_elapsed = self.scan_started.map(|started| started.elapsed());
-        self.scan_root.clone_from(&self.root_path);
-        cx.notify();
+        }
+        if self.joined_local_scan.take().is_some() {
+            self.scan_epoch += 1;
+            self.progress.cancelled = true;
+            self.progress.finished = true;
+            self.scan_elapsed =
+                self.scan_started.map(|started| started.elapsed());
+            self.scan_root.clone_from(&self.root_path);
+            if self.has_any_active_scan() {
+                Self::poll_scan(self.scan_epoch, cx);
+            }
+            cx.notify();
+        }
     }
 
     /// Changing resource policy leaves the current scan and result intact;
@@ -9241,16 +9408,69 @@ impl Ruum {
         true
     }
 
-    /// Start a fresh scan, abandoning any walk still in progress.
+    /// Start a forced fresh scan, invalidating cached snapshots and superseding
+    /// any obsolete in-flight worker for this root.
     pub fn start_scan(&mut self, cx: &mut Context<'_, Self>) {
+        self.begin_scan(true, cx);
+    }
+
+    /// Start or reuse a scan for the current root without cancelling an
+    /// already-running scan for the same root.
+    pub fn start_scan_reusable(&mut self, cx: &mut Context<'_, Self>) {
+        self.begin_scan(false, cx);
+    }
+
+    fn begin_scan(&mut self, force: bool, cx: &mut Context<'_, Self>) {
         if self.awaiting_root {
             self.open_volumes(cx);
             return;
+        }
+        if !force {
+            if self.remote.is_none()
+                && self.is_scanning_local()
+                && crate::scan_cache::normalize_local_cache_key(&self.scan_root)
+                    == crate::scan_cache::normalize_local_cache_key(
+                        &self.root_path,
+                    )
+            {
+                cx.notify();
+                return;
+            }
+            if self.remote.is_some()
+                && self.is_scanning_remote()
+                && self.remote_scan_is_disk == self.remote_disk
+            {
+                let requested_key =
+                    crate::scan_cache::normalize_remote_cache_key(
+                        (!self.root_path.as_os_str().is_empty())
+                            .then_some(self.root_path.as_path()),
+                    );
+                let same_remote = self
+                    .remote_scan_flight
+                    .as_ref()
+                    .is_some_and(|f| *f.key() == requested_key)
+                    || self
+                        .joined_remote_scan
+                        .as_ref()
+                        .is_some_and(|j| *j.key() == requested_key)
+                    || (!self.scan_root.as_os_str().is_empty()
+                        && crate::scan_cache::normalize_remote_cache_key(
+                            Some(self.scan_root.as_path()),
+                        ) == requested_key);
+                if same_remote {
+                    cx.notify();
+                    return;
+                }
+            }
         }
         if let Some(scan) = self.scan.take() {
             scan.cancel();
         }
         self.local_scan_flight = None;
+        self.joined_local_scan = None;
+        self.remote_scan = None;
+        self.remote_scan_flight = None;
+        self.joined_remote_scan = None;
         self.scan_epoch += 1;
         let epoch = self.scan_epoch;
         self.progress = ScanSnapshot::default();
@@ -9275,17 +9495,73 @@ impl Ruum {
         self.scan_started = Some(Instant::now());
         self.scan_elapsed = None;
         self.scan_root.clone_from(&self.root_path);
-        self.remote_scan = None;
-        if let Some(host) = &self.remote {
-            if let (Some(profile_id), Some(coords)) = (
-                self.active_ssh_profile_id.as_deref(),
-                crate::remote_scan_coordinators(cx),
-            ) {
-                coords.invalidate_profile(profile_id);
+        self.remote_scan_is_disk = self.remote.is_some() && self.remote_disk;
+        if let Some(host) = self.remote.clone() {
+            let requested_root = (!self.root_path.as_os_str().is_empty())
+                .then(|| self.root_path.clone());
+            let requested_key = crate::scan_cache::normalize_remote_cache_key(
+                requested_root.as_deref(),
+            );
+            if self.options.is_default_cache_compatible() {
+                let profile_coord = if !self.remote_disk
+                    && let Some(profile_id) =
+                        self.active_ssh_profile_id.as_deref()
+                    && let Some(coords) = crate::remote_scan_coordinators(cx)
+                {
+                    Some(coords.for_profile(profile_id))
+                } else {
+                    None
+                };
+
+                if !force && let Some(coord) = profile_coord.as_ref() {
+                    match coord.join_or_begin_external(
+                        &requested_key,
+                        crate::scan_cache::SCAN_CACHE_TTL,
+                    ) {
+                        crate::scan_cache::ExternalFlightStart::Cached(
+                            snap_arc,
+                        ) => {
+                            self.apply_completed_remote_snapshot(
+                                &snap_arc,
+                                Some(Duration::ZERO),
+                                true,
+                                cx,
+                            );
+                            if self.has_any_active_scan() {
+                                Self::poll_scan(epoch, cx);
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        crate::scan_cache::ExternalFlightStart::Joined(
+                            handle,
+                        ) => {
+                            self.joined_remote_scan = Some(handle);
+                            Self::poll_scan(epoch, cx);
+                            cx.notify();
+                            return;
+                        }
+                        crate::scan_cache::ExternalFlightStart::Owned(
+                            flight,
+                        ) => {
+                            self.remote_scan_flight = Some(flight);
+                        }
+                    }
+                } else if force {
+                    if let Some(coord) = profile_coord.as_ref() {
+                        self.remote_scan_flight =
+                            Some(coord.replace_external_flight(requested_key));
+                    } else if let (Some(profile_id), Some(coords)) = (
+                        self.active_ssh_profile_id.as_deref(),
+                        crate::remote_scan_coordinators(cx),
+                    ) {
+                        coords.invalidate_profile(profile_id);
+                    }
+                }
             }
+
             let request = ruum_core::remote::Request {
-                root: (!self.root_path.as_os_str().is_empty())
-                    .then(|| self.root_path.clone()),
+                root: requested_root,
                 disk: self.remote_disk,
                 options: self.options.clone(),
             };
@@ -9300,7 +9576,7 @@ impl Ruum {
                         Err(err) => Err(std::io::Error::other(err)),
                     }
                 } else {
-                    ruum_core::remote::RemoteScan::spawn(host, &request)
+                    ruum_core::remote::RemoteScan::spawn(&host, &request)
                 };
             match spawn_res {
                 Ok(scan) => {
@@ -9308,7 +9584,11 @@ impl Ruum {
                     Self::poll_scan(epoch, cx);
                 }
                 Err(error) => {
-                    self.scan_error = Some(error.to_string());
+                    let err_msg = error.to_string();
+                    self.scan_error = Some(err_msg.clone());
+                    if let Some(flight) = self.remote_scan_flight.take() {
+                        flight.finish(Err(err_msg));
+                    }
                     if self.has_any_active_scan() {
                         Self::poll_scan(epoch, cx);
                     }
@@ -9317,11 +9597,53 @@ impl Ruum {
             cx.notify();
             return;
         }
-        if let Some(coord) = crate::local_scan_coordinator(cx) {
-            coord.invalidate_all();
-            self.local_scan_flight = Some(coord.begin_external_flight(
-                crate::scan_cache::normalize_local_cache_key(&self.root_path),
-            ));
+        if self.options.is_default_cache_compatible()
+            && let Some(coord) = crate::local_scan_coordinator(cx)
+        {
+            let key =
+                crate::scan_cache::normalize_local_cache_key(&self.root_path);
+            if force {
+                self.local_scan_flight =
+                    Some(coord.replace_external_flight(key));
+            } else {
+                match coord.join_or_begin_external_local(
+                    &key,
+                    crate::scan_cache::SCAN_CACHE_TTL,
+                ) {
+                    crate::scan_cache::ExternalFlightStart::Cached(
+                        tree_arc,
+                    ) => {
+                        self.apply_completed_local_tree(
+                            tree_arc,
+                            Some(Duration::ZERO),
+                            true,
+                            cx,
+                        );
+                        if !cfg!(test) && !self.local_docker_probing {
+                            self.local_docker_probing = true;
+                            Self::refresh_local_docker(cx);
+                        }
+                        if self.has_any_active_scan() {
+                            Self::poll_scan(epoch, cx);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    crate::scan_cache::ExternalFlightStart::Joined(handle) => {
+                        self.joined_local_scan = Some(handle);
+                        if !cfg!(test) && !self.local_docker_probing {
+                            self.local_docker_probing = true;
+                            Self::refresh_local_docker(cx);
+                        }
+                        Self::poll_scan(epoch, cx);
+                        cx.notify();
+                        return;
+                    }
+                    crate::scan_cache::ExternalFlightStart::Owned(flight) => {
+                        self.local_scan_flight = Some(flight);
+                    }
+                }
+            }
         }
         self.scan = Some(ScanHandle::spawn(
             self.root_path.clone(),
@@ -9333,6 +9655,125 @@ impl Ruum {
         }
         Self::poll_scan(epoch, cx);
         cx.notify();
+    }
+
+    fn apply_completed_local_tree(
+        &mut self,
+        tree_arc: Arc<Node>,
+        elapsed: Option<Duration>,
+        populate_progress_from_tree: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // A widening scan lands on a new root: move the view up to it,
+        // with the directory it came from selected.
+        let came_from =
+            (self.scan_root != self.root_path).then(|| self.root_path.clone());
+        if came_from.is_some() {
+            self.clear_filter();
+            self.root_path.clone_from(&self.scan_root);
+            self.space = space_info(&self.root_path).ok();
+            self.device = device_for(&self.root_path);
+            self.file_table = file_table_readable(&self.root_path);
+        } else if self.home.as_deref() == Some(self.root_path.as_path()) {
+            self.space = space_info(&self.root_path).ok();
+        }
+        let metric = self.options.metric;
+        self.marks.refresh(&self.root_path, &tree_arc, metric);
+        if populate_progress_from_tree {
+            self.progress = ScanSnapshot {
+                files: tree_arc.files,
+                dirs: u64::from(tree_arc.dirs),
+                bytes: tree_arc.bytes,
+                finished: true,
+                ..ScanSnapshot::default()
+            };
+        } else {
+            self.progress.finished = true;
+        }
+        discard(self.tree.replace(tree_arc));
+        self.scanned_at = now_seconds();
+        self.cache = None;
+        self.scan_preview = None;
+        self.refresh_insights();
+        self.scan_elapsed = elapsed;
+        if let Some(from) = came_from {
+            let crumbs = self.crumbs_for_path(&from);
+            self.crumbs.clear();
+            self.view = View::default();
+            self.transition = None;
+            self.forget_hover();
+            self.selected =
+                crumbs.and_then(|crumbs| crumbs.first().map(|&top| vec![top]));
+        }
+        self.keep_selection_valid();
+        self.prune_history();
+        self.select_largest(cx);
+        let home_space = (self.home.as_deref()
+            == Some(self.root_path.as_path()))
+        .then_some(self.space)
+        .flatten();
+        crate::refresh_tray_status_with_space(home_space, cx);
+    }
+
+    fn apply_completed_remote_snapshot(
+        &mut self,
+        snapshot: &ruum_core::remote::Snapshot,
+        elapsed: Option<Duration>,
+        populate_progress_from_tree: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.root_path.clone_from(&snapshot.header.root);
+        self.scan_root.clone_from(&snapshot.header.root);
+        self.home.clone_from(&snapshot.header.home);
+        self.disk_root.clone_from(&snapshot.header.disk_root);
+        self.space = snapshot.header.space;
+        self.remote_platform.clone_from(&snapshot.header.platform);
+        self.update_remote_identity_with_cx(
+            snapshot.header.identity.clone(),
+            cx,
+        );
+        self.docker = snapshot.docker.clone();
+        self.remote_header = Some(snapshot.header.clone());
+        self.sync_review_docker_defaults();
+        self.docker_probing = false;
+        self.device = self.remote.as_ref().map(|host| {
+            crate::i18n::messages::device_remote_read_only(host, self.locale)
+        });
+        self.scanned_at = now_seconds();
+        if let (Some(profile_id), Some(space)) =
+            (self.active_ssh_profile_id.clone(), self.space)
+            && self.db_path.is_some()
+            && let Ok(db) = self.open_db()
+        {
+            let now_secs = u64::try_from(now_seconds()).unwrap_or(0);
+            let _ = db.update_ssh_profile_scan_summary(
+                &profile_id,
+                space.total,
+                space.available,
+                now_secs,
+            );
+            self.reload_ssh_profiles();
+        }
+        let node = snapshot.tree.clone();
+        self.marks
+            .refresh(&self.root_path, &node, self.options.metric);
+        if populate_progress_from_tree {
+            self.progress = ScanSnapshot {
+                files: node.files,
+                dirs: u64::from(node.dirs),
+                bytes: node.bytes,
+                finished: true,
+                ..ScanSnapshot::default()
+            };
+        } else {
+            self.progress.finished = true;
+        }
+        self.tree = Some(Arc::new(node));
+        self.cache = None;
+        self.scan_preview = None;
+        self.refresh_insights();
+        self.select_largest(cx);
+        self.scan_elapsed = elapsed;
     }
 
     fn poll_scan(epoch: u64, cx: &Context<'_, Self>) {
@@ -9357,7 +9798,8 @@ impl Ruum {
         identity: Option<ruum_core::identity::HostIdentity>,
         cx: &App,
     ) {
-        if self.remote_identity != identity
+        if self.remote_identity.is_some()
+            && self.remote_identity != identity
             && let (Some(profile_id), Some(coords)) = (
                 self.active_ssh_profile_id.as_deref(),
                 crate::remote_scan_coordinators(cx),
@@ -9395,8 +9837,7 @@ impl Ruum {
         let mut bg_still_running = false;
         let mut bg_changed = false;
         let mut completed_remote_summaries = Vec::new();
-        let mut completed_remote_cache = Vec::new();
-        let mut completed_local_cache = Vec::new();
+        let mut invalidated_remote_profiles = Vec::new();
 
         for tab in &mut self.host_tabs {
             if tab.key == active_key {
@@ -9416,49 +9857,79 @@ impl Ruum {
                 if let Some(outcome) = rscan.poll() {
                     match outcome {
                         Ok(snapshot) => {
-                            snap.root_path.clone_from(&snapshot.header.root);
-                            snap.home.clone_from(&snapshot.header.home);
-                            snap.disk_root
-                                .clone_from(&snapshot.header.disk_root);
-                            snap.space = snapshot.header.space;
-                            snap.remote_platform
-                                .clone_from(&snapshot.header.platform);
-                            if snap.remote_identity != snapshot.header.identity
-                                && !snap.marks.is_empty()
-                            {
-                                snap.marks.clear();
-                            }
-                            snap.remote_identity
-                                .clone_from(&snapshot.header.identity);
-                            snap.docker = snapshot.docker.clone();
-                            snap.remote_header = Some(snapshot.header.clone());
-                            snap.scanned_at = now_secs;
-                            snap.scan_elapsed =
-                                snap.scan_started.map(|t| t.elapsed());
-                            let node = snapshot.tree.clone();
-                            snap.marks.refresh(&snap.root_path, &node, metric);
-                            snap.tree = Some(Arc::new(node));
-                            if let HostTabKey::Ssh(ref profile_id) = tab.key {
-                                if let Some(sp) = snap.space {
-                                    completed_remote_summaries
-                                        .push((profile_id.clone(), sp));
+                            let snap_arc = Arc::new(snapshot);
+                            let identity_changed = apply_remote_snapshot_to_tab(
+                                snap, &snap_arc, metric, now_secs, false,
+                            );
+                            if identity_changed {
+                                snap.remote_scan_flight = None;
+                                if let HostTabKey::Ssh(ref profile_id) = tab.key
+                                {
+                                    invalidated_remote_profiles
+                                        .push(profile_id.clone());
                                 }
-                                let root_key =
+                            } else if let Some(flight) =
+                                snap.remote_scan_flight.take()
+                            {
+                                let resolved_key =
                                     crate::scan_cache::normalize_remote_cache_key(
-                                        Some(&snap.root_path),
+                                        Some(&snap_arc.header.root),
                                     );
-                                completed_remote_cache.push((
-                                    profile_id.clone(),
-                                    root_key,
-                                    Arc::new(snapshot),
-                                ));
+                                flight.seed_alias_if_current(
+                                    resolved_key,
+                                    Arc::clone(&snap_arc),
+                                );
+                                flight.finish(Ok(Arc::clone(&snap_arc)));
+                            }
+                            if let HostTabKey::Ssh(ref profile_id) = tab.key
+                                && let Some(sp) = snap.space
+                            {
+                                completed_remote_summaries
+                                    .push((profile_id.clone(), sp));
                             }
                         }
                         Err(err) => {
-                            snap.scan_error = Some(err.to_string());
+                            let err_str = err.to_string();
+                            snap.scan_error = Some(err_str.clone());
+                            if let Some(flight) = snap.remote_scan_flight.take()
+                            {
+                                flight.finish(Err(err_str));
+                            }
                         }
                     }
                     snap.remote_scan = None;
+                    snap.scan_preview = None;
+                    snap.progress.finished = true;
+                } else {
+                    bg_still_running = true;
+                }
+            }
+            if let Some(ref mut joined) = snap.joined_remote_scan {
+                if let Some(outcome) = joined.poll() {
+                    bg_changed = true;
+                    match outcome {
+                        Ok(snap_arc) => {
+                            let identity_changed = apply_remote_snapshot_to_tab(
+                                snap, &snap_arc, metric, now_secs, true,
+                            );
+                            if identity_changed
+                                && let HostTabKey::Ssh(ref profile_id) = tab.key
+                            {
+                                invalidated_remote_profiles
+                                    .push(profile_id.clone());
+                            }
+                            if let HostTabKey::Ssh(ref profile_id) = tab.key
+                                && let Some(sp) = snap.space
+                            {
+                                completed_remote_summaries
+                                    .push((profile_id.clone(), sp));
+                            }
+                        }
+                        Err(err) => {
+                            snap.scan_error = Some(err);
+                        }
+                    }
+                    snap.joined_remote_scan = None;
                     snap.scan_preview = None;
                     snap.progress.finished = true;
                 } else {
@@ -9471,28 +9942,14 @@ impl Ruum {
                 if let Some(outcome) = lscan.poll() {
                     match outcome {
                         Ok(node) => {
-                            let came_from = (snap.scan_root != snap.root_path)
-                                .then(|| snap.root_path.clone());
-                            if came_from.is_some() {
-                                snap.root_path.clone_from(&snap.scan_root);
-                                snap.space = space_info(&snap.root_path).ok();
-                                snap.device = device_for(&snap.root_path);
-                                snap.file_table =
-                                    file_table_readable(&snap.root_path);
-                            }
-                            snap.marks.refresh(&snap.root_path, &node, metric);
                             let arc_tree = Arc::new(node);
-                            snap.tree = Some(Arc::clone(&arc_tree));
-                            snap.cache = None;
-                            snap.scanned_at = now_secs;
-                            snap.scan_elapsed =
-                                snap.scan_started.map(|t| t.elapsed());
+                            apply_local_tree_to_tab(
+                                snap, &arc_tree, metric, now_secs, false,
+                            );
                             if let Some(flight) = snap.local_scan_flight.take()
                             {
-                                flight.finish(Ok(Arc::clone(&arc_tree)));
+                                flight.finish(Ok(arc_tree));
                             }
-                            completed_local_cache
-                                .push((snap.root_path.clone(), arc_tree));
                         }
                         Err(err) => {
                             let err_str = err.to_string();
@@ -9510,19 +9967,31 @@ impl Ruum {
                     bg_still_running = true;
                 }
             }
+            if let Some(ref mut joined) = snap.joined_local_scan {
+                if let Some(outcome) = joined.poll() {
+                    bg_changed = true;
+                    match outcome {
+                        Ok(arc_tree) => {
+                            apply_local_tree_to_tab(
+                                snap, &arc_tree, metric, now_secs, true,
+                            );
+                        }
+                        Err(err) => {
+                            snap.scan_error = Some(err);
+                        }
+                    }
+                    snap.joined_local_scan = None;
+                    snap.scan_preview = None;
+                    snap.progress.finished = true;
+                } else {
+                    bg_still_running = true;
+                }
+            }
         }
 
         if let Some(coords) = crate::remote_scan_coordinators(cx) {
-            for (profile_id, root_key, snapshot) in completed_remote_cache {
-                coords.for_profile(&profile_id).seed(root_key, snapshot);
-            }
-        }
-        if let Some(local_coord) = crate::local_scan_coordinator(cx) {
-            for (root, tree) in completed_local_cache {
-                local_coord.seed(
-                    crate::scan_cache::normalize_local_cache_key(&root),
-                    tree,
-                );
+            for profile_id in invalidated_remote_profiles {
+                coords.invalidate_profile(&profile_id);
             }
         }
         if !completed_remote_summaries.is_empty()
@@ -9572,68 +10041,30 @@ impl Ruum {
             };
             match outcome {
                 Ok(snapshot) => {
-                    self.root_path.clone_from(&snapshot.header.root);
-                    self.home.clone_from(&snapshot.header.home);
-                    self.disk_root.clone_from(&snapshot.header.disk_root);
-                    self.space = snapshot.header.space;
-                    self.remote_platform.clone_from(&snapshot.header.platform);
-                    self.update_remote_identity_with_cx(
-                        snapshot.header.identity.clone(),
-                        cx,
+                    let snap_arc = Arc::new(snapshot);
+                    let elapsed = self.scan_started.map(|t| t.elapsed());
+                    self.apply_completed_remote_snapshot(
+                        &snap_arc, elapsed, false, cx,
                     );
-                    self.docker = snapshot.docker.clone();
-                    self.remote_header = Some(snapshot.header.clone());
-                    self.sync_review_docker_defaults();
-                    self.docker_probing = false;
-                    self.device = self.remote.as_ref().map(|host| {
-                        crate::i18n::messages::device_remote_read_only(
-                            host,
-                            self.locale,
-                        )
-                    });
-                    self.scanned_at = now_seconds();
-                    if let (Some(profile_id), Some(space)) =
-                        (self.active_ssh_profile_id.clone(), self.space)
-                        && self.db_path.is_some()
-                        && let Ok(db) = self.open_db()
-                    {
-                        let now_secs =
-                            u64::try_from(now_seconds()).unwrap_or(0);
-                        let _ = db.update_ssh_profile_scan_summary(
-                            &profile_id,
-                            space.total,
-                            space.available,
-                            now_secs,
-                        );
-                        self.reload_ssh_profiles();
-                    }
-                    let node = snapshot.tree.clone();
-                    self.marks.refresh(
-                        &self.root_path,
-                        &node,
-                        self.options.metric,
-                    );
-                    self.tree = Some(Arc::new(node));
-                    if let (Some(profile_id), Some(coords)) = (
-                        self.active_ssh_profile_id.as_deref(),
-                        crate::remote_scan_coordinators(cx),
-                    ) {
-                        let root_key =
+                    if let Some(flight) = self.remote_scan_flight.take() {
+                        let resolved_key =
                             crate::scan_cache::normalize_remote_cache_key(
-                                Some(&self.root_path),
+                                Some(&snap_arc.header.root),
                             );
-                        coords
-                            .for_profile(profile_id)
-                            .seed(root_key, Arc::new(snapshot));
+                        flight.seed_alias_if_current(
+                            resolved_key,
+                            Arc::clone(&snap_arc),
+                        );
+                        flight.finish(Ok(Arc::clone(&snap_arc)));
                     }
-                    self.refresh_insights();
-                    self.select_largest(cx);
-                    self.scan_elapsed = self.scan_started.map(|t| t.elapsed());
                 }
                 Err(error) => {
                     let err_msg = error.to_string();
                     self.scan_error = Some(err_msg.clone());
                     self.docker_probing = false;
+                    if let Some(flight) = self.remote_scan_flight.take() {
+                        flight.finish(Err(err_msg.clone()));
+                    }
                     if self.remote_docker_modal_open {
                         self.push_toast(err_msg, Status::Error, cx);
                     }
@@ -9645,90 +10076,119 @@ impl Ruum {
             cx.notify();
             return bg_busy;
         }
-        let Some(scan) = &self.scan else {
-            return bg_busy;
-        };
-        self.progress = scan.progress.snapshot();
-        if self
-            .preview_updated
-            .is_none_or(|at| at.elapsed().as_secs() >= 1)
-        {
-            let preview = scan.progress.preview();
-            if !preview.entries.is_empty() {
-                self.scan_preview = Some(Arc::new(preview));
-                self.preview_updated = Some(Instant::now());
-            }
-        }
-        let Some(outcome) = scan.poll() else {
-            cx.notify();
-            return true;
-        };
-        match outcome {
-            Ok(node) => {
-                // A widening scan lands on a new root: move the view up to it,
-                // with the directory it came from selected.
-                let came_from = (self.scan_root != self.root_path)
-                    .then(|| self.root_path.clone());
-                if came_from.is_some() {
-                    self.clear_filter();
-                    self.root_path.clone_from(&self.scan_root);
-                    self.space = space_info(&self.root_path).ok();
-                    self.device = device_for(&self.root_path);
-                    self.file_table = file_table_readable(&self.root_path);
-                } else if self.home.as_deref() == Some(self.root_path.as_path())
-                {
-                    self.space = space_info(&self.root_path).ok();
-                }
-                let metric = self.options.metric;
-                self.marks.refresh(&self.root_path, &node, metric);
-                let tree_arc = Arc::new(node);
-                discard(self.tree.replace(Arc::clone(&tree_arc)));
-                self.scanned_at = now_seconds();
-                if let Some(flight) = self.local_scan_flight.take() {
-                    flight.finish(Ok(Arc::clone(&tree_arc)));
-                } else if let Some(coord) = crate::local_scan_coordinator(cx) {
-                    coord.seed(
-                        crate::scan_cache::normalize_local_cache_key(
-                            &self.root_path,
-                        ),
-                        tree_arc,
+        if let Some(ref mut joined) = self.joined_remote_scan {
+            let Some(outcome) = joined.poll() else {
+                return true;
+            };
+            self.joined_remote_scan = None;
+            match outcome {
+                Ok(snap_arc) => {
+                    let elapsed = self.scan_started.map(|t| t.elapsed());
+                    self.apply_completed_remote_snapshot(
+                        &snap_arc, elapsed, true, cx,
                     );
+                    cx.notify();
+                    return bg_busy;
                 }
-                self.cache = None;
-                self.refresh_insights();
-                self.scan_elapsed =
-                    self.scan_started.map(|started| started.elapsed());
-                if let Some(from) = came_from {
-                    let crumbs = self.crumbs_for_path(&from);
-                    self.crumbs.clear();
-                    self.view = View::default();
-                    self.transition = None;
-                    self.forget_hover();
-                    self.selected = crumbs.and_then(|crumbs| {
-                        crumbs.first().map(|&top| vec![top])
-                    });
+                Err(err)
+                    if err == crate::scan_cache::EXTERNAL_SCAN_CANCELLED =>
+                {
+                    self.start_scan_reusable(cx);
+                    return false;
                 }
-                self.keep_selection_valid();
-                self.prune_history();
-                self.select_largest(cx);
-                let home_space = (self.home.as_deref()
-                    == Some(self.root_path.as_path()))
-                .then_some(self.space)
-                .flatten();
-                crate::refresh_tray_status_with_space(home_space, cx);
-            }
-            Err(error) => {
-                let err_str = error.to_string();
-                self.scan_error = Some(err_str.clone());
-                if let Some(flight) = self.local_scan_flight.take() {
-                    flight.finish(Err(err_str));
+                Err(err) => {
+                    self.scan_error = Some(err.clone());
+                    self.docker_probing = false;
+                    self.scan_preview = None;
+                    self.progress.finished = true;
+                    if self.remote_docker_modal_open {
+                        self.push_toast(err, Status::Error, cx);
+                    }
+                    cx.notify();
+                    return bg_busy;
                 }
             }
         }
-        self.scan = None;
-        self.scan_preview = None;
-        self.progress.finished = true;
-        cx.notify();
+        if let Some(scan) = &self.scan {
+            self.progress = scan.progress.snapshot();
+            if self
+                .preview_updated
+                .is_none_or(|at| at.elapsed().as_secs() >= 1)
+            {
+                let preview = scan.progress.preview();
+                if !preview.entries.is_empty() {
+                    self.scan_preview = Some(Arc::new(preview));
+                    self.preview_updated = Some(Instant::now());
+                }
+            }
+            let Some(outcome) = scan.poll() else {
+                cx.notify();
+                return true;
+            };
+            match outcome {
+                Ok(node) => {
+                    let tree_arc = Arc::new(node);
+                    let elapsed =
+                        self.scan_started.map(|started| started.elapsed());
+                    self.apply_completed_local_tree(
+                        Arc::clone(&tree_arc),
+                        elapsed,
+                        false,
+                        cx,
+                    );
+                    if let Some(flight) = self.local_scan_flight.take() {
+                        flight.finish(Ok(tree_arc));
+                    }
+                }
+                Err(error) => {
+                    let err_str = error.to_string();
+                    self.scan_error = Some(err_str.clone());
+                    if let Some(flight) = self.local_scan_flight.take() {
+                        flight.finish(Err(err_str));
+                    }
+                }
+            }
+            self.scan = None;
+            self.scan_preview = None;
+            self.progress.finished = true;
+            cx.notify();
+            return bg_busy;
+        }
+        if let Some(ref mut joined) = self.joined_local_scan {
+            let Some(outcome) = joined.poll() else {
+                return true;
+            };
+            self.joined_local_scan = None;
+            match outcome {
+                Ok(tree_arc) => {
+                    let elapsed =
+                        self.scan_started.map(|started| started.elapsed());
+                    self.apply_completed_local_tree(
+                        tree_arc, elapsed, true, cx,
+                    );
+                    cx.notify();
+                    return bg_busy;
+                }
+                Err(err)
+                    if err == crate::scan_cache::EXTERNAL_SCAN_CANCELLED =>
+                {
+                    if self.scan_root != self.root_path && self.tree.is_some() {
+                        let target = self.scan_root.clone();
+                        self.widen_to(target, cx);
+                    } else {
+                        self.start_scan_reusable(cx);
+                    }
+                    return false;
+                }
+                Err(err) => {
+                    self.scan_error = Some(err);
+                    self.scan_preview = None;
+                    self.progress.finished = true;
+                    cx.notify();
+                    return bg_busy;
+                }
+            }
+        }
         bg_busy
     }
 
@@ -9792,8 +10252,23 @@ impl Ruum {
 
     // ── navigation ──────────────────────────────────────────────────────
 
+    #[must_use]
+    pub const fn is_scanning_local(&self) -> bool {
+        self.scan.is_some() || self.joined_local_scan.is_some()
+    }
+
+    #[must_use]
+    pub const fn is_scanning_remote(&self) -> bool {
+        self.remote_scan.is_some() || self.joined_remote_scan.is_some()
+    }
+
+    #[must_use]
+    pub const fn is_scanning_any(&self) -> bool {
+        self.is_scanning_local() || self.is_scanning_remote()
+    }
+
     pub const fn is_indexing(&self) -> bool {
-        self.scan.is_some() || self.remote_scan.is_some()
+        self.is_scanning_any()
     }
 
     pub fn tree(&self) -> Option<&Node> {
@@ -11312,6 +11787,11 @@ impl Ruum {
                     coord.invalidate_all();
                 }
                 self.space = space_info(&self.root_path).ok();
+            } else if let (Some(profile_id), Some(coords)) = (
+                self.active_ssh_profile_id.as_deref(),
+                crate::remote_scan_coordinators(cx),
+            ) {
+                coords.invalidate_profile(profile_id);
             }
         }
         let home_space = (self.remote.is_none()
@@ -12423,7 +12903,7 @@ impl Ruum {
             "backspace" | "u" if !control => self.ascend(cx),
             // A filter is the first thing Escape takes away.
             "escape" if self.matches.is_some() => self.clear_filter(),
-            "escape" if self.scan.is_some() || self.remote_scan.is_some() => {
+            "escape" if self.is_scanning_any() => {
                 self.cancel_scan(cx);
             }
             "escape" => {
@@ -12814,7 +13294,7 @@ impl Ruum {
         // ends up, and the drive the offer is about: reopening the folder
         // still on screen would walk it again. `scan_root` equals
         // `root_path` for any other scan, and is stale once none runs.
-        let root = if self.scan.is_some() {
+        let root = if self.is_scanning_local() {
             &self.scan_root
         } else {
             &self.root_path
@@ -13068,7 +13548,7 @@ enum BillingPollStep {
     Stop,
     Skip,
     Poll {
-        ai_ctx: Box<ruum_core::ai_cli::AiExecutionContext>,
+        ai_ctx: Box<ruum_core::ai::AiExecutionContext>,
         lock: Arc<Mutex<()>>,
         last_refresh_at: Arc<Mutex<Option<Instant>>>,
     },
@@ -13081,7 +13561,7 @@ enum BillingPollAftermath {
 }
 
 fn build_cloud_client(
-    ai_ctx: &ruum_core::ai_cli::AiExecutionContext,
+    ai_ctx: &ruum_core::ai::AiExecutionContext,
 ) -> Result<CloudClient, CloudApiError> {
     let db = match ai_ctx.db_path.as_deref() {
         Some(path) => StorageDb::open(path),
@@ -13156,7 +13636,7 @@ fn refresh_entitlement_and_models_with_client(
 }
 
 fn poll_billing_entitlement_once(
-    ai_ctx: &ruum_core::ai_cli::AiExecutionContext,
+    ai_ctx: &ruum_core::ai::AiExecutionContext,
     lock: &Mutex<()>,
     last_refresh_at: &Mutex<Option<Instant>>,
 ) -> Result<EntitlementSnapshot, CloudApiError> {
@@ -13310,18 +13790,18 @@ pub fn analyze_remote_snapshot_with_runner(
         snapshot,
         now_secs,
         runner,
-        &ruum_core::ai_cli::AiExecutionContext::default(),
+        &ruum_core::ai::AiExecutionContext::default(),
     )
 }
 
 /// Run local AI analysis on an already-fetched remote [`Snapshot`] with an
-/// explicit [`ruum_core::ai_cli::AiExecutionContext`].
+/// explicit [`ruum_core::ai::AiExecutionContext`].
 pub fn analyze_remote_snapshot_with_context(
     ai_cfg: &ruum_core::storage::AiConfig,
     snapshot: &ruum_core::remote::Snapshot,
     now_secs: u64,
     runner: &dyn ruum_core::ai_cli::CommandRunner,
-    ctx: &ruum_core::ai_cli::AiExecutionContext,
+    ctx: &ruum_core::ai::AiExecutionContext,
 ) -> Result<CleanupProposal, String> {
     let target_os =
         ruum_core::removal::trash_os_for_platform(&snapshot.header.platform);
@@ -13336,7 +13816,7 @@ pub fn analyze_remote_snapshot_with_context(
     {
         effective_ctx = effective_ctx.with_volume_space(space);
     }
-    ruum_core::ai_cli::run_tree_analysis_for_config_with_context(
+    ruum_core::ai::run_tree_analysis_for_config_with_context(
         ai_cfg,
         &snapshot.header.root,
         snapshot.header.home.as_deref(),
@@ -13386,6 +13866,140 @@ fn expand_local_tilde_path(raw: &str) -> PathBuf {
         };
     }
     PathBuf::from(trimmed)
+}
+
+pub fn retry_on_external_cancel<T, F>(
+    caller_cancel: &AtomicBool,
+    mut attempt: F,
+) -> Result<T, String>
+where
+    F: FnMut() -> Result<T, String>,
+{
+    match attempt() {
+        Err(err)
+            if err == crate::scan_cache::EXTERNAL_SCAN_CANCELLED
+                && !caller_cancel.load(Ordering::Acquire) =>
+        {
+            attempt()
+        }
+        other => other,
+    }
+}
+
+pub fn coalesced_local_scan_with_retry(
+    coord: &crate::scan_cache::LocalScanCoordinator,
+    cache_key: &Path,
+    target_root: &Path,
+    scan_options: &ScanOptions,
+    cancel_flag: &AtomicBool,
+) -> Result<Arc<Node>, String> {
+    retry_on_external_cancel(cancel_flag, || {
+        let scan_root = target_root.to_path_buf();
+        let options = scan_options.clone();
+        coord.get_or_scan_with_ancestor(
+            cache_key,
+            cancel_flag,
+            crate::scan_cache::SCAN_CACHE_TTL,
+            move |worker_cancel| {
+                let handle = ScanHandle::spawn(scan_root, options);
+                handle
+                    .wait_cancellable(&worker_cancel)
+                    .map(Arc::new)
+                    .map_err(|err| {
+                        if worker_cancel.load(Ordering::Acquire)
+                            || err.kind() == std::io::ErrorKind::Interrupted
+                        {
+                            ruum_core::ai::AI_CANCELLED_SENTINEL.to_owned()
+                        } else {
+                            err.to_string()
+                        }
+                    })
+            },
+        )
+    })
+}
+
+fn remote_snapshot_matches_requested(
+    snap_root: &Path,
+    header: &ruum_core::remote::Header,
+    requested_root_key: &str,
+) -> bool {
+    crate::scan_cache::normalize_remote_cache_key(Some(snap_root))
+        == requested_root_key
+        || (requested_root_key == "~"
+            && header.home.as_deref() == Some(snap_root))
+}
+
+fn apply_remote_snapshot_to_tab(
+    snap: &mut ExploreSessionSnapshot,
+    snapshot: &ruum_core::remote::Snapshot,
+    metric: Metric,
+    now_secs: i64,
+    populate_progress_from_tree: bool,
+) -> bool {
+    snap.root_path.clone_from(&snapshot.header.root);
+    snap.scan_root.clone_from(&snapshot.header.root);
+    snap.home.clone_from(&snapshot.header.home);
+    snap.disk_root.clone_from(&snapshot.header.disk_root);
+    snap.space = snapshot.header.space;
+    snap.remote_platform.clone_from(&snapshot.header.platform);
+    let identity_changed = snap.remote_identity.is_some()
+        && snap.remote_identity != snapshot.header.identity;
+    if snap.remote_identity != snapshot.header.identity
+        && !snap.marks.is_empty()
+    {
+        snap.marks.clear();
+    }
+    snap.remote_identity.clone_from(&snapshot.header.identity);
+    snap.docker = snapshot.docker.clone();
+    snap.remote_header = Some(snapshot.header.clone());
+    snap.scanned_at = now_secs;
+    snap.scan_elapsed = snap.scan_started.map(|t| t.elapsed());
+    let node = snapshot.tree.clone();
+    snap.marks.refresh(&snap.root_path, &node, metric);
+    if populate_progress_from_tree {
+        snap.progress = ScanSnapshot {
+            files: node.files,
+            dirs: u64::from(node.dirs),
+            bytes: node.bytes,
+            finished: true,
+            ..ScanSnapshot::default()
+        };
+    }
+    snap.tree = Some(Arc::new(node));
+    snap.cache = None;
+    identity_changed
+}
+
+fn apply_local_tree_to_tab(
+    snap: &mut ExploreSessionSnapshot,
+    arc_tree: &Arc<Node>,
+    metric: Metric,
+    now_secs: i64,
+    populate_progress_from_tree: bool,
+) {
+    let came_from =
+        (snap.scan_root != snap.root_path).then(|| snap.root_path.clone());
+    if came_from.is_some() {
+        snap.root_path.clone_from(&snap.scan_root);
+        snap.space = space_info(&snap.root_path).ok();
+        snap.device = device_for(&snap.root_path);
+        snap.file_table = file_table_readable(&snap.root_path);
+    }
+    snap.marks.refresh(&snap.root_path, arc_tree, metric);
+    if populate_progress_from_tree {
+        snap.progress = ScanSnapshot {
+            files: arc_tree.files,
+            dirs: u64::from(arc_tree.dirs),
+            bytes: arc_tree.bytes,
+            finished: true,
+            ..ScanSnapshot::default()
+        };
+    }
+    snap.tree = Some(Arc::clone(arc_tree));
+    snap.cache = None;
+    snap.scanned_at = now_secs;
+    snap.scan_elapsed = snap.scan_started.map(|t| t.elapsed());
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@
 
 pub mod access;
 #[cfg(feature = "service")]
+pub mod ai;
+#[cfg(feature = "service")]
 pub mod ai_cli;
 #[cfg(feature = "service")]
 pub mod auth;
@@ -49,6 +51,7 @@ mod remote_walk;
 pub mod removal;
 pub mod removal_adapter;
 pub mod scan;
+pub mod scan_cache;
 pub mod scan_preview;
 pub mod scan_threads;
 pub mod size;

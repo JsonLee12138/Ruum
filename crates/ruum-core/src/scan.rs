@@ -81,6 +81,20 @@ impl Default for ScanOptions {
     }
 }
 
+impl ScanOptions {
+    /// Whether this configuration matches the canonical measurement and
+    /// filtering rules shared by the 60s scan cache.
+    #[must_use]
+    pub const fn is_default_cache_compatible(&self) -> bool {
+        !self.apparent_size
+            && self.include_hidden
+            && !self.follow_links
+            && self.one_filesystem
+            && self.max_depth.is_none()
+            && self.dedup_hardlinks
+    }
+}
+
 /// Counters a running scan publishes for the UI.
 ///
 /// Plain relaxed atomics: this is a progress meter, not a synchronisation

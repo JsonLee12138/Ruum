@@ -2,6 +2,19 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.6] - 2026-12-02
+
+### Features
+
+- Align AI cleanup analysis with the Explore view's categories, reclaimable items, and Worth-a-Look highlights, prioritizing safe build caches, installer packages, and stale temporary files while preserving personal documents and source code.
+- Reuse recent local disk scans during AI analysis to eliminate duplicate full-disk scans and speed up repeated runs.
+- Improve AI streaming stability and surface diagnostic trace IDs when a Ruum Cloud stream ends unexpectedly.
+
+### Fixes
+
+- Fix AI analysis occasionally missing obvious cleanup candidates (such as installers in `Downloads` or nested build outputs) or proposing generic parent directories instead of targeted disposable artifacts.
+- Fix custom Windows `.cmd`/`.bat` AI CLI commands failing when long analysis prompts exceed `cmd.exe`'s command-line length limit.
+
 ## [0.2.5] - 2026-11-27
 
 ### Features

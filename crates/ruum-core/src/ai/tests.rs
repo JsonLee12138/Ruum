@@ -4241,3 +4241,146 @@ fn ruum_cloud_max_tokens_reports_truncation_in_both_local_and_tree_analysis() {
     srv3.stop();
     assert_eq!(ok3.items.len(), 1);
 }
+
+#[test]
+fn fallback_repair_preserves_escapes_in_summary_and_reason_starting_with_win_path()
+ {
+    let mut tree = make_tree_dir(
+        "C:",
+        vec![make_tree_dir(
+            "Users",
+            vec![make_tree_dir(
+                "alice",
+                vec![make_tree_dir(
+                    "cache",
+                    vec![Node::entry("x.bin", NodeKind::File, 4 << 20)],
+                )],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    // Both `summary` and `reason` start with a Windows path prefix AND contain
+    // `\n` plus `\"old\"` (with no space after `\"`). Trigger fallback repair
+    // via unescaped Windows path in `items[0].path`.
+    let raw = r#"{
+  "summary": "C:\Users\alice\nCheck \"old\".",
+  "items": [
+    {
+      "path": "C:\Users\alice\cache",
+      "mode": "trash",
+      "reason": "C:\Users\alice\cache\nClean \"old\"."
+    }
+  ]
+}"#;
+
+    let prop = validate_proposal_against_tree(
+        raw,
+        Path::new(r"C:\"),
+        Some(Path::new(r"C:\Users\alice")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Windows,
+        1_700_000_000,
+    )
+    .expect(
+        "summary/reason starting with Windows path must preserve valid escapes",
+    );
+
+    assert_eq!(prop.summary, "C:\\Users\\alice\nCheck \"old\".");
+    assert_eq!(prop.items.len(), 1);
+    assert_eq!(prop.items[0].path, PathBuf::from(r"C:\Users\alice\cache"));
+    assert_eq!(
+        prop.items[0].reason.as_deref(),
+        Some("C:\\Users\\alice\\cache\nClean \"old\".")
+    );
+}
+
+#[test]
+fn fenced_pseudo_tool_call_reports_missing_proposal_keys_not_trailing_chars() {
+    let temp = tempfile::tempdir().unwrap();
+    let fenced = "```json\n{\"name\":\"inspect_subtree\",\"arguments\":{\"path\":\"C:\\\\Users\\\\foo\"}}\n```";
+    let err =
+        parse_and_validate_proposal(fenced, temp.path(), 100).unwrap_err();
+    assert!(
+        err.contains("missing proposal keys"),
+        "fenced non-proposal JSON must report missing_proposal_keys, got: {err}"
+    );
+    assert!(
+        !err.contains("trailing characters"),
+        "Pass 3 must not overwrite missing_proposal_keys with trailing characters: {err}"
+    );
+}
+
+#[test]
+fn pass1_control_char_windows_path_routes_to_pass2_repair() {
+    let mut tree = make_tree_dir(
+        "D:",
+        vec![make_tree_dir(
+            "temp",
+            vec![make_tree_dir(
+                "node_modules",
+                vec![make_tree_dir(
+                    "build",
+                    vec![make_tree_dir(
+                        "files",
+                        vec![Node::entry("a.bin", NodeKind::File, 8 << 20)],
+                    )],
+                )],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    // Every single backslash here (`\t`, `\n`, `\b`, `\f`) is a valid JSON
+    // escape, so strict Pass 1 succeeds with control characters in `path`.
+    // Routing control-char paths into Pass 2 must recover the real Windows path.
+    let raw = r#"{
+  "summary": "Clean temp deps",
+  "items": [
+    {
+      "path": "D:\temp\node_modules\build\files",
+      "mode": "permanent",
+      "reason": "rebuildable deps"
+    }
+  ]
+}"#;
+
+    let prop = validate_proposal_against_tree(
+        raw,
+        Path::new(r"D:\"),
+        None,
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Windows,
+        1_700_000_000,
+    )
+    .expect("control-char Windows path must be repaired in Pass 2");
+    assert_eq!(prop.items.len(), 1);
+    assert_eq!(
+        prop.items[0].path,
+        PathBuf::from(r"D:\temp\node_modules\build\files")
+    );
+}
+
+#[test]
+fn pass2_repaired_json_with_all_malformed_items_reports_invalid_proposal_items()
+{
+    let temp = tempfile::tempdir().unwrap();
+    // Trailing comma forces Pass 2 repair; after repair, JSON syntax is valid
+    // but all items fail deserialization -> must surface `invalid proposal items`
+    // rather than the pre-repair trailing comma syntax error.
+    let raw = r#"{
+  "summary": "Broken after trailing comma repair",
+  "items": [
+    {"mode": "trash", "reason": "missing path"},
+  ],
+}"#;
+    let err = parse_and_validate_proposal(raw, temp.path(), 100).unwrap_err();
+    assert!(
+        err.contains("invalid proposal items"),
+        "expected invalid_proposal_items after Pass 2 repair, got: {err}"
+    );
+}

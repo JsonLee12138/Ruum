@@ -7,12 +7,11 @@
 //! as uncompressed UTF-8 envelopes whose line-1 JSON header includes `"dsn"`
 //! for `ruum-server` `/v1/sentry-tunnel` validation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sentry::protocol::{Context, Event, Frame, Level, Stacktrace, Value};
 use sentry::{
@@ -224,9 +223,38 @@ pub fn capture_ai_proposal_parse_failure(ctx: &AiParseFailureContext<'_>) {
     let _ = sentry::capture_event(event);
 }
 
-enum TransportCommand {
-    Send(Vec<u8>),
-    Flush(mpsc::Sender<()>),
+struct QueueState {
+    queue: VecDeque<Vec<u8>>,
+    in_flight: usize,
+    closed: bool,
+}
+
+struct TunnelQueue {
+    state: Mutex<QueueState>,
+    work_cv: Condvar,
+    drained_cv: Condvar,
+}
+
+impl TunnelQueue {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(QueueState {
+                queue: VecDeque::with_capacity(TRANSPORT_QUEUE_CAPACITY),
+                in_flight: 0,
+                closed: false,
+            }),
+            work_cv: Condvar::new(),
+            drained_cv: Condvar::new(),
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            self.work_cv.notify_all();
+            self.drained_cv.notify_all();
+        }
+    }
 }
 
 struct TunnelTransportFactory {
@@ -256,7 +284,7 @@ impl TransportFactory for TunnelTransportFactory {
 /// the configured `ruum-server` `/v1/sentry-tunnel` URL.
 struct TunnelTransport {
     dsn: sentry::types::Dsn,
-    tx: Mutex<Option<SyncSender<TransportCommand>>>,
+    queue: Arc<TunnelQueue>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -266,8 +294,8 @@ impl TunnelTransport {
         dsn: sentry::types::Dsn,
         user_agent: String,
     ) -> Self {
-        let (tx, rx) =
-            mpsc::sync_channel::<TransportCommand>(TRANSPORT_QUEUE_CAPACITY);
+        let queue = Arc::new(TunnelQueue::new());
+        let worker_queue = Arc::clone(&queue);
         let worker = std::thread::Builder::new()
             .name("ruum-sentry-tunnel".to_owned())
             .spawn(move || {
@@ -277,28 +305,47 @@ impl TunnelTransport {
                     .http_status_as_error(false)
                     .build();
                 let agent = Agent::new_with_config(agent_config);
-                while let Ok(cmd) = rx.recv() {
-                    match cmd {
-                        TransportCommand::Send(body) => {
-                            let _ = agent
-                                .post(&tunnel_url)
-                                .header(
-                                    "Content-Type",
-                                    "application/x-sentry-envelope",
-                                )
-                                .send(&body[..]);
+                loop {
+                    let body = {
+                        let Ok(mut state) = worker_queue.state.lock() else {
+                            break;
+                        };
+                        while state.queue.is_empty() && !state.closed {
+                            let Ok(guard) = worker_queue.work_cv.wait(state)
+                            else {
+                                return;
+                            };
+                            state = guard;
                         }
-                        TransportCommand::Flush(ack) => {
-                            let _ = ack.send(());
+                        if let Some(body) = state.queue.pop_front() {
+                            state.in_flight += 1;
+                            body
+                        } else {
+                            worker_queue.drained_cv.notify_all();
+                            break;
+                        }
+                    };
+                    let _ = agent
+                        .post(&tunnel_url)
+                        .header("Content-Type", "application/x-sentry-envelope")
+                        .send(&body[..]);
+                    if let Ok(mut state) = worker_queue.state.lock() {
+                        state.in_flight = state.in_flight.saturating_sub(1);
+                        if state.queue.is_empty() && state.in_flight == 0 {
+                            worker_queue.drained_cv.notify_all();
                         }
                     }
                 }
             })
             .ok();
 
+        if worker.is_none() {
+            queue.close();
+        }
+
         Self {
             dsn,
-            tx: Mutex::new(Some(tx)),
+            queue,
             worker: Mutex::new(worker),
         }
     }
@@ -325,39 +372,69 @@ impl TunnelTransport {
     }
 }
 
+impl Drop for TunnelTransport {
+    fn drop(&mut self) {
+        self.queue.close();
+    }
+}
+
 impl Transport for TunnelTransport {
     fn send_envelope(&self, envelope: Envelope) {
         let Some(body) = self.serialize_envelope_for_tunnel(envelope) else {
             return;
         };
-        if let Ok(guard) = self.tx.lock()
-            && let Some(ref sender) = *guard
+        // Strictly O(1) non-blocking enqueue: drop silently when closed or full
+        // so UI/worker threads never stall on telemetry.
+        if let Ok(mut state) = self.queue.state.lock()
+            && !state.closed
+            && state.queue.len() < TRANSPORT_QUEUE_CAPACITY
         {
-            // Non-blocking enqueue so UI/worker threads never stall on telemetry.
-            let _ = sender.try_send(TransportCommand::Send(body));
+            state.queue.push_back(body);
+            self.queue.work_cv.notify_one();
         }
     }
 
     fn flush(&self, timeout: Duration) -> bool {
-        let (ack_tx, ack_rx) = mpsc::channel();
-        let sent = if let Ok(guard) = self.tx.lock() {
-            guard.as_ref().is_some_and(|sender| {
-                sender.send(TransportCommand::Flush(ack_tx)).is_ok()
-            })
-        } else {
-            false
+        let deadline = Instant::now() + timeout;
+        let Ok(mut state) = self.queue.state.lock() else {
+            return false;
         };
-        if !sent {
-            return true;
+        loop {
+            if (state.queue.is_empty() && state.in_flight == 0) || state.closed
+            {
+                return state.queue.is_empty() && state.in_flight == 0;
+            }
+            let Some(remaining) =
+                deadline.checked_duration_since(Instant::now())
+            else {
+                return false;
+            };
+            if remaining.is_zero() {
+                return false;
+            }
+            let Ok((guard, wait_res)) = self
+                .queue
+                .drained_cv
+                .wait_timeout_while(state, remaining, |s| {
+                    !s.closed && (!s.queue.is_empty() || s.in_flight > 0)
+                })
+            else {
+                return false;
+            };
+            state = guard;
+            if (state.queue.is_empty() && state.in_flight == 0) || state.closed
+            {
+                return state.queue.is_empty() && state.in_flight == 0;
+            }
+            if wait_res.timed_out() {
+                return false;
+            }
         }
-        ack_rx.recv_timeout(timeout).is_ok()
     }
 
     fn shutdown(&self, timeout: Duration) -> bool {
         let flushed = self.flush(timeout);
-        if let Ok(mut guard) = self.tx.lock() {
-            let _ = guard.take();
-        }
+        self.queue.close();
         if let Ok(mut worker_guard) = self.worker.lock()
             && let Some(handle) = worker_guard.take()
             && flushed
@@ -448,8 +525,10 @@ fn redact_event(event: &mut Event<'static>) {
     if let Some(ref mut tx) = event.transaction {
         *tx = redact_pii_text(tx);
     }
-    // Strip desktop hostnames (which frequently contain the user's name).
+    // Strip desktop hostnames (which frequently contain the user's name) and
+    // clear any defensively populated user context.
     event.server_name = None;
+    event.user = None;
     for exc in &mut event.exception.values {
         exc.ty = redact_pii_text(&exc.ty);
         if let Some(ref mut val) = exc.value {
@@ -458,9 +537,23 @@ fn redact_event(event: &mut Event<'static>) {
         if let Some(ref mut st) = exc.stacktrace {
             redact_stacktrace(st);
         }
+        if let Some(ref mut raw_st) = exc.raw_stacktrace {
+            redact_stacktrace(raw_st);
+        }
     }
     if let Some(ref mut st) = event.stacktrace {
         redact_stacktrace(st);
+    }
+    for thread in &mut event.threads.values {
+        if let Some(ref mut name) = thread.name {
+            *name = redact_pii_text(name);
+        }
+        if let Some(ref mut st) = thread.stacktrace {
+            redact_stacktrace(st);
+        }
+        if let Some(ref mut raw_st) = thread.raw_stacktrace {
+            redact_stacktrace(raw_st);
+        }
     }
     for crumb in &mut event.breadcrumbs.values {
         if let Some(ref mut msg) = crumb.message {
@@ -480,21 +573,35 @@ fn redact_event(event: &mut Event<'static>) {
         redact_context(ctx);
     }
     if let Some(ref mut req) = event.request {
-        if let Some(ref mut url) = req.url
-            && let Ok(parsed) = redact_pii_text(url.as_str()).parse()
-        {
-            *url = parsed;
+        if let Some(url) = req.url.take() {
+            // Fail-closed: drop `req.url` rather than retaining the original
+            // URL if the redacted string cannot be re-parsed.
+            req.url = redact_pii_text(url.as_str()).parse().ok();
         }
+        req.cookies = None;
         if let Some(ref mut qs) = req.query_string {
             *qs = redact_pii_text(qs);
         }
         if let Some(ref mut data) = req.data {
             *data = redact_pii_text(data);
         }
-        for val in req.headers.values_mut() {
-            *val = redact_pii_text(val);
+        for (name, val) in &mut req.headers {
+            if is_sensitive_header_name(name) {
+                REDACTED.clone_into(val);
+            } else {
+                *val = redact_pii_text(val);
+            }
         }
     }
+}
+
+fn is_sensitive_header_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("authorization")
+        || trimmed.eq_ignore_ascii_case("proxy-authorization")
+        || trimmed.eq_ignore_ascii_case("x-api-key")
+        || trimmed.eq_ignore_ascii_case("cookie")
+        || trimmed.eq_ignore_ascii_case("set-cookie")
 }
 
 fn redact_stacktrace(st: &mut Stacktrace) {
@@ -609,6 +716,17 @@ fn username_span_len(rest: &str, sep_chars: &[char]) -> usize {
     }
 }
 
+fn count_win_sep_bytes(slice: &str) -> usize {
+    let bytes = slice.as_bytes();
+    if bytes.first() == Some(&b'\\') {
+        bytes.iter().take_while(|&&b| b == b'\\').count()
+    } else if bytes.first() == Some(&b'/') {
+        bytes.iter().take_while(|&&b| b == b'/').count()
+    } else {
+        0
+    }
+}
+
 fn redact_windows_user_paths(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
@@ -620,38 +738,32 @@ fn redact_windows_user_paths(input: &str) -> String {
             && bytes[i + 1] == b':'
         {
             let rest_after_colon = &input[i + 2..];
-            let sep = if rest_after_colon.starts_with(r"\\") {
-                Some(r"\\")
-            } else if rest_after_colon.starts_with('\\') {
-                Some(r"\")
-            } else if rest_after_colon.starts_with('/') {
-                Some("/")
-            } else {
-                None
-            };
-            if let Some(sep_str) = sep {
-                let after_sep1 = &rest_after_colon[sep_str.len()..];
-                if after_sep1.len() >= 5 + sep_str.len()
+            let sep1_len = count_win_sep_bytes(rest_after_colon);
+            if sep1_len > 0 {
+                let after_sep1 = &rest_after_colon[sep1_len..];
+                if after_sep1.len() > 5
                     && after_sep1
                         .get(..5)
                         .is_some_and(|s| s.eq_ignore_ascii_case("users"))
-                    && after_sep1[5..].starts_with(sep_str)
                 {
-                    let prefix_len = 2 + sep_str.len() + 5 + sep_str.len();
-                    let after_users = &input[i + prefix_len..];
-                    if after_users.starts_with(REDACTED) {
-                        out.push_str(&input[i..i + prefix_len]);
-                        out.push_str(REDACTED);
-                        i += prefix_len + REDACTED.len();
-                        continue;
-                    }
-                    let uname_len =
-                        username_span_len(after_users, &['\\', '/']);
-                    if uname_len > 0 {
-                        out.push_str(&input[i..i + prefix_len]);
-                        out.push_str(REDACTED);
-                        i += prefix_len + uname_len;
-                        continue;
+                    let sep2_len = count_win_sep_bytes(&after_sep1[5..]);
+                    if sep2_len > 0 {
+                        let prefix_len = 2 + sep1_len + 5 + sep2_len;
+                        let after_users = &input[i + prefix_len..];
+                        if after_users.starts_with(REDACTED) {
+                            out.push_str(&input[i..i + prefix_len]);
+                            out.push_str(REDACTED);
+                            i += prefix_len + REDACTED.len();
+                            continue;
+                        }
+                        let uname_len =
+                            username_span_len(after_users, &['\\', '/']);
+                        if uname_len > 0 {
+                            out.push_str(&input[i..i + prefix_len]);
+                            out.push_str(REDACTED);
+                            i += prefix_len + uname_len;
+                            continue;
+                        }
                     }
                 }
             }
@@ -890,7 +1002,9 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use sentry::protocol::{Breadcrumb, Exception, Values};
+    use sentry::protocol::{
+        Breadcrumb, Exception, Frame, Request, Stacktrace, Thread, User, Values,
+    };
 
     use super::*;
 
@@ -1142,6 +1256,243 @@ mod tests {
             "sk token must be redacted: {body}"
         );
         assert!(body.contains("<REDACTED>"));
+    }
+
+    #[test]
+    fn tunnel_transport_flush_respects_timeout_when_blocked_and_full_without_blocking_send()
+     {
+        use std::sync::mpsc as std_mpsc;
+        use std::time::Instant;
+
+        let dsn_str = "https://publickey123@o4512538023100416.ingest.us.sentry.io/4512538043088896";
+        let parsed_dsn: sentry::types::Dsn = dsn_str.parse().unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (accepted_tx, accepted_rx) = std_mpsc::channel();
+        let (release_tx, release_rx) = std_mpsc::channel::<()>();
+
+        let server = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let _ = accepted_tx.send(());
+                // Hold the socket open without replying until test finishes.
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                drop(stream);
+            }
+        });
+
+        let transport = Arc::new(TunnelTransport::new(
+            format!("http://{addr}/v1/sentry-tunnel"),
+            parsed_dsn,
+            "ruum-test/0.1".to_owned(),
+        ));
+
+        // First event enters in-flight HTTP and blocks on mock server.
+        transport.send_envelope(Envelope::from(Event {
+            message: Some("in-flight-0".to_owned()),
+            ..Default::default()
+        }));
+        accepted_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker should connect to mock tunnel");
+
+        // Fill the entire queue to capacity (+ extra dropped items).
+        for idx in 0..(TRANSPORT_QUEUE_CAPACITY + 4) {
+            transport.send_envelope(Envelope::from(Event {
+                message: Some(format!("queued-{idx}")),
+                ..Default::default()
+            }));
+        }
+
+        // Flush on a separate thread while concurrently invoking send_envelope
+        // to prove flush neither hangs past timeout nor holds the lock.
+        let t_flush = Arc::clone(&transport);
+        let flush_handle = std::thread::spawn(move || {
+            let start = Instant::now();
+            let ok = t_flush.flush(Duration::from_millis(50));
+            (ok, start.elapsed())
+        });
+
+        let send_start = Instant::now();
+        transport.send_envelope(Envelope::from(Event {
+            message: Some("concurrent-send".to_owned()),
+            ..Default::default()
+        }));
+        let send_elapsed = send_start.elapsed();
+        assert!(
+            send_elapsed < Duration::from_millis(200),
+            "concurrent send_envelope must not block during flush: {send_elapsed:?}"
+        );
+
+        let (flushed, flush_elapsed) = flush_handle.join().unwrap();
+        assert!(
+            !flushed,
+            "flush must return false when tunnel is blocked and queue is full"
+        );
+        assert!(
+            flush_elapsed < Duration::from_secs(1),
+            "flush must return promptly near 50ms timeout, took {flush_elapsed:?}"
+        );
+
+        let _ = release_tx.send(());
+        let _ = transport.shutdown(Duration::from_millis(20));
+        let _ = server.join();
+    }
+
+    #[test]
+    fn tunnel_transport_drops_oversized_envelopes_with_zero_http_requests() {
+        let dsn_str = "https://publickey123@o4512538023100416.ingest.us.sentry.io/4512538043088896";
+        let parsed_dsn: sentry::types::Dsn = dsn_str.parse().unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let transport = TunnelTransport::new(
+            format!("http://{addr}/v1/sentry-tunnel"),
+            parsed_dsn,
+            "ruum-test/0.1".to_owned(),
+        );
+
+        let oversized_msg = "x".repeat(MAX_TUNNEL_BODY_BYTES + 1024);
+        transport.send_envelope(Envelope::from(Event {
+            message: Some(oversized_msg),
+            ..Default::default()
+        }));
+        assert!(transport.shutdown(Duration::from_secs(2)));
+        assert!(
+            listener.accept().is_err(),
+            "oversized (>256 KiB) envelope must be dropped with zero HTTP requests"
+        );
+    }
+
+    #[test]
+    fn redaction_handles_double_escaped_win_paths_threads_headers_cookies_user_and_fail_closed_url()
+     {
+        // Double-escaped JSON Windows path (`C:\\\\Users\\\\纾宜\\\\Temp`).
+        let double_escaped = r"C:\\\\Users\\\\纾宜\\\\AppData\\\\Local\\\\Temp";
+        let redacted_double = redact_pii_text(double_escaped);
+        assert_eq!(
+            redacted_double,
+            r"C:\\\\Users\\\\<REDACTED>\\\\AppData\\\\Local\\\\Temp"
+        );
+        assert_eq!(
+            redact_pii_text(&redacted_double),
+            redacted_double,
+            "double-escaped Windows path redaction must be idempotent"
+        );
+
+        let make_frame = || Frame {
+            filename: Some(r"C:\\\\Users\\\\纾宜\\\\src\\main.rs".to_owned()),
+            abs_path: Some("/Users/alice/src/main.rs".to_owned()),
+            ..Default::default()
+        };
+        let exc = Exception {
+            ty: "Error".to_owned(),
+            value: Some("boom".to_owned()),
+            raw_stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let thread = Thread {
+            name: Some(r"worker-C:\Users\纾宜\job".to_owned()),
+            stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            raw_stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut headers = BTreeMap::new();
+        headers.insert(
+            "Authorization".to_owned(),
+            "Basic dXNlcjpwYXNz".to_owned(),
+        );
+        headers.insert(
+            "X-Api-Key".to_owned(),
+            "raw-non-sk-secret-value".to_owned(),
+        );
+        headers
+            .insert("Proxy-Authorization".to_owned(), "Basic abc".to_owned());
+        headers.insert("Cookie".to_owned(), "sid=supersecret".to_owned());
+        headers.insert("Set-Cookie".to_owned(), "sid=othersecret".to_owned());
+        headers
+            .insert("Content-Type".to_owned(), "application/json".to_owned());
+
+        let req = Request {
+            // Host contains `sk-...` so redaction produces `<REDACTED>` in host,
+            // which fails URL re-parse and must fail-closed to `None`.
+            url: Some(
+                "https://sk-test1234567890abcdef.proxy.example.com/v1"
+                    .parse()
+                    .unwrap(),
+            ),
+            cookies: Some("session_id=topsecret".to_owned()),
+            headers,
+            ..Default::default()
+        };
+
+        let ev = Event {
+            message: Some("request failed".to_owned()),
+            user: Some(User {
+                username: Some("纾宜".to_owned()),
+                email: Some("alice@example.com".to_owned()),
+                ..Default::default()
+            }),
+            exception: Values::from(vec![exc]),
+            threads: Values::from(vec![thread]),
+            request: Some(req),
+            ..Default::default()
+        };
+
+        let out = before_send_filter_and_redact(ev)
+            .expect("actionable event must be kept");
+        assert!(out.user.is_none(), "event.user must be cleared");
+        let out_req = out.request.as_ref().expect("request kept");
+        assert!(out_req.cookies.is_none(), "req.cookies must be cleared");
+        assert!(
+            out_req.url.is_none(),
+            "unparseable redacted URL must fail-closed to None"
+        );
+        for sensitive_hdr in [
+            "Authorization",
+            "X-Api-Key",
+            "Proxy-Authorization",
+            "Cookie",
+            "Set-Cookie",
+        ] {
+            assert_eq!(
+                out_req.headers.get(sensitive_hdr).map(String::as_str),
+                Some("<REDACTED>"),
+                "sensitive header {sensitive_hdr} must be unconditionally redacted"
+            );
+        }
+        assert_eq!(
+            out_req.headers.get("Content-Type").map(String::as_str),
+            Some("application/json")
+        );
+
+        let serialized = serde_json::to_string(&out).unwrap();
+        for forbidden in [
+            "纾宜",
+            "alice",
+            "dXNlcjpwYXNz",
+            "raw-non-sk-secret-value",
+            "supersecret",
+            "othersecret",
+            "topsecret",
+            "sk-test1234567890abcdef",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "sensitive value `{forbidden}` leaked in event: {serialized}"
+            );
+        }
     }
 
     #[test]

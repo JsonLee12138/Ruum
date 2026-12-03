@@ -600,15 +600,11 @@ fn repair_json_for_proposal(input: &str) -> String {
                 ),
                 _ => (false, false),
             };
-            let content_start = idx + 1;
-            let treat_as_win_path = is_path_value
-                || (!is_key
-                    && is_windows_path_prefix(&input[content_start..])
-                    && !input[content_start..]
-                        .split('\n')
-                        .next()
-                        .unwrap_or("")
-                        .contains("\\\" "));
+            // Only `"path"` string values receive full Windows backslash
+            // escaping; non-path prose (`summary`, `reason`, etc.) keeps all
+            // valid JSON escapes (`\n`, `\"`, `\t`, ...) intact even when it
+            // begins with a Windows drive prefix.
+            let treat_as_win_path = is_path_value;
 
             out.push('"');
             idx += 1;
@@ -847,6 +843,13 @@ fn update_best_err(
     }
 }
 
+fn proposal_has_control_char_path(proposal: &RawProposal) -> bool {
+    proposal
+        .items
+        .iter()
+        .any(|item| item.path.chars().any(char::is_control))
+}
+
 /// Parse an AI output string into a [`RawProposal`], returning structured
 /// diagnostics on failure.
 pub(super) fn extract_proposal_from_output_detailed(
@@ -868,14 +871,24 @@ pub(super) fn extract_proposal_from_output_detailed(
 
     let has_win_bs = contains_unescaped_windows_backslash(raw);
     let mut best_err: Option<Box<ProposalParseDiagnostics>> = None;
+    let mut fallback_ctrl_proposal: Option<RawProposal> = None;
 
     // Pass 1 (strict): try direct JSON or `"response"` envelopes from balanced
     // JSON objects first so escaped ```json blocks inside a JSON string aren't
-    // extracted raw.
+    // extracted raw. If strict parsing succeeds but a path contains control
+    // characters (e.g. unescaped `D:\temp\node_modules\build\files`), route
+    // into Pass 2 repair before accepting it.
     for span in balanced_json_objects(raw).into_iter().rev() {
         match parse_raw_proposal_candidate_detailed(span, raw.len(), has_win_bs)
         {
-            Ok(proposal) => return Ok(proposal),
+            Ok(proposal) => {
+                if !proposal_has_control_char_path(&proposal) {
+                    return Ok(proposal);
+                }
+                if fallback_ctrl_proposal.is_none() {
+                    fallback_ctrl_proposal = Some(proposal);
+                }
+            }
             Err(err) => update_best_err(&mut best_err, err),
         }
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(span)
@@ -895,12 +908,20 @@ pub(super) fn extract_proposal_from_output_detailed(
             raw.len(),
             has_win_bs,
         ) {
-            Ok(proposal) => return Ok(proposal),
+            Ok(proposal) => {
+                if !proposal_has_control_char_path(&proposal) {
+                    return Ok(proposal);
+                }
+                if fallback_ctrl_proposal.is_none() {
+                    fallback_ctrl_proposal = Some(proposal);
+                }
+            }
             Err(err) => update_best_err(&mut best_err, err),
         }
     }
 
-    // Pass 2 (fallback repair): triggered ONLY after strict parsing failed.
+    // Pass 2 (fallback repair): triggered ONLY after strict parsing failed or
+    // produced control characters inside a path.
     let mut repair_candidates: Vec<&str> = Vec::new();
     for block in collect_fenced_blocks(raw) {
         if !repair_candidates.contains(&block) {
@@ -932,12 +953,19 @@ pub(super) fn extract_proposal_from_output_detailed(
         if repaired == candidate {
             continue;
         }
-        if let Ok(proposal) = parse_raw_proposal_candidate_detailed(
+        match parse_raw_proposal_candidate_detailed(
             &repaired,
             raw.len(),
             has_win_bs,
         ) {
-            return Ok(proposal);
+            Ok(proposal) => return Ok(proposal),
+            Err(err) => {
+                // Surface schema-level `invalid_proposal_items` uncovered after
+                // syntax repair (e.g. trailing comma + all malformed items).
+                if err.parse_stage == "invalid_proposal_items" {
+                    update_best_err(&mut best_err, err);
+                }
+            }
         }
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&repaired)
             && let Some(inner) =
@@ -948,15 +976,22 @@ pub(super) fn extract_proposal_from_output_detailed(
         }
     }
 
+    if let Some(proposal) = fallback_ctrl_proposal {
+        return Ok(proposal);
+    }
+
     // Pass 3 (unclosed JSON diagnostic): when there is no balanced `}`, parse
     // from the first `{` so the real EOF line/column and tail snippet surface.
+    // Guard against overwriting an existing `missing_proposal_keys` diagnostic
+    // (e.g. a fenced non-proposal JSON object followed by ```).
     if let Some(first_brace) = raw.find('{') {
         let unclosed = raw[first_brace..].trim();
         if let Err(err) = parse_raw_proposal_candidate_detailed(
             unclosed,
             raw.len(),
             has_win_bs,
-        ) {
+        ) && (best_err.is_none() || err.parse_stage == "json_eof")
+        {
             update_best_err(&mut best_err, err);
         }
     }

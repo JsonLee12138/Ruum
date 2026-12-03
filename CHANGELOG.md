@@ -2,6 +2,17 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.8] - 2026-12-04
+
+### Features
+
+- Extract the tri-platform signed self-update engine into the reusable `r-updater` crate and update worker core with opt-in Beta semantics that automatically graduate Beta users to newer stable releases.
+- Add optional, privacy-redacted Sentry telemetry routed through the `ruum-server` `/v1/sentry-tunnel` endpoint (disabled by default unless `RUUM_SENTRY_DSN` is provided, with mandatory path/credential scrubbing and noise filtering for cancelled/401/402 errors).
+
+### Fixes
+
+- Fix DirectApi AI analysis failing with `no valid JSON object found in AI output: {` by repairing unescaped Windows backslashes, handling partial/truncated JSON and `MaxTokens` finish reasons cleanly, surfacing flattened parse diagnostics, and avoiding redundant local tool loops when reusing an existing scan tree.
+
 ## [0.2.7] - 2026-12-03
 
 ### Fixes

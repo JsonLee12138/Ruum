@@ -17872,7 +17872,7 @@ fn forced_start_scan_cancels_stale_worker_and_forwards_waiters(
 ) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Barrier};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use ruum_core::tree::Node;
 
@@ -17947,6 +17947,14 @@ fn forced_start_scan_cancels_stale_worker_and_forwards_waiters(
         .expect("join waiter")
         .expect("waiter seamlessly forwarded to forced scan");
     assert_eq!(forwarded_res.bytes, expected_bytes);
+    // The superseded worker checks its cancel flag on a 5ms poll loop and may
+    // still be waking up after `finish_scan` + `stale_waiter.join()` complete.
+    let cancel_deadline = Instant::now() + Duration::from_secs(2);
+    while !worker_saw_cancel.load(Ordering::Acquire)
+        && Instant::now() < cancel_deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(
         worker_saw_cancel.load(Ordering::Acquire),
         "forced start_scan must cancel stale internal worker"

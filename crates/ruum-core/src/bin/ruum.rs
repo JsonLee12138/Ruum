@@ -44,9 +44,9 @@ use ruum_core::storage::{
 };
 use ruum_core::tree::{Metric, Node};
 use ruum_core::updater::{
-    DEFAULT_GITHUB_REPO, UpdateArch, UpdateCheckRequest, UpdateEnv,
-    UpdateFactory, check_for_updates, resolve_effective_public_key_for_url,
-    resolve_update_base_url,
+    DEFAULT_GITHUB_REPO, UpdateArch, UpdateCheckRequest, UpdateFactory,
+    check_for_updates, current_update_env,
+    resolve_effective_public_key_for_url, resolve_update_base_url,
 };
 use ruum_core::watchdog::{
     ServiceStatus, install_service, run_default_loop_with_db,
@@ -154,8 +154,9 @@ usage:
                      [--api-key KEY | --api-key-stdin | --clear-api-key]
                      [--json]
   ruum config update get [--json]
-  ruum config update set [--auto-check BOOL] [--channel stable|beta]
-                         [--send-client-id BOOL] [--clear-skipped] [--json]";
+  ruum config update set [--auto-check BOOL] [--include-beta BOOL]
+                         [--channel stable|beta] [--send-client-id BOOL]
+                         [--clear-skipped] [--json]";
 
 const UPDATE_HELP: &str = "\
 ruum update — check for ruum updates and print upgrade instructions
@@ -163,7 +164,8 @@ ruum update — check for ruum updates and print upgrade instructions
 usage: ruum update [check] [OPTIONS]
 
 options:
-      --channel stable|beta  override configured release channel
+      --include-beta         allow beta pre-releases alongside newer stable releases
+      --channel stable|beta  override configured update policy (beta = include beta)
       --json                 emit JSON output
   -h, --help                 show this help";
 
@@ -1735,6 +1737,7 @@ fn cmd_config_update(args: &[OsString]) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&cfg)?);
             } else {
                 println!("auto_check = {}", cfg.auto_check);
+                println!("include_beta = {}", cfg.include_beta());
                 println!("channel = {}", cfg.channel);
                 println!("send_client_id = {}", cfg.send_client_id);
                 println!(
@@ -1754,6 +1757,13 @@ fn cmd_config_update(args: &[OsString]) -> Result<()> {
                     Some("--auto-check") => {
                         let raw = next_str(&mut iter, "--auto-check")?;
                         cfg.auto_check = parse_bool(&raw, "--auto-check")?;
+                    }
+                    Some("--include-beta") => {
+                        let raw = next_str(&mut iter, "--include-beta")?;
+                        cfg.set_include_beta(parse_bool(
+                            &raw,
+                            "--include-beta",
+                        )?);
                     }
                     Some("--channel") => {
                         let raw = next_str(&mut iter, "--channel")?;
@@ -1819,6 +1829,9 @@ fn cmd_update(args: &[OsString]) -> Result<()> {
                 println!("{UPDATE_HELP}");
                 return Ok(());
             }
+            Some("--include-beta") => {
+                channel_override = Some(UpdateChannel::Beta);
+            }
             Some("--channel") => {
                 let raw = next_str(&mut iter, "--channel")?;
                 channel_override = Some(raw.parse::<UpdateChannel>()?);
@@ -1845,7 +1858,7 @@ fn cmd_update(args: &[OsString]) -> Result<()> {
 
     let base_url = resolve_update_base_url();
     let pubkey_b64 = resolve_effective_public_key_for_url(&base_url);
-    let env = UpdateEnv::current();
+    let env = current_update_env();
     let os = env.os.unwrap_or_else(UpdateFactory::current_os);
     let arch = env.arch.unwrap_or_else(UpdateArch::current);
     let install_kind = UpdateFactory::create_for(os).detect_install_kind(&env);
@@ -1880,7 +1893,9 @@ fn cmd_update(args: &[OsString]) -> Result<()> {
     if result.update_available {
         println!(
             "Update available: v{} -> v{} ({})",
-            result.current_version, result.latest_version, result.channel
+            result.current_version,
+            result.latest_version,
+            result.effective_channel()
         );
         if let Some(manifest) = &result.manifest {
             println!("Published: {}", manifest.published_at);

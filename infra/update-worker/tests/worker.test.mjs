@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import worker from "../src/index.mjs";
+import worker, { compareSemver, createUpdateWorker } from "../src/index.mjs";
 
 function createMockR2(initialObjects = {}) {
   const store = new Map();
@@ -603,4 +603,168 @@ test("GET /install.ps1 returns PowerShell script with dynamic origin, nested zip
     target: "windows",
     country: "GB",
   });
+});
+
+test("compareSemver matches SemVer 2.0.0 prerelease precedence", () => {
+  assert.equal(compareSemver("0.3.0", "0.3.0-beta.2"), 1);
+  assert.equal(compareSemver("0.3.0-beta.2", "0.3.0"), -1);
+  assert.equal(compareSemver("0.3.0-beta.10", "0.3.0-beta.2"), 1);
+  assert.equal(compareSemver("0.4.0-beta.1", "0.3.0"), 1);
+  assert.equal(compareSemver("0.3.0+build.1", "0.3.0+build.99"), 0);
+  assert.equal(compareSemver("v0.3.0", "0.3.0"), 0);
+  assert.equal(compareSemver("0.3.0-1", "0.3.0-alpha"), -1);
+  assert.equal(compareSemver("not-semver", "0.3.0"), null);
+});
+
+test("GET /v1/check?channel=beta (opt-in beta) returns highest SemVer across stable and beta while preserving raw bytes", async () => {
+  const makeRaw = (version, channel) => `{
+  "schema_version":   1,
+  "version": "${version}",
+  "tag": "v${version}",
+  "channel": "${channel}",
+  "published_at": "2026-12-01T00:00:00Z",
+  "release_url": "https://github.com/JsonLee12138/Ruum/releases/tag/v${version}",
+  "notes": "Release ${version}",
+  "assets": {}
+}\n`;
+
+  // 1. Only stable exists -> opt-in beta receives stable (not 204!)
+  const stable030 = makeRaw("0.3.0", "stable");
+  const bucketStableOnly = createMockR2({
+    "channels/stable/manifest.json": { body: stable030 },
+    "channels/stable/manifest.json.sig": { body: "sig-stable-030" },
+  });
+  globalThis.caches = { default: createMockCache() };
+  const res1 = await worker.fetch(
+    new Request("https://ruum-updates.example.workers.dev/v1/check?channel=beta"),
+    { RELEASES_BUCKET: bucketStableOnly },
+    createExecutionCtx()
+  );
+  assert.equal(res1.status, 200);
+  assert.equal(res1.headers.get("X-Ruum-Channel"), "stable");
+  assert.equal(res1.headers.get("X-Ruum-Channel-Policy"), "include-beta");
+  assert.equal(res1.headers.get("X-Ruum-Signature"), "sig-stable-030");
+  assert.equal(await res1.text(), stable030);
+
+  // 2. Stable 0.3.0 > Beta 0.3.0-beta.2 -> opt-in beta smoothly upgrades to stable 0.3.0
+  const beta030 = makeRaw("0.3.0-beta.2", "beta");
+  const bucketStableNewer = createMockR2({
+    "channels/stable/manifest.json": { body: stable030 },
+    "channels/stable/manifest.json.sig": { body: "sig-stable-030" },
+    "channels/beta/manifest.json": { body: beta030 },
+    "channels/beta/manifest.json.sig": { body: "sig-beta-030" },
+  });
+  globalThis.caches = { default: createMockCache() };
+  const res2 = await worker.fetch(
+    new Request("https://ruum-updates.example.workers.dev/v1/check?channel=beta"),
+    { RELEASES_BUCKET: bucketStableNewer },
+    createExecutionCtx()
+  );
+  assert.equal(res2.status, 200);
+  assert.equal(res2.headers.get("X-Ruum-Channel"), "stable");
+  assert.equal(res2.headers.get("X-Ruum-Channel-Policy"), "include-beta");
+  assert.equal(res2.headers.get("X-Ruum-Signature"), "sig-stable-030");
+  assert.equal(await res2.text(), stable030);
+
+  // 3. Beta 0.4.0-beta.1 > Stable 0.3.0 -> opt-in beta gets 0.4.0-beta.1, stable-only still gets 0.3.0
+  const beta040 = makeRaw("0.4.0-beta.1", "beta");
+  const bucketBetaNewer = createMockR2({
+    "channels/stable/manifest.json": { body: stable030 },
+    "channels/stable/manifest.json.sig": { body: "sig-stable-030" },
+    "channels/beta/manifest.json": { body: beta040 },
+    "channels/beta/manifest.json.sig": { body: "sig-beta-040" },
+  });
+  globalThis.caches = { default: createMockCache() };
+  const resBeta = await worker.fetch(
+    new Request("https://ruum-updates.example.workers.dev/v1/check?include_beta=true"),
+    { RELEASES_BUCKET: bucketBetaNewer },
+    createExecutionCtx()
+  );
+  assert.equal(resBeta.status, 200);
+  assert.equal(resBeta.headers.get("X-Ruum-Channel"), "beta");
+  assert.equal(resBeta.headers.get("X-Ruum-Channel-Policy"), "include-beta");
+  assert.equal(resBeta.headers.get("X-Ruum-Signature"), "sig-beta-040");
+  assert.equal(await resBeta.text(), beta040);
+
+  const resStable = await worker.fetch(
+    new Request("https://ruum-updates.example.workers.dev/v1/check?channel=stable"),
+    { RELEASES_BUCKET: bucketBetaNewer },
+    createExecutionCtx()
+  );
+  assert.equal(resStable.status, 200);
+  assert.equal(resStable.headers.get("X-Ruum-Channel"), "stable");
+  assert.equal(resStable.headers.get("X-Ruum-Channel-Policy"), "stable-only");
+  assert.equal(resStable.headers.get("X-Ruum-Signature"), "sig-stable-030");
+  assert.equal(await resStable.text(), stable030);
+});
+
+test("createUpdateWorker supports reusable custom app configuration (e.g. Tauri app)", async () => {
+  const customWorker = createUpdateWorker({
+    appName: "acme",
+    displayName: "Acme Studio",
+    defaultBaseUrl: "https://updates.acme.dev",
+    defaultGithubRepo: "acme-org/acme-studio",
+    headerPrefix: "X-Acme",
+    envPrefix: "ACME",
+    macosAppBundle: "Acme Studio.app",
+    cliBin: "acme",
+    guiBin: "acme",
+  });
+
+  const healthRes = await customWorker.fetch(
+    new Request("https://updates.acme.dev/health"),
+    {},
+    createExecutionCtx()
+  );
+  assert.deepEqual(await healthRes.json(), {
+    ok: true,
+    service: "acme-update-worker",
+  });
+
+  const rawManifest = JSON.stringify({
+    schema_version: 1,
+    version: "1.2.0",
+    tag: "v1.2.0",
+    channel: "stable",
+    published_at: "2026-12-01T00:00:00Z",
+    release_url: "https://github.com/acme-org/acme-studio/releases/tag/v1.2.0",
+    notes: "Acme 1.2.0",
+    assets: {},
+  });
+  const bucket = createMockR2({
+    "channels/stable/manifest.json": { body: rawManifest },
+    "channels/stable/manifest.json.sig": { body: "acme-sig==" },
+  });
+  globalThis.caches = { default: createMockCache() };
+
+  const checkRes = await customWorker.fetch(
+    new Request("https://updates.acme.dev/v1/check?channel=beta"),
+    { RELEASES_BUCKET: bucket },
+    createExecutionCtx()
+  );
+  assert.equal(checkRes.status, 200);
+  assert.equal(checkRes.headers.get("X-Acme-Signature"), "acme-sig==");
+  assert.equal(checkRes.headers.get("X-Acme-Channel"), "stable");
+  assert.equal(checkRes.headers.get("X-Acme-Channel-Policy"), "include-beta");
+
+  const shRes = await customWorker.fetch(
+    new Request("https://updates.acme.dev/install.sh"),
+    {},
+    createExecutionCtx()
+  );
+  const sh = await shRes.text();
+  assert.ok(sh.includes("ACME_UPDATE_BASE_URL"));
+  assert.ok(sh.includes("Acme Studio.app"));
+  assert.ok(sh.includes("--include-beta"));
+  execFileSync("sh", ["-n"], { input: sh, encoding: "utf8" });
+
+  const ps1Res = await customWorker.fetch(
+    new Request("https://updates.acme.dev/install.ps1"),
+    {},
+    createExecutionCtx()
+  );
+  const ps1 = await ps1Res.text();
+  assert.ok(ps1.includes("ACME_UPDATE_BASE_URL"));
+  assert.ok(ps1.includes("-IncludeBeta"));
+  assert.ok(ps1.includes('Programs\\acme\\bin'));
 });

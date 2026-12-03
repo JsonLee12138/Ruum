@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/r-updater",
     "crates/ruum-adk",
     "crates/ruum-app",
     "crates/ruum-core",
@@ -17,6 +18,7 @@ license = "GPL-3.0-only"
 repository = "https://github.com/JsonLee12138/Ruum.git"
 
 [workspace.dependencies]
+r-updater = { path = "crates/r-updater" }
 ruum-adk = { path = "crates/ruum-adk" }
 ruum-core = { path = "crates/ruum-core" }
 ruum-watchdog = { path = "crates/ruum-watchdog" }

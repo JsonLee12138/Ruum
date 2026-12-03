@@ -67,8 +67,8 @@ use ruum_core::treemap::{
 };
 use ruum_core::updater::{
     ApplyOutcome, DEFAULT_GITHUB_REPO, InstallKind, UpdateArch,
-    UpdateCheckRequest, UpdateCheckResult, UpdateEnv, UpdateFactory,
-    check_for_updates, download_and_verify_asset,
+    UpdateCheckRequest, UpdateCheckResult, UpdateFactory, check_for_updates,
+    current_update_env, download_and_verify_asset,
     resolve_effective_public_key_for_url, resolve_update_base_url,
     validate_update_url,
 };
@@ -2164,7 +2164,7 @@ impl Ruum {
                 );
             let home_space = home.as_deref().and_then(|h| space_info(h).ok());
             let install_kind = UpdateFactory::create()
-                .detect_install_kind(&UpdateEnv::current());
+                .detect_install_kind(&current_update_env());
             (
                 db_path,
                 cred_store,
@@ -6231,7 +6231,7 @@ impl Ruum {
         cx.notify();
 
         let task = cx.background_executor().spawn(async move {
-            let env = UpdateEnv::current();
+            let env = current_update_env();
             let adapter = UpdateFactory::create();
             let runner = ruum_core::ai_cli::DefaultCommandRunner;
             adapter
@@ -6290,7 +6290,21 @@ impl Ruum {
         cx.notify();
     }
 
-    /// Switch the preferred update channel (`Stable` / `Beta`) and persist.
+    /// Enable or disable opt-in beta updates (beta + newer stable) and persist.
+    pub fn set_update_include_beta(
+        &mut self,
+        include_beta: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.set_update_channel(
+            UpdateChannel::from_include_beta(include_beta),
+            cx,
+        );
+    }
+
+    /// Update the preferred release policy (`Stable` = stable only,
+    /// `Beta` = allow beta pre-releases alongside newer stable releases) and
+    /// persist.
     pub fn set_update_channel(
         &mut self,
         channel: UpdateChannel,
@@ -6300,6 +6314,14 @@ impl Ruum {
             return;
         }
         self.update_settings.channel = channel;
+        if !channel.includes_beta()
+            && matches!(
+                &self.update_state,
+                UpdateUiState::Available { info } if info.is_prerelease()
+            )
+        {
+            self.update_state = UpdateUiState::Idle;
+        }
         self.persist_update_settings();
         self.sync_update_runtime(cx);
         cx.notify();
@@ -13501,7 +13523,7 @@ pub fn run_update_check_blocking(
         None
     };
 
-    let env = UpdateEnv::current();
+    let env = current_update_env();
     let os = env.os.unwrap_or_else(UpdateFactory::current_os);
     let arch = env.arch.unwrap_or_else(UpdateArch::current);
 

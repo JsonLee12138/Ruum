@@ -825,50 +825,12 @@ impl AiState {
     }
 }
 
-/// Release channel for application and CLI update checks.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateChannel {
-    #[default]
-    Stable,
-    Beta,
-}
-
-impl UpdateChannel {
-    /// Canonical lowercase representation stored in `SQLite` and query params.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Beta => "beta",
-        }
-    }
-}
-
-impl fmt::Display for UpdateChannel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for UpdateChannel {
-    type Err = io::Error;
-
-    fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "stable" => Ok(Self::Stable),
-            "beta" => Ok(Self::Beta),
-            other => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "unknown update channel `{other}`; expected stable or beta"
-                ),
-            )),
-        }
-    }
-}
+/// Release channel preference for application and CLI update checks.
+///
+/// Re-exported from [`r_updater::UpdateChannel`]: `Stable` checks stable
+/// releases only; `Beta` enables opt-in beta updates alongside newer stable
+/// releases (`max_semver(stable, beta)`).
+pub use r_updater::UpdateChannel;
 
 /// Persistent update preferences and state stored in `update_settings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -898,6 +860,19 @@ impl Default for UpdateSettings {
 }
 
 impl UpdateSettings {
+    /// Return `true` when pre-release beta updates are allowed in addition to
+    /// newer stable releases.
+    #[must_use]
+    pub const fn include_beta(&self) -> bool {
+        self.channel.includes_beta()
+    }
+
+    /// Enable or disable opt-in beta updates while keeping newer stable
+    /// updates enabled.
+    pub const fn set_include_beta(&mut self, include_beta: bool) {
+        self.channel = UpdateChannel::from_include_beta(include_beta);
+    }
+
     /// Normalize string fields (`skipped_version` empty string -> `None`).
     #[must_use]
     pub fn normalized(&self) -> Self {

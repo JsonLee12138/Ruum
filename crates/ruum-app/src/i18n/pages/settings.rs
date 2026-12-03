@@ -848,33 +848,23 @@ pub const fn updates_auto_check(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_channel_label(locale: Locale) -> &'static str {
+pub const fn updates_include_beta(locale: Locale) -> &'static str {
     pick(
         locale,
-        "Update Channel:",
-        "\u{66f4}\u{65b0}\u{901a}\u{9053}\u{ff1a}",
-        "\u{30a2}\u{30c3}\u{30d7}\u{30c7}\u{30fc}\u{30c8}\u{30c1}\u{30e3}\u{30f3}\u{30cd}\u{30eb}:",
-        "\u{c5c5}\u{b370}\u{c774}\u{d2b8} \u{cc44}\u{b110}:",
+        "Include beta updates",
+        "\u{5141}\u{8bb8}\u{63a5}\u{6536}\u{6d4b}\u{8bd5}\u{7248}\u{66f4}\u{65b0}",
+        "\u{30d9}\u{30fc}\u{30bf}\u{7248}\u{306e}\u{30a2}\u{30c3}\u{30d7}\u{30c7}\u{30fc}\u{30c8}\u{3092}\u{53d7}\u{3051}\u{53d6}\u{308b}",
+        "\u{bca0}\u{d0c0} \u{c5c5}\u{b370}\u{c774}\u{d2b8} \u{d3ec}\u{d568}",
     )
 }
 
-pub const fn updates_channel_stable(locale: Locale) -> &'static str {
+pub const fn updates_include_beta_hint(locale: Locale) -> &'static str {
     pick(
         locale,
-        "Stable",
-        "\u{7a33}\u{5b9a}\u{7248}",
-        "\u{5b89}\u{5b9a}\u{7248}",
-        "\u{c548}\u{c815} \u{bc84}\u{c804}",
-    )
-}
-
-pub const fn updates_channel_beta(locale: Locale) -> &'static str {
-    pick(
-        locale,
-        "Beta",
-        "\u{6d4b}\u{8bd5}\u{7248}",
-        "\u{30d9}\u{30fc}\u{30bf}\u{7248}",
-        "\u{bca0}\u{d0c0}",
+        "Also receive pre-release beta builds alongside newer stable releases.",
+        "\u{5f00}\u{542f}\u{540e}\u{9664}\u{6b63}\u{5f0f}\u{7248}\u{5916}\u{ff0c}\u{4e5f}\u{4f1a}\u{63a5}\u{6536}\u{6700}\u{65b0}\u{7684}\u{6d4b}\u{8bd5}\u{7248}\u{66f4}\u{65b0}\u{3002}",
+        "\u{6709}\u{52b9}\u{306b}\u{3059}\u{308b}\u{3068}\u{3001}\u{6700}\u{65b0}\u{306e}\u{5b89}\u{5b9a}\u{7248}\u{306b}\u{52a0}\u{3048}\u{3066}\u{30d9}\u{30fc}\u{30bf}\u{7248}\u{3082}\u{53d7}\u{4fe1}\u{3057}\u{307e}\u{3059}\u{3002}",
+        "\u{d65c}\u{c131}\u{d654}\u{d558}\u{ba74} \u{cd5c}\u{c2e0} \u{c548}\u{c815} \u{bc84}\u{c804}\u{acfc} \u{d568}\u{aed8} \u{bca0}\u{d0c0} \u{d504}\u{b9ac}\u{b9b4}\u{b9ac}\u{c2a4}\u{b3c4} \u{bc1b}\u{c2b5}\u{b2c8}\u{b2e4}.",
     )
 }
 

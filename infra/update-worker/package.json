@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Worker edge proxy and installer entrypoint for Ruum releases",
+  "description": "Cloudflare Worker edge proxy and reusable update worker factory for Ruum and r-updater projects",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./core": "./src/core.mjs"
+  },
   "scripts": {
     "test": "node --test tests/worker.test.mjs",
     "dev": "wrangler dev",

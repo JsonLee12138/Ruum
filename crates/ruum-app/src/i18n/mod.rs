@@ -722,8 +722,8 @@ mod tests {
             assert!(!pages::updates_install_kind_label(locale).is_empty());
             assert!(!pages::updates_check_now(locale).is_empty());
             assert!(!pages::updates_auto_check(locale).is_empty());
-            assert!(!pages::updates_channel_stable(locale).is_empty());
-            assert!(!pages::updates_channel_beta(locale).is_empty());
+            assert!(!pages::updates_include_beta(locale).is_empty());
+            assert!(!pages::updates_include_beta_hint(locale).is_empty());
             assert!(!pages::updates_send_client_id(locale).is_empty());
             assert!(!pages::update_verified_badge(locale).is_empty());
 

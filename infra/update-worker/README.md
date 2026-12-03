@@ -5,10 +5,33 @@ Cloudflare Worker + private R2 (`ruum-releases`) edge distribution proxy and ins
 ## Endpoints
 
 - `GET /health` — Health check (`{"ok":true,"service":"ruum-update-worker"}`).
-- `GET /v1/check?channel=<stable|beta>&os=<os>&arch=<arch>&pkg=<pkg>&ver=<ver>&lang=<lang>&entry=<gui|cli>` — Edge-cached (`300s` / 5 min) raw byte-for-byte passthrough (`200`) of `channels/<channel>/manifest.json` with `X-Ruum-Signature` and `X-Ruum-Channel` from `channels/<channel>/manifest.json.sig`. When no release is published yet on `<channel>` (both `manifest.json` and `.sig` are absent), returns **`204 No Content`** (`X-Ruum-Channel`, `Cache-Control: public, max-age=60`) and logs `no_release: true`; when only one of the pair exists (incomplete publication) or the signature is invalid, fails closed with **`502`**. Emits single-line sanitized `update_check` JSON logs on every request (cache hit, miss, or `no_release`).
+- `GET /v1/check?channel=<stable|beta>&include_beta=<true|false>&os=<os>&arch=<arch>&pkg=<pkg>&ver=<ver>&lang=<lang>&entry=<gui|cli>` — Edge-cached (`300s` / 5 min) raw byte-for-byte passthrough (`200`) of the winning signed `manifest.json` with `X-Ruum-Signature`, `X-Ruum-Channel` (actual winning channel), and `X-Ruum-Channel-Policy` (`stable-only` or `include-beta`).
+  - `channel=stable` (default): serves `channels/stable/manifest.json` only.
+  - `channel=beta` or `include_beta=true` (opt-in beta): compares `channels/stable/manifest.json` and `channels/beta/manifest.json` by SemVer 2.0.0 precedence and returns the raw bytes + signature of whichever release is newer (ties prefer `stable`), so opt-in beta users still graduate automatically to newer stable releases.
+  - When no release is published yet on the eligible slot(s), returns **`204 No Content`** (`Cache-Control: public, max-age=60`); when any eligible slot is partially published or has an invalid signature/version, fails closed with **`502`**.
 - `GET /v1/download/<path>` — Streams R2 objects under `releases/` — including installers, `.AppImage`, `.AppImage.zsync` delta metadata (for `AppImageUpdate` / `Gear Lever`), `.sha256`, and `SHA256SUMS` — with `Accept-Ranges: bytes`, `Range` (`206`), `If-None-Match` (`304`), `ETag`, and `Cache-Control: public, max-age=31536000, immutable`.
-- `GET /install.sh` — Dynamic macOS/Linux installer supporting `--cli-only`, `--version`, `--channel`, `--prefix`, `--yes`, and `RUUM_INSTALL_DIR` (exits cleanly with `"no release published yet for channel '<channel>'"` if `/v1/check` returns `204`).
-- `GET /install.ps1` — Dynamic Windows PowerShell installer supporting `-Channel`, `-Version`, `-InstallDir`, SHA256 verification, and User `Path` registration (exits cleanly with `"no release published yet for channel '<channel>'"` if `/v1/check` returns `204`).
+- `GET /install.sh` — Dynamic macOS/Linux installer supporting `--cli-only`, `--version`, `--channel`, `--include-beta`, `--prefix`, `--yes`, and `RUUM_INSTALL_DIR`.
+- `GET /install.ps1` — Dynamic Windows PowerShell installer supporting `-Channel`, `-IncludeBeta`, `-Version`, `-InstallDir`, SHA256 verification, and User `Path` registration.
+
+## Reusable Core Factory (`src/core.mjs`)
+
+Other Rust/Tauri/desktop projects using `r-updater` can instantiate their own Worker from `src/core.mjs` without copying handler code:
+
+```js
+import { createUpdateWorker } from "./src/core.mjs";
+
+export default createUpdateWorker({
+  appName: "acme",
+  displayName: "Acme Studio",
+  defaultBaseUrl: "https://updates.acme.dev",
+  defaultGithubRepo: "acme-org/acme-studio",
+  headerPrefix: "X-Acme",
+  envPrefix: "ACME",
+  macosAppBundle: "Acme Studio.app",
+  cliBin: "acme",
+  guiBin: "acme",
+});
+```
 
 ## Local Tests
 

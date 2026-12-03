@@ -17,9 +17,8 @@ use gpui_kit::{
     Window, div, radians, relative, svg,
 };
 use gpui_omarchy::{
-    ActiveTheme, ButtonVariant, ChoiceItem, IconName, button, button_group,
-    checkbox, dialog_button, dialog_description, dialog_popup, dialog_title,
-    with_tooltip,
+    ActiveTheme, ButtonVariant, IconName, button, checkbox, dialog_button,
+    dialog_description, dialog_popup, dialog_title, with_tooltip,
 };
 use ruum_core::cli_install::CliInstallStatus;
 use ruum_core::docker_adapter::{
@@ -27,7 +26,7 @@ use ruum_core::docker_adapter::{
 };
 use ruum_core::removal::RemovalMode;
 use ruum_core::size::human_bytes;
-use ruum_core::storage::{AuthMode, UpdateChannel};
+use ruum_core::storage::AuthMode;
 use ruum_core::updater::{Manifest, UpdateCheckResult};
 use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol};
 
@@ -4067,7 +4066,7 @@ fn settings_nav_tab(
 /// Settings configuration page with Zed/VS Code style categorized sidebar.
 pub fn settings_page(
     app: &Ruum,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<'_, Ruum>,
 ) -> impl IntoElement {
     let theme = cx.omarchy().clone();
@@ -4142,7 +4141,7 @@ pub fn settings_page(
         SettingsCategory::Webhook => webhook_settings_section(app, window, cx),
         SettingsCategory::Ai => ai_settings_section(app, window, cx),
         SettingsCategory::Cli => cli_settings_section(app, cx),
-        SettingsCategory::Updates => updates_settings_section(app, window, cx),
+        SettingsCategory::Updates => updates_settings_section(app, cx),
     };
 
     let save_bar = div()
@@ -6414,11 +6413,7 @@ fn docker_footer(
         .child(action_slot)
 }
 
-fn updates_settings_section(
-    app: &Ruum,
-    window: &mut Window,
-    cx: &mut Context<'_, Ruum>,
-) -> AnyElement {
+fn updates_settings_section(app: &Ruum, cx: &Context<'_, Ruum>) -> AnyElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
     let is_checking = matches!(app.update_state, UpdateUiState::Checking);
@@ -6484,43 +6479,11 @@ fn updates_settings_section(
     };
 
     let entity_auto = cx.entity().downgrade();
-    let entity_chan = cx.entity().downgrade();
+    let entity_beta = cx.entity().downgrade();
     let entity_cid = cx.entity().downgrade();
     let auto_check_on = app.update_settings.auto_check;
+    let include_beta_on = app.update_settings.include_beta();
     let send_cid_on = app.update_settings.send_client_id;
-    let selected_channel = match app.update_settings.channel {
-        UpdateChannel::Stable => 0,
-        UpdateChannel::Beta => 1,
-    };
-
-    let channel_group = div()
-        .debug_selector(|| "setting-update-channel".into())
-        .child(button_group(
-            "setting-update-channel",
-            vec![
-                ChoiceItem::new(
-                    "stable",
-                    crate::i18n::pages::updates_channel_stable(locale),
-                ),
-                ChoiceItem::new(
-                    "beta",
-                    crate::i18n::pages::updates_channel_beta(locale),
-                ),
-            ],
-            Some(selected_channel),
-            move |index, _, cx| {
-                let channel = if index == 1 {
-                    UpdateChannel::Beta
-                } else {
-                    UpdateChannel::Stable
-                };
-                let _ = entity_chan.update(cx, |this, cx| {
-                    this.set_update_channel(channel, cx);
-                });
-            },
-            window,
-            cx,
-        ));
 
     div()
         .id("setting-updates-section")
@@ -6691,14 +6654,48 @@ fn updates_settings_section(
                                 .gap(space::XS)
                                 .child(
                                     div()
+                                        .debug_selector(|| {
+                                            "setting-update-include-beta".into()
+                                        })
+                                        .child(
+                                            checkbox(
+                                                "setting-update-include-beta",
+                                                crate::i18n::pages::updates_include_beta(
+                                                    locale,
+                                                ),
+                                                if include_beta_on {
+                                                    CheckboxState::Checked
+                                                } else {
+                                                    CheckboxState::Unchecked
+                                                },
+                                                cx,
+                                            )
+                                            .tab_stop(false)
+                                            .on_change(move |_, _, _, cx| {
+                                                let _ = entity_beta.update(
+                                                    cx,
+                                                    |this, cx| {
+                                                        let next = !this
+                                                            .update_settings
+                                                            .include_beta();
+                                                        this.set_update_include_beta(
+                                                            next, cx,
+                                                        );
+                                                    },
+                                                );
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(text::CAPTION)
                                         .text_color(theme.secondary)
                                         .child(
-                                            crate::i18n::pages::updates_channel_label(
+                                            crate::i18n::pages::updates_include_beta_hint(
                                                 locale,
                                             ),
                                         ),
-                                )
-                                .child(channel_group),
+                                ),
                         )
                         .child(
                             div()

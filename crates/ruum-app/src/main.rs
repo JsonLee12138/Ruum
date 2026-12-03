@@ -253,7 +253,7 @@ fn run() -> Result<()> {
             .and_then(|db| db.load_update_settings().ok())
             .unwrap_or_default();
         let initial_install_kind = ruum_core::updater::UpdateFactory::create()
-            .detect_install_kind(&ruum_core::updater::UpdateEnv::current());
+            .detect_install_kind(&ruum_core::updater::current_update_env());
         let update_quitting = Arc::new(AtomicBool::new(false));
         let shared_cred_store =
             ruum_core::credentials::LazyCredentialStore::open_default().ok();

@@ -1,0 +1,22 @@
+[package]
+name = "r-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Reusable tri-platform signed self-update engine for Rust desktop (Tauri, GPUI) and CLI apps"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+dunce = { workspace = true }
+ed25519-dalek = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+tempfile = "3"
+ureq = { workspace = true }
+url = { workspace = true }

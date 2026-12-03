@@ -7787,17 +7787,20 @@ fn mock_update_result(
     };
     assets.insert("macos-aarch64-app_zip".to_owned(), asset.clone());
 
+    let is_pre = version.contains('-');
+    let manifest_channel = if is_pre { "beta" } else { "stable" };
     std::sync::Arc::new(UpdateCheckResult {
         current_version: env!("CARGO_PKG_VERSION").to_owned(),
         latest_version: version.to_owned(),
         update_available: true,
-        channel: UpdateChannel::Stable,
+        channel: UpdateChannel::from_include_beta(is_pre),
+        resolved_channel: Some(UpdateChannel::from_include_beta(is_pre)),
         install_kind,
         manifest: Some(Manifest {
             schema_version: 1,
             version: version.to_owned(),
             tag: format!("v{version}"),
-            channel: "stable".to_owned(),
+            channel: manifest_channel.to_owned(),
             published_at: "2026-11-20T00:00:00Z".to_owned(),
             release_url: format!(
                 "https://github.com/JsonLee12138/Ruum/releases/tag/v{version}"
@@ -7858,7 +7861,7 @@ fn settings_updates_tab_toggles_preferences_and_persists_to_isolated_db(
     assert!(cx.debug_bounds("setting-updates-section").is_some());
     assert!(cx.debug_bounds("setting-update-check-btn").is_some());
     assert!(cx.debug_bounds("setting-update-auto-check").is_some());
-    assert!(cx.debug_bounds("setting-update-channel").is_some());
+    assert!(cx.debug_bounds("setting-update-include-beta").is_some());
     assert!(cx.debug_bounds("setting-update-send-client-id").is_some());
     assert!(cx.debug_bounds("setting-update-privacy-note").is_none());
 
@@ -7868,22 +7871,42 @@ fn settings_updates_tab_toggles_preferences_and_persists_to_isolated_db(
     cx.simulate_click(auto_check_box.center(), gpui_kit::Modifiers::none());
     draw(cx);
 
+    let include_beta_box = cx
+        .debug_bounds("setting-update-include-beta")
+        .expect("include beta checkbox");
+    cx.simulate_click(include_beta_box.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+
     let send_id_box = cx
         .debug_bounds("setting-update-send-client-id")
         .expect("send client id checkbox");
     cx.simulate_click(send_id_box.center(), gpui_kit::Modifiers::none());
     draw(cx);
 
-    update(&view, cx, |app, cx| {
-        app.set_update_channel(UpdateChannel::Beta, cx);
-    });
-    draw(cx);
-
     let db = StorageDb::open(&db_path).expect("reopen isolated db");
     let persisted = db.load_update_settings().expect("load update settings");
     assert!(!persisted.auto_check);
     assert!(!persisted.send_client_id);
+    assert!(persisted.include_beta());
     assert_eq!(persisted.channel, UpdateChannel::Beta);
+
+    // Turning off opt-in beta clears a pending prerelease update offer.
+    let beta_offer =
+        mock_update_result("0.9.9-beta.1", InstallKind::MacAppBundle, true);
+    update(&view, cx, |app, cx| {
+        app.update_state =
+            crate::state::UpdateUiState::Available { info: beta_offer };
+        app.set_update_include_beta(false, cx);
+    });
+    draw(cx);
+    assert!(matches!(
+        read(&view, cx, |app| app.update_state.clone()),
+        crate::state::UpdateUiState::Idle
+    ));
+    let persisted_after =
+        db.load_update_settings().expect("reload update settings");
+    assert!(!persisted_after.include_beta());
+    assert_eq!(persisted_after.channel, UpdateChannel::Stable);
 }
 
 #[gpui_kit::test]

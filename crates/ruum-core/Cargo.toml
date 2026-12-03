@@ -24,6 +24,7 @@ service = [
     "dep:hmac",
     "dep:interprocess",
     "dep:keyring",
+    "dep:r-updater",
     "dep:rand_core",
     "dep:rsa",
     "dep:rusqlite",
@@ -48,6 +49,7 @@ ed25519-dalek = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 interprocess = { workspace = true, optional = true }
 keyring = { workspace = true, optional = true }
+r-updater = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
 rayon = { workspace = true }
 rsa = { workspace = true, optional = true }

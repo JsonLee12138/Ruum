@@ -2484,8 +2484,23 @@ fn cli_config_update_get_set_and_zero_keychain_reads() {
     assert!(get_text.status.success(), "{}", stderr_str(&get_text));
     let text = stdout_str(&get_text);
     assert!(text.contains("auto_check = false"));
+    assert!(text.contains("include_beta = true"));
     assert!(text.contains("channel = beta"));
     assert!(text.contains("send_client_id = false"));
+
+    // Opt-out via --include-beta false persists cleanly.
+    let opt_out = sb.run(&[
+        "config",
+        "update",
+        "set",
+        "--include-beta",
+        "false",
+        "--json",
+    ]);
+    assert!(opt_out.status.success(), "{}", stderr_str(&opt_out));
+    let opt_out_json: Value =
+        serde_json::from_str(&stdout_str(&opt_out)).unwrap();
+    assert_eq!(opt_out_json["channel"], "stable");
 }
 
 #[test]

@@ -2,6 +2,14 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.7] - 2026-12-03
+
+### Fixes
+
+- Fix duplicate OS keychain authorization prompts by pre-authorizing saved credentials once when the main window opens (keeping background and login-autostart launches silent) and coalescing concurrent credential access across AI, SSH, and background monitoring.
+- Prevent duplicate AI analysis runs by disabling the Explore, Remote SSH, and system tray analysis triggers while an analysis is already in progress.
+- Keep Ruum Cloud trial quota, model availability, and upgrade status up to date automatically after each AI analysis or entitlement change, and avoid falsely blocking analysis when cached trial or paid access is still available.
+
 ## [0.2.6] - 2026-12-02
 
 ### Features

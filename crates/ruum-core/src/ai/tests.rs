@@ -1756,13 +1756,30 @@ fn ruum_cloud_blocks_completions_when_zero_models_available_and_runs_when_availa
         }]
     })
     .to_string();
+    let ent_after = serde_json::json!({
+        "code": "OK",
+        "message": "success",
+        "data": {
+            "subjectId": "sub_test",
+            "deviceId": "dev_test",
+            "isPaid": false,
+            "source": "trial",
+            "decision": "ALLOW",
+            "trialRemaining": 1,
+            "fupZone": "green",
+            "syncedAtSecs": exp - 5
+        },
+        "traceId": "tr-e2"
+    })
+    .to_string();
     let temp2 = tempfile::tempdir().unwrap();
     let mut srv_1 = spawn_cloud_stub(vec![
         (200, vec![], ent_ok),
         (200, vec![], avail_models),
         (200, vec![], chat_ok),
+        (200, vec![], ent_after),
     ]);
-    let (ctx_1, _db_1) =
+    let (ctx_1, db_1) =
         seed_registered_cloud_ctx(temp2.path(), &srv_1.base_url);
     let prop = run_analysis_with_tree_for_config_with_context(
         &cfg,
@@ -1784,6 +1801,16 @@ fn ruum_cloud_blocks_completions_when_zero_models_available_and_runs_when_availa
             .iter()
             .any(|r| r.path == "/v1/chat/completions")
     );
+    let cached_ent: crate::cloud_client::EntitlementSnapshot =
+        serde_json::from_str(
+            db_1.load_cloud_state()
+                .unwrap()
+                .entitlement_json
+                .as_deref()
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(cached_ent.trial_remaining, 1);
 }
 
 #[test]
@@ -2077,16 +2104,46 @@ fn ruum_cloud_preserves_trace_id_on_402_429_and_discovers_virtual_models() {
     })
     .to_string();
 
+    let ent_exhausted = serde_json::json!({
+        "code": "OK",
+        "message": "success",
+        "data": {
+            "subjectId": "sub_test",
+            "deviceId": "dev_test",
+            "isPaid": false,
+            "source": "trial",
+            "decision": "DENY",
+            "trialRemaining": 0,
+            "fupZone": "green",
+            "syncedAtSecs": exp - 5
+        },
+        "traceId": "tr-e-exhausted"
+    })
+    .to_string();
+    let models_locked = serde_json::json!({
+        "object": "list",
+        "traceId": "tr-m-locked",
+        "data": [{
+            "id": "ruum-fast",
+            "display_name": "Ruum Fast",
+            "tier": "trial",
+            "available": false
+        }]
+    })
+    .to_string();
+
     let mut srv = spawn_cloud_stub(vec![
         (200, vec![], models_ok.clone()),
         (200, vec![], ent_ok.clone()),
         (200, vec![], models_ok.clone()),
         (402, vec![("X-Trace-ID", "tr-402-pay")], err_402),
+        (200, vec![], ent_exhausted),
+        (200, vec![], models_locked),
         (200, vec![], ent_ok),
         (200, vec![], models_ok),
         (429, vec![("X-Trace-ID", "tr-429-fup")], err_429),
     ]);
-    let (base_ctx, _db) = seed_registered_cloud_ctx(temp.path(), &srv.base_url);
+    let (base_ctx, db) = seed_registered_cloud_ctx(temp.path(), &srv.base_url);
     let ctx = base_ctx.with_disable_fallback_scan(true);
     let cfg = AiConfig {
         setup_completed: true,
@@ -2116,6 +2173,18 @@ fn ruum_cloud_preserves_trace_id_on_402_429_and_discovers_virtual_models() {
     )
     .unwrap_err();
     assert!(err1.contains("[Trace: tr-402-pay]"), "err1={err1}");
+    let after_402_state = db.load_cloud_state().unwrap();
+    let after_402_ent: crate::cloud_client::EntitlementSnapshot =
+        serde_json::from_str(
+            after_402_state.entitlement_json.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(after_402_ent.trial_remaining, 0);
+    assert_eq!(after_402_ent.decision, "DENY");
+    let after_402_models: Vec<crate::cloud_client::CloudVirtualModel> =
+        serde_json::from_str(after_402_state.models_json.as_deref().unwrap())
+            .unwrap();
+    assert!(after_402_models.iter().all(|m| !m.available));
 
     let err2 = run_analysis_with_tree_for_config_with_context(
         &cfg,
@@ -2130,6 +2199,11 @@ fn ruum_cloud_preserves_trace_id_on_402_429_and_discovers_virtual_models() {
     assert!(err2.contains("[Trace: tr-429-fup]"), "err2={err2}");
 
     srv.stop();
+    assert!(
+        srv.recorded()
+            .iter()
+            .any(|r| r.path == "/v1/entitlement/status?refresh=1")
+    );
 }
 
 #[test]
@@ -2255,6 +2329,67 @@ fn prepare_cloud_inference_model_precedence_and_auto() {
     assert_eq!(chosen_unavailable, CLOUD_AUTO_MODEL_ID);
 
     srv.stop();
+}
+
+#[test]
+fn prepare_cloud_inference_syncs_models_when_trial_exhausted() {
+    let temp = tempfile::tempdir().unwrap();
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 900;
+    let ent_exhausted = serde_json::json!({
+        "code": "OK",
+        "message": "success",
+        "data": {
+            "subjectId": "sub_test",
+            "deviceId": "dev_test",
+            "isPaid": false,
+            "source": "trial",
+            "decision": "DENY",
+            "trialRemaining": 0,
+            "fupZone": "green",
+            "syncedAtSecs": exp - 10
+        },
+        "traceId": "tr-ent-0"
+    })
+    .to_string();
+    let models_locked = serde_json::json!({
+        "object": "list",
+        "traceId": "tr-mod-0",
+        "data": [{
+            "id": "ruum-fast",
+            "display_name": "Ruum Fast",
+            "tier": "trial",
+            "available": false
+        }]
+    })
+    .to_string();
+
+    let mut srv = spawn_cloud_stub(vec![
+        (200, vec![], ent_exhausted),
+        (200, vec![], models_locked),
+    ]);
+    let (ctx, db) = seed_registered_cloud_ctx(temp.path(), &srv.base_url);
+    let client = build_cloud_client_from_context(&ctx).unwrap();
+    let cfg = AiConfig {
+        setup_completed: true,
+        provider: AiCliProvider::RuumCloud,
+        ..AiConfig::default()
+    };
+
+    let err = prepare_cloud_inference_model(&client, &cfg, None).unwrap_err();
+    srv.stop();
+    assert!(!err.is_empty());
+
+    let paths: Vec<String> =
+        srv.recorded().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, vec!["/v1/entitlement/status", "/v1/models"]);
+    let saved = db.load_cloud_state().unwrap();
+    let cached_models: Vec<crate::cloud_client::CloudVirtualModel> =
+        serde_json::from_str(saved.models_json.as_deref().unwrap()).unwrap();
+    assert!(cached_models.iter().all(|m| !m.available));
 }
 
 #[test]

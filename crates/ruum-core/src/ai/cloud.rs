@@ -123,6 +123,12 @@ fn resolve_cloud_preferred_model<'a>(
     }
 }
 
+struct PreparedCloudInference {
+    base_url: String,
+    model_id: String,
+    is_paid: bool,
+}
+
 #[cfg(test)]
 pub(super) fn prepare_cloud_inference_model(
     client: &CloudClient,
@@ -135,6 +141,7 @@ pub(super) fn prepare_cloud_inference_model(
         model_override,
         Locale::current(),
     )
+    .map(|prep| (prep.base_url, prep.model_id))
 }
 
 fn prepare_cloud_inference_model_in(
@@ -142,13 +149,14 @@ fn prepare_cloud_inference_model_in(
     config: &AiConfig,
     model_override: Option<&str>,
     locale: Locale,
-) -> Result<(String, String), String> {
+) -> Result<PreparedCloudInference, String> {
     let ent = client
         .fetch_entitlement(false)
         .map_err(|e| format_cloud_api_err(&e, locale))?;
     if ent.decision.eq_ignore_ascii_case("DENY")
         || (!ent.is_paid && ent.trial_remaining == 0)
     {
+        let _ = client.fetch_virtual_models();
         return Err(CloudApiError::new(
             Some(402),
             Some("ENTITLEMENT_PAYMENT_REQUIRED"),
@@ -185,7 +193,51 @@ fn prepare_cloud_inference_model_in(
     let base_url = client
         .resolved_base_url()
         .map_err(|e| format_cloud_api_err(&e, locale))?;
-    Ok((base_url, chosen_id))
+    Ok(PreparedCloudInference {
+        base_url,
+        model_id: chosen_id,
+        is_paid: ent.is_paid,
+    })
+}
+
+/// Synchronize cached `entitlement_json` and `models_json` after an inference
+/// attempt so trial consumption and mid-request `402`/`403` rejections update
+/// the local Settings view instead of leaving stale `3/3` counters behind.
+fn sync_cloud_state_after_inference(
+    client: &CloudClient,
+    pre_is_paid: bool,
+    err: Option<&ruum_adk::AdkClientError>,
+) {
+    match err {
+        None => {
+            if !pre_is_paid && let Ok(updated) = client.fetch_entitlement(false)
+            {
+                let exhausted = updated.decision.eq_ignore_ascii_case("DENY")
+                    || (!updated.is_paid && updated.trial_remaining == 0);
+                if exhausted {
+                    let _ = client.fetch_virtual_models();
+                }
+            }
+        }
+        Some(ruum_adk::AdkClientError::CloudGateway {
+            status, code, ..
+        }) => {
+            let needs_refresh = *status == Some(402)
+                || matches!(
+                    code.as_deref(),
+                    Some(
+                        "ENTITLEMENT_PAYMENT_REQUIRED"
+                            | "ENTITLEMENT_DENIED"
+                            | "INFERENCE_MODEL_NOT_ALLOWED"
+                    )
+                );
+            if needs_refresh {
+                let _ = client.fetch_entitlement(true);
+                let _ = client.fetch_virtual_models();
+            }
+        }
+        Some(_) => {}
+    }
 }
 
 fn map_cloud_api_to_gateway_error(
@@ -634,8 +686,9 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
             .or_else(|| crate::space::space_info(home_dir).ok());
 
         let client = Arc::new(build_cloud_client_from_context(ctx)?);
-        let (base_url, model_id) =
+        let prep =
             prepare_cloud_inference_model_in(&client, config, None, locale)?;
+        let pre_is_paid = prep.is_paid;
         let adk = ruum_adk::BlockingAdkClient::new()
             .map_err(|err| format_cloud_adk_err(&err, locale))?;
 
@@ -724,10 +777,12 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
             ruum_adk::RuumTask::LocalAnalysis
         };
         let token_provider: Arc<dyn ruum_adk::CloudTokenProvider> =
-            Arc::new(CoreCloudTokenProvider { client });
+            Arc::new(CoreCloudTokenProvider {
+                client: Arc::clone(&client),
+            });
         let mut cloud_cfg = ruum_adk::RuumCloudConfig::new(
-            base_url,
-            model_id,
+            prep.base_url,
+            prep.model_id,
             task,
             token_provider,
         )
@@ -741,9 +796,20 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
         }
 
         ctx.report_stage(AiProgressStage::Connecting);
-        let resp = adk
-            .run_cloud_agent(&cloud_cfg, req)
-            .map_err(|err| format_cloud_adk_err(&err, locale))?;
+        let resp = match adk.run_cloud_agent(&cloud_cfg, req) {
+            Ok(resp) => {
+                sync_cloud_state_after_inference(&client, pre_is_paid, None);
+                resp
+            }
+            Err(err) => {
+                sync_cloud_state_after_inference(
+                    &client,
+                    pre_is_paid,
+                    Some(&err),
+                );
+                return Err(format_cloud_adk_err(&err, locale));
+            }
+        };
         let mcp_tree = shared_mcp_opt.and_then(|shared| {
             shared
                 .lock()
@@ -784,8 +850,9 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
         }
         let locale = ctx.locale.unwrap_or_else(Locale::current);
         let client = Arc::new(build_cloud_client_from_context(ctx)?);
-        let (base_url, model_id) =
+        let prep =
             prepare_cloud_inference_model_in(&client, config, None, locale)?;
+        let pre_is_paid = prep.is_paid;
         let adk = ruum_adk::BlockingAdkClient::new()
             .map_err(|err| format_cloud_adk_err(&err, locale))?;
 
@@ -823,10 +890,12 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
         req.cancel.clone_from(&ctx.cancel);
 
         let token_provider: Arc<dyn ruum_adk::CloudTokenProvider> =
-            Arc::new(CoreCloudTokenProvider { client });
+            Arc::new(CoreCloudTokenProvider {
+                client: Arc::clone(&client),
+            });
         let mut cloud_cfg = ruum_adk::RuumCloudConfig::new(
-            base_url,
-            model_id,
+            prep.base_url,
+            prep.model_id,
             ruum_adk::RuumTask::TreeAnalysis,
             token_provider,
         )
@@ -840,9 +909,20 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
         }
 
         ctx.report_stage(AiProgressStage::Connecting);
-        let resp = adk
-            .run_cloud_agent(&cloud_cfg, req)
-            .map_err(|err| format_cloud_adk_err(&err, locale))?;
+        let resp = match adk.run_cloud_agent(&cloud_cfg, req) {
+            Ok(resp) => {
+                sync_cloud_state_after_inference(&client, pre_is_paid, None);
+                resp
+            }
+            Err(err) => {
+                sync_cloud_state_after_inference(
+                    &client,
+                    pre_is_paid,
+                    Some(&err),
+                );
+                return Err(format_cloud_adk_err(&err, locale));
+            }
+        };
         validate_proposal_against_tree_with_locale(
             &resp.text, root_path, home_path, tree, docker, target_os, locale,
             now_secs,

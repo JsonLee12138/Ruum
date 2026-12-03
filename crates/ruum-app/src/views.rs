@@ -5515,7 +5515,7 @@ fn explore_ai_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
                 (analyzing, stage, disconnected, Some(id.clone()), tip)
             }
         };
-    let disabled = ssh_disconnected;
+    let disabled = ssh_disconnected || analyzing;
     let spin_color = cx.omarchy().foreground;
     let btn = if analyzing {
         let mut inner =

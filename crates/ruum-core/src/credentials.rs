@@ -16,7 +16,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -373,14 +373,69 @@ struct LazyCredentialStoreInner {
     unavailable: Option<String>,
 }
 
+#[derive(Default)]
+struct RootInitState {
+    in_flight: bool,
+    generation: u64,
+    last_error: Option<String>,
+}
+
+struct RootInitGuard<'a> {
+    init: &'a (Mutex<RootInitState>, Condvar),
+    error: Option<String>,
+    completed: bool,
+}
+
+impl<'a> RootInitGuard<'a> {
+    const fn new(init: &'a (Mutex<RootInitState>, Condvar)) -> Self {
+        Self {
+            init,
+            error: None,
+            completed: false,
+        }
+    }
+
+    fn finish(mut self, error: Option<String>) {
+        self.error = error;
+        self.completed = true;
+    }
+}
+
+impl Drop for RootInitGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .init
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.in_flight = false;
+        state.generation = state.generation.wrapping_add(1);
+        state.last_error = if self.completed {
+            self.error.take()
+        } else {
+            Some("根钥匙串初始化中断".to_owned())
+        };
+        self.init.1.notify_all();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EnsureLoadedOutcome {
+    AlreadyLoaded,
+    LoadedNow,
+    MissingFile,
+}
+
 /// On-demand AEAD credential store backed by a single OS keychain root secret.
 ///
 /// Construction performs zero keychain operations. Keychain access occurs only
-/// when `set` is called, or when `get`/`delete` is called while
-/// `device-credentials.enc` already exists on disk.
+/// when [`Self::preload_root_secret`] or `set` is called, or when
+/// [`Self::preload`]/`get`/`delete` is called while `device-credentials.enc`
+/// already exists on disk.
 #[derive(Clone)]
 pub struct LazyCredentialStore {
     inner: Arc<Mutex<LazyCredentialStoreInner>>,
+    root_init: Arc<(Mutex<RootInitState>, Condvar)>,
 }
 
 impl fmt::Debug for LazyCredentialStore {
@@ -393,10 +448,17 @@ impl fmt::Debug for LazyCredentialStore {
                 guard.as_ref().and_then(|g| g.unavailable.clone()),
             )
         };
+        let in_flight = self
+            .root_init
+            .0
+            .try_lock()
+            .ok()
+            .is_some_and(|g| g.in_flight);
         f.debug_struct("LazyCredentialStore")
             .field("file_path", &file_path)
             .field("is_loaded", &is_loaded)
             .field("unavailable", &unavailable)
+            .field("in_flight", &in_flight)
             .finish()
     }
 }
@@ -660,33 +722,169 @@ impl LazyCredentialStore {
         Ok(())
     }
 
+    fn ensure_loaded(
+        &self,
+        require_existing_file: bool,
+    ) -> Result<EnsureLoadedOutcome, String> {
+        loop {
+            let root_store = {
+                let mut inner = self
+                    .inner
+                    .lock()
+                    .map_err(|_| "凭据互斥锁中毒".to_owned())?;
+                if let Some(reason) = &inner.unavailable {
+                    return Err(reason.clone());
+                }
+                Self::sync_loaded_with_disk(&mut inner)?;
+                if inner.loaded.is_some() {
+                    return Ok(EnsureLoadedOutcome::AlreadyLoaded);
+                }
+                if require_existing_file && !inner.file_path.is_file() {
+                    return Ok(EnsureLoadedOutcome::MissingFile);
+                }
+                inner
+                    .root_store
+                    .clone()
+                    .ok_or_else(|| "根钥匙串适配器未配置".to_owned())?
+            };
+
+            // Coalesce concurrent keychain accesses behind a single-flight gate
+            // so launch preload + UI/AI/SSH callers never trigger duplicate OS
+            // authorization prompts, while UI metadata checks (`is_loaded`,
+            // `has_encrypted_file`) stay lock-free of keychain I/O.
+            let waiter_err = {
+                let mut init = self
+                    .root_init
+                    .0
+                    .lock()
+                    .map_err(|_| "凭据初始化互斥锁中毒".to_owned())?;
+                if init.in_flight {
+                    let target_gen = init.generation;
+                    while init.in_flight && init.generation == target_gen {
+                        init =
+                            self.root_init.1.wait(init).map_err(|_| {
+                                "凭据初始化条件变量中毒".to_owned()
+                            })?;
+                    }
+                    Some(init.last_error.clone())
+                } else {
+                    init.in_flight = true;
+                    init.last_error = None;
+                    None
+                }
+            };
+
+            if let Some(err_opt) = waiter_err {
+                let outcome = {
+                    let mut inner = self
+                        .inner
+                        .lock()
+                        .map_err(|_| "凭据互斥锁中毒".to_owned())?;
+                    if let Some(reason) = &inner.unavailable {
+                        Some(Err(reason.clone()))
+                    } else if let Err(err) =
+                        Self::sync_loaded_with_disk(&mut inner)
+                    {
+                        Some(Err(err))
+                    } else if inner.loaded.is_some() {
+                        Some(Ok(EnsureLoadedOutcome::AlreadyLoaded))
+                    } else if let Some(err) = err_opt {
+                        Some(Err(err))
+                    } else if require_existing_file
+                        && !inner.file_path.is_file()
+                    {
+                        Some(Ok(EnsureLoadedOutcome::MissingFile))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(res) = outcome {
+                    return res;
+                }
+                continue;
+            }
+
+            let guard = RootInitGuard::new(&self.root_init);
+
+            {
+                let mut inner = self
+                    .inner
+                    .lock()
+                    .map_err(|_| "凭据互斥锁中毒".to_owned())?;
+                if let Some(reason) = &inner.unavailable {
+                    let err = reason.clone();
+                    guard.finish(Some(err.clone()));
+                    return Err(err);
+                }
+                if let Err(err) = Self::sync_loaded_with_disk(&mut inner) {
+                    guard.finish(Some(err.clone()));
+                    return Err(err);
+                }
+                if inner.loaded.is_some() {
+                    guard.finish(None);
+                    return Ok(EnsureLoadedOutcome::AlreadyLoaded);
+                }
+                if require_existing_file && !inner.file_path.is_file() {
+                    guard.finish(None);
+                    return Ok(EnsureLoadedOutcome::MissingFile);
+                }
+            }
+
+            // Keep `inner` and `root_init` unlocked during the OS keychain
+            // call, and leave `unavailable` unset on transient cancellations.
+            let root_secret = match root_store.get_or_create_root_secret() {
+                Ok(secret) => secret,
+                Err(err) => {
+                    guard.finish(Some(err.clone()));
+                    return Err(err);
+                }
+            };
+
+            let outcome = {
+                let mut inner = self
+                    .inner
+                    .lock()
+                    .map_err(|_| "凭据互斥锁中毒".to_owned())?;
+                if let Some(reason) = &inner.unavailable {
+                    Err(reason.clone())
+                } else if let Err(err) = Self::sync_loaded_with_disk(&mut inner)
+                {
+                    Err(err)
+                } else if inner.loaded.is_some() {
+                    Ok(EnsureLoadedOutcome::AlreadyLoaded)
+                } else if require_existing_file && !inner.file_path.is_file() {
+                    Ok(EnsureLoadedOutcome::MissingFile)
+                } else {
+                    Self::load_into_inner(&mut inner, root_secret)
+                        .map(|()| EnsureLoadedOutcome::LoadedNow)
+                }
+            };
+
+            match outcome {
+                Ok(status) => {
+                    guard.finish(None);
+                    return Ok(status);
+                }
+                Err(err) => {
+                    guard.finish(Some(err.clone()));
+                    return Err(err);
+                }
+            }
+        }
+    }
+
     fn with_loaded_state<T>(
         &self,
         require_existing_file: bool,
         op: impl FnOnce(&Path, &mut LoadedState) -> Result<T, String>,
     ) -> Result<Option<T>, String> {
-        let mut inner =
-            self.inner.lock().map_err(|_| "凭据互斥锁中毒".to_owned())?;
-        if let Some(reason) = &inner.unavailable {
-            return Err(reason.clone());
-        }
-        Self::sync_loaded_with_disk(&mut inner)?;
-        if inner.loaded.is_none() {
-            if require_existing_file && !inner.file_path.is_file() {
+        loop {
+            if self.ensure_loaded(require_existing_file)?
+                == EnsureLoadedOutcome::MissingFile
+            {
                 return Ok(None);
             }
-            let root_store = inner
-                .root_store
-                .clone()
-                .ok_or_else(|| "根钥匙串适配器未配置".to_owned())?;
-            drop(inner);
-
-            // Release the store mutex while calling the OS keychain so
-            // background preload never blocks UI interactions, and keep
-            // `unavailable` unset on transient errors or cancellations.
-            let root_secret = root_store.get_or_create_root_secret()?;
-
-            inner =
+            let mut inner =
                 self.inner.lock().map_err(|_| "凭据互斥锁中毒".to_owned())?;
             if let Some(reason) = &inner.unavailable {
                 return Err(reason.clone());
@@ -696,17 +894,17 @@ impl LazyCredentialStore {
                 if require_existing_file && !inner.file_path.is_file() {
                     return Ok(None);
                 }
-                Self::load_into_inner(&mut inner, root_secret)?;
+                continue;
             }
+            let file_path = inner.file_path.clone();
+            let state = inner
+                .loaded
+                .as_mut()
+                .ok_or_else(|| "凭据状态初始化失败".to_owned())?;
+            let outcome = op(&file_path, state);
+            drop(inner);
+            return outcome.map(Some);
         }
-        let file_path = inner.file_path.clone();
-        let state = inner
-            .loaded
-            .as_mut()
-            .ok_or_else(|| "凭据状态初始化失败".to_owned())?;
-        let outcome = op(&file_path, state);
-        drop(inner);
-        outcome.map(Some)
     }
 
     /// Construct a lazy store using the host OS keychain adapter without
@@ -739,6 +937,10 @@ impl LazyCredentialStore {
                 loaded: None,
                 unavailable: None,
             })),
+            root_init: Arc::new((
+                Mutex::new(RootInitState::default()),
+                Condvar::new(),
+            )),
         }
     }
 
@@ -752,6 +954,10 @@ impl LazyCredentialStore {
                 loaded: None,
                 unavailable: Some(reason.into()),
             })),
+            root_init: Arc::new((
+                Mutex::new(RootInitState::default()),
+                Condvar::new(),
+            )),
         }
     }
 
@@ -812,35 +1018,18 @@ impl LazyCredentialStore {
     /// Returns `Ok(false)` with zero keychain calls when already loaded or when
     /// no encrypted file exists on disk.
     pub fn preload(&self) -> Result<bool, String> {
-        let mut inner =
-            self.inner.lock().map_err(|_| "凭据互斥锁中毒".to_owned())?;
-        if let Some(reason) = &inner.unavailable {
-            return Err(reason.clone());
-        }
-        Self::sync_loaded_with_disk(&mut inner)?;
-        if inner.loaded.is_some() || !inner.file_path.is_file() {
-            return Ok(false);
-        }
-        let root_store = inner
-            .root_store
-            .clone()
-            .ok_or_else(|| "根钥匙串适配器未配置".to_owned())?;
-        drop(inner);
+        Ok(self.ensure_loaded(true)? == EnsureLoadedOutcome::LoadedNow)
+    }
 
-        let root_secret = root_store.get_or_create_root_secret()?;
-
-        let mut inner =
-            self.inner.lock().map_err(|_| "凭据互斥锁中毒".to_owned())?;
-        if let Some(reason) = &inner.unavailable {
-            return Err(reason.clone());
-        }
-        Self::sync_loaded_with_disk(&mut inner)?;
-        if inner.loaded.is_some() || !inner.file_path.is_file() {
-            return Ok(false);
-        }
-        Self::load_into_inner(&mut inner, root_secret)?;
-        drop(inner);
-        Ok(true)
+    /// Pre-authorize and cache the root secret in memory at application launch,
+    /// even when `device-credentials.enc` does not exist yet.
+    ///
+    /// Never creates an empty encrypted file on disk; if an encrypted file
+    /// already exists it is decrypted and cached alongside the root secret.
+    /// Returns `Ok(true)` if this call loaded the root secret from the OS
+    /// keychain, or `Ok(false)` if it was already cached in memory.
+    pub fn preload_root_secret(&self) -> Result<bool, String> {
+        Ok(self.ensure_loaded(false)? == EnsureLoadedOutcome::LoadedNow)
     }
 
     /// Read a secret by `(service, account)`.
@@ -1648,12 +1837,14 @@ mod tests {
     }
 
     #[test]
-    fn preload_releases_mutex_while_waiting_on_root_secret() {
+    fn preload_releases_mutex_and_coalesces_concurrent_keychain_calls() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::mpsc;
         use std::time::Duration;
 
         struct BlockingRootSecretStore {
             secret: [u8; 32],
+            calls: AtomicUsize,
             entered_tx: Mutex<Option<mpsc::Sender<()>>>,
             release_rx: Mutex<Option<mpsc::Receiver<()>>>,
         }
@@ -1662,6 +1853,7 @@ mod tests {
             fn get_or_create_root_secret(
                 &self,
             ) -> Result<Zeroizing<[u8; 32]>, String> {
+                self.calls.fetch_add(1, Ordering::AcqRel);
                 let rx = self.release_rx.lock().unwrap().take();
                 if let Some(rx) = rx {
                     let tx = self.entered_tx.lock().unwrap().take();
@@ -1688,26 +1880,47 @@ mod tests {
         let (release_tx, release_rx) = mpsc::channel();
         let blocker = Arc::new(BlockingRootSecretStore {
             secret: [55_u8; 32],
+            calls: AtomicUsize::new(0),
             entered_tx: Mutex::new(Some(entered_tx)),
             release_rx: Mutex::new(Some(release_rx)),
         });
-        let store = LazyCredentialStore::new(file_path, blocker);
+        let store = LazyCredentialStore::new(file_path, blocker.clone());
         let bg_store = store.clone();
+        let writer_store = store.clone();
 
-        let handle = std::thread::spawn(move || bg_store.preload());
+        let preload_handle = std::thread::spawn(move || bg_store.preload());
         entered_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("preload entered root_store");
 
         // While Thread 1 is blocked inside OS keychain, main/UI thread MUST NOT
-        // block on `has_encrypted_file`, `is_loaded`, or `set`.
+        // block on read-only status checks.
         assert!(store.has_encrypted_file());
         assert!(!store.is_loaded());
-        store.set("ruum.ssh", "prof-b", b"beta").unwrap();
-        assert!(store.is_loaded());
+        assert_eq!(store.unavailable_reason(), None);
+
+        // Concurrent write coalesces behind Thread 1's in-flight keychain call
+        // instead of popping a second OS keychain dialog.
+        let (writer_done_tx, writer_done_rx) = mpsc::channel();
+        let writer_handle = std::thread::spawn(move || {
+            let res = writer_store.set("ruum.ssh", "prof-b", b"beta");
+            let _ = writer_done_tx.send(());
+            res
+        });
+
+        // Give writer thread a brief window to hit the single-flight waiter.
+        assert!(
+            writer_done_rx
+                .recv_timeout(Duration::from_millis(50))
+                .is_err()
+        );
+        assert_eq!(blocker.calls.load(Ordering::Acquire), 1);
 
         release_tx.send(()).expect("release preload");
-        assert_eq!(handle.join().unwrap(), Ok(false));
+        assert_eq!(preload_handle.join().unwrap(), Ok(true));
+        assert_eq!(writer_handle.join().unwrap(), Ok(()));
+        assert_eq!(blocker.calls.load(Ordering::Acquire), 1);
+        assert!(store.is_loaded());
 
         // Both pre-existing and concurrent entries remain intact.
         assert_eq!(
@@ -1718,6 +1931,131 @@ mod tests {
             store.get("ruum.ssh", "prof-b").unwrap().unwrap().as_slice(),
             b"beta"
         );
+    }
+
+    #[test]
+    fn preload_root_secret_warms_empty_store_without_creating_file() {
+        let (store, root_store, temp_dir) = temp_store();
+        let file_path = temp_dir.0.join(CREDENTIALS_FILE_NAME);
+
+        assert!(!file_path.exists());
+        assert!(!store.is_loaded());
+        assert_eq!(store.preload_root_secret(), Ok(true));
+        assert_eq!(root_store.call_count(), 1);
+        assert!(store.is_loaded());
+        assert!(!file_path.exists());
+        assert!(!store.has_encrypted_file());
+
+        // Subsequent preload and missing reads hit memory with 0 keychain calls.
+        assert_eq!(store.preload_root_secret(), Ok(false));
+        assert_eq!(store.preload(), Ok(false));
+        assert_eq!(store.get_ai_api_key().unwrap(), None);
+        assert_eq!(store.get_cloud_signing_key().unwrap(), None);
+        assert_eq!(store.get_ssh_secret("prof-1").unwrap(), None);
+        assert_eq!(root_store.call_count(), 1);
+        assert!(!file_path.exists());
+
+        // External process creating the encrypted file later is picked up with
+        // the already-cached root secret (0 extra keychain calls).
+        let cli_store = LazyCredentialStore::new(
+            file_path.clone(),
+            Arc::new(MemoryRootSecretStore::new([42_u8; 32])),
+        );
+        cli_store.set_ai_api_key("cli-key-1").unwrap();
+        assert_eq!(
+            store
+                .get_ai_api_key()
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("cli-key-1")
+        );
+        assert_eq!(root_store.call_count(), 1);
+
+        // First Cloud signing key + SSH writes also reuse cached root secret.
+        let _sk = store.load_or_create_cloud_signing_key().unwrap();
+        store
+            .set_ssh_secret(
+                "prof-1",
+                &SshCredentialSecret::Password {
+                    password: "pw".to_owned(),
+                },
+            )
+            .unwrap();
+        assert!(file_path.is_file());
+        assert_eq!(root_store.call_count(), 1);
+    }
+
+    #[test]
+    fn single_flight_propagates_cancel_without_double_prompt_and_allows_retry()
+    {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        struct CancelOnceBlockingStore {
+            secret: [u8; 32],
+            fail_first: AtomicBool,
+            calls: AtomicUsize,
+            entered_tx: Mutex<Option<mpsc::Sender<()>>>,
+            release_rx: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+
+        impl RootSecretStore for CancelOnceBlockingStore {
+            fn get_or_create_root_secret(
+                &self,
+            ) -> Result<Zeroizing<[u8; 32]>, String> {
+                self.calls.fetch_add(1, Ordering::AcqRel);
+                let rx = self.release_rx.lock().unwrap().take();
+                if let Some(rx) = rx {
+                    let tx = self.entered_tx.lock().unwrap().take();
+                    if let Some(tx) = tx {
+                        let _ = tx.send(());
+                    }
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                if self.fail_first.swap(false, Ordering::AcqRel) {
+                    Err("User canceled the operation (-128)".to_owned())
+                } else {
+                    Ok(Zeroizing::new(self.secret))
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join(CREDENTIALS_FILE_NAME);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let root = Arc::new(CancelOnceBlockingStore {
+            secret: [88_u8; 32],
+            fail_first: AtomicBool::new(true),
+            calls: AtomicUsize::new(0),
+            entered_tx: Mutex::new(Some(entered_tx)),
+            release_rx: Mutex::new(Some(release_rx)),
+        });
+        let store = LazyCredentialStore::new(file_path, root.clone());
+        let bg = store.clone();
+        let concurrent = store.clone();
+
+        let h1 = std::thread::spawn(move || bg.preload_root_secret());
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("h1 entered keychain");
+
+        let h2 = std::thread::spawn(move || concurrent.set_ai_api_key("k1"));
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(root.calls.load(Ordering::Acquire), 1);
+
+        release_tx.send(()).expect("release cancel");
+        assert!(h1.join().unwrap().is_err());
+        assert!(h2.join().unwrap().is_err());
+        assert_eq!(root.calls.load(Ordering::Acquire), 1);
+        assert!(!store.is_loaded());
+
+        // Retry succeeds cleanly with a second attempt.
+        store.set_ai_api_key("k1").unwrap();
+        assert_eq!(root.calls.load(Ordering::Acquire), 2);
+        assert!(store.is_loaded());
     }
 
     #[test]

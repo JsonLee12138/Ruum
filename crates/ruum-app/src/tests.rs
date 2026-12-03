@@ -4504,6 +4504,13 @@ impl CountingRootSecret {
         }
     }
 
+    fn failing() -> Self {
+        Self {
+            loads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            secret: std::sync::Mutex::new(None),
+        }
+    }
+
     fn load_count(&self) -> usize {
         self.loads.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -4511,7 +4518,7 @@ impl CountingRootSecret {
 
 struct CountingRootSecretHandle {
     loads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    seed: [u8; 32],
+    seed: Option<[u8; 32]>,
 }
 
 impl ruum_core::credentials::RootSecretStore for CountingRootSecretHandle {
@@ -4519,7 +4526,9 @@ impl ruum_core::credentials::RootSecretStore for CountingRootSecretHandle {
         &self,
     ) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
         self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(zeroize::Zeroizing::new(self.seed))
+        self.seed
+            .map(zeroize::Zeroizing::new)
+            .ok_or_else(|| "User canceled the operation (-128)".to_owned())
     }
 }
 
@@ -4528,7 +4537,7 @@ impl CountingRootSecret {
         &self,
         enc_path: &Path,
     ) -> ruum_core::credentials::LazyCredentialStore {
-        let seed = self.secret.lock().expect("lock").unwrap_or([0x42; 32]);
+        let seed = *self.secret.lock().expect("lock");
         let handle = CountingRootSecretHandle {
             loads: std::sync::Arc::clone(&self.loads),
             seed,
@@ -6927,77 +6936,135 @@ fn remote_review_and_confirm_generate_script_dialog_and_pending_card_actions(
 }
 
 #[test]
-fn preload_credentials_if_needed_requires_profiles_and_encrypted_file() {
+fn preload_credentials_on_launch_caches_root_secret_with_or_without_file() {
     use ruum_core::credentials::CREDENTIALS_FILE_NAME;
-    use ruum_core::storage::{AuthMode, SshProfile, StorageDb};
 
+    // 1. Fresh install (no encrypted file yet) -> preloads root secret once
+    //    in memory without creating an empty `device-credentials.enc`.
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("ruum.db");
     let enc_path = dir.path().join(CREDENTIALS_FILE_NAME);
     let counter = CountingRootSecret::new([0x51; 32]);
     let store = counter.store_for(&enc_path);
 
-    // 1. None or missing DB path -> Ok(false), 0 keychain calls, never creates DB.
-    assert_eq!(
-        crate::preload_credentials_if_needed(None, &store),
-        Ok(false)
-    );
-    assert_eq!(
-        crate::preload_credentials_if_needed(Some(&db_path), &store),
-        Ok(false)
-    );
-    assert!(!db_path.exists());
-    assert_eq!(counter.load_count(), 0);
-
-    // 2. Existing DB with 0 SSH profiles + existing encrypted file -> Ok(false),
-    //    0 keychain calls.
-    let writer = CountingRootSecret::new([0x51; 32]).store_for(&enc_path);
-    writer.set("ruum.ssh", "orphan", b"pw").expect("seed enc");
-    {
-        let _db = StorageDb::open(&db_path).expect("create db");
-    }
-    assert_eq!(
-        crate::preload_credentials_if_needed(Some(&db_path), &store),
-        Ok(false)
-    );
-    assert_eq!(counter.load_count(), 0);
-
-    // 3. Existing DB with SSH profile + missing encrypted file -> Ok(false),
-    //    0 keychain calls.
-    std::fs::remove_file(&enc_path).expect("remove enc");
-    {
-        let db = StorageDb::open(&db_path).expect("open db");
-        db.add_ssh_profile(&SshProfile::new(
-            "prod",
-            "10.0.0.10",
-            22,
-            "ubuntu",
-            AuthMode::Password,
-        ))
-        .expect("add profile");
-    }
-    assert_eq!(
-        crate::preload_credentials_if_needed(Some(&db_path), &store),
-        Ok(false)
-    );
-    assert_eq!(counter.load_count(), 0);
-
-    // 4. Existing DB with SSH profile + existing encrypted file -> preloads
-    //    once, then repeats are no-ops.
-    writer
-        .set("ruum.ssh", "prod", b"secret")
-        .expect("re-seed enc");
-    assert_eq!(
-        crate::preload_credentials_if_needed(Some(&db_path), &store),
-        Ok(true)
-    );
+    assert_eq!(crate::preload_credentials_on_launch(&store), Ok(true));
     assert!(store.is_loaded());
+    assert!(!enc_path.exists());
+    assert!(!store.has_encrypted_file());
     assert_eq!(counter.load_count(), 1);
+
+    // Subsequent launch preloads and Cloud/AI/SSH writes reuse cached secret.
+    assert_eq!(crate::preload_credentials_on_launch(&store), Ok(false));
+    let _sk = store
+        .load_or_create_cloud_signing_key()
+        .expect("cloud signing key");
+    store.set_ai_api_key("direct-key").expect("ai key");
+    assert!(enc_path.is_file());
+    assert_eq!(counter.load_count(), 1);
+
+    // 2. Existing encrypted file (only Cloud/AI secrets, zero SSH profiles) ->
+    //    fresh process preloads once and decrypts entries in memory.
+    let counter2 = CountingRootSecret::new([0x51; 32]);
+    let store2 = counter2.store_for(&enc_path);
+    assert_eq!(crate::preload_credentials_on_launch(&store2), Ok(true));
+    assert_eq!(counter2.load_count(), 1);
+    assert!(store2.has_cloud_signing_key().expect("has cloud key"));
     assert_eq!(
-        crate::preload_credentials_if_needed(Some(&db_path), &store),
-        Ok(false)
+        store2
+            .get_ai_api_key()
+            .expect("get ai key")
+            .as_deref()
+            .map(String::as_str),
+        Some("direct-key")
     );
+    assert_eq!(counter2.load_count(), 1);
+}
+
+#[gpui_kit::test]
+fn foreground_window_open_preloads_root_secret_once_and_skips_reopen_nag(
+    cx: &mut TestAppContext,
+) {
+    let temp = fixture();
+    let cfg_dir = tempfile::tempdir().expect("cfg dir");
+    let enc_path = cfg_dir.path().join("device-credentials.enc");
+    let counter = CountingRootSecret::new([0x73; 32]);
+    let shared_store = counter.store_for(&enc_path);
+
+    // 1. Background/login-item startup (runtime installed, no main window yet):
+    //    0 keychain calls until a foreground window opens.
+    cx.update(|cx| {
+        init_test_theme(cx);
+        crate::install_notification_handler(cx);
+        crate::install_test_runtime(temp.path().to_path_buf(), false, None, cx);
+        crate::with_runtime_mut(cx, |rt| {
+            rt.cred_store = Some(shared_store.clone());
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(counter.load_count(), 0);
+    assert!(!shared_store.is_loaded());
+
+    // 2. First foreground window open triggers background root-secret preload
+    //    once without creating an empty `device-credentials.enc`.
+    cx.update(|cx| {
+        crate::open_or_navigate_main_window(None, cx);
+    });
+    cx.run_until_parked();
     assert_eq!(counter.load_count(), 1);
+    assert!(shared_store.is_loaded());
+    assert!(!enc_path.exists());
+    assert!(
+        cx.read(|cx| cx.global::<crate::AppRuntime>().cred_preload_attempted)
+    );
+
+    // Built-in Cloud AI / direct API key writes reuse the preloaded secret.
+    let _sk = shared_store
+        .load_or_create_cloud_signing_key()
+        .expect("cloud key");
+    assert_eq!(counter.load_count(), 1);
+
+    // 3. If launch preload fails/is canceled by the user, closing and reopening
+    //    the window does not nag again automatically.
+    let fail_dir = tempfile::tempdir().expect("fail cfg dir");
+    let fail_enc = fail_dir.path().join("device-credentials.enc");
+    let fail_counter = CountingRootSecret::failing();
+    let fail_store = fail_counter.store_for(&fail_enc);
+
+    let win1 = cx
+        .read(|cx| cx.global::<crate::AppRuntime>().main_window)
+        .expect("win1");
+    win1.update(cx, |_, window, cx| {
+        window.remove_window();
+        crate::with_runtime_mut(cx, |rt| {
+            rt.main_window = None;
+            rt.cred_store = Some(fail_store.clone());
+            rt.cred_preload_attempted = false;
+        });
+    })
+    .expect("close win1");
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        crate::open_or_navigate_main_window(None, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fail_counter.load_count(), 1);
+    assert!(!fail_store.is_loaded());
+
+    let win2 = cx
+        .read(|cx| cx.global::<crate::AppRuntime>().main_window)
+        .expect("win2");
+    win2.update(cx, |_, window, cx| {
+        window.remove_window();
+        crate::with_runtime_mut(cx, |rt| rt.main_window = None);
+    })
+    .expect("close win2");
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        crate::open_or_navigate_main_window(None, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fail_counter.load_count(), 1);
 }
 
 #[gpui_kit::test]
@@ -11155,8 +11222,7 @@ fn explore_ai_button_local_click_dispatches_and_guards_reentry(
     assert_eq!(req_count.load(Ordering::Acquire), 1);
 
     // 2. While `watchdog_analyzing` is true, `trail-ai-analyze-spin` renders
-    //    and clicking `trail-ai-analyze` supersedes the in-flight request
-    //    silently (Option B event-keyed auto-cancel).
+    //    and clicking `trail-ai-analyze` is ignored (anti-reentry).
     update(&view, win_cx, |app, cx| {
         app.notice = None;
         app.run_ai_analysis_now(cx);
@@ -11177,12 +11243,12 @@ fn explore_ai_button_local_click_dispatches_and_guards_reentry(
 
     read(&view, win_cx, |app| {
         assert!(!app.watchdog_analyzing);
-        assert_eq!(app.watchdog_analysis_epoch, in_flight_epoch + 1);
+        assert_eq!(app.watchdog_analysis_epoch, in_flight_epoch);
         assert_eq!(app.ai_last_error, None);
     });
     draw(win_cx);
     assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_none());
-    assert_eq!(req_count.load(Ordering::Acquire), 3);
+    assert_eq!(req_count.load(Ordering::Acquire), 2);
 }
 
 #[gpui_kit::test]
@@ -11291,17 +11357,27 @@ fn explore_ai_button_ssh_tab_dispatches_and_respects_state(
         assert!(app.notice.is_none());
     });
 
-    // 3. Live SSH session shows spinner while in-flight and clicking supersedes
-    //    without blocking UI interaction.
+    // 3. Live SSH session shows spinner while in-flight and clicking while
+    //    pending is ignored without altering SSH analysis epochs.
     let live_session =
         Arc::new(SshSession::start(endpoint, material, 15).expect("live"));
     update(&view, win_cx, |app, cx| {
         app.active_ssh_session = Some(live_session);
         app.ssh_analyzing_profiles.insert("srv-explore-ai".into());
+        app.ssh_analysis_epochs.insert("srv-explore-ai".into(), 7);
         cx.notify();
     });
     draw(win_cx);
     assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_some());
+    win_cx.simulate_click(ai_bounds.center(), Modifiers::none());
+    draw(win_cx);
+    read(&view, win_cx, |app| {
+        assert_eq!(
+            app.ssh_analysis_epochs.get("srv-explore-ai").copied(),
+            Some(7)
+        );
+        assert!(app.notice.is_none());
+    });
 
     // 4. Connected idle SSH tab dispatches `analyze_ssh_profile(&id, cx)`.
     update(&view, win_cx, |app, cx| {
@@ -11318,6 +11394,66 @@ fn explore_ai_button_ssh_tab_dispatches_and_respects_state(
         let (msg, status) = app.notice.as_ref().expect("ssh analyze notice");
         assert_eq!(*status, gpui_omarchy::Status::Error);
         assert!(msg.contains("prod-ai"), "unexpected notice: {msg}");
+    });
+}
+
+#[gpui_kit::test]
+fn remote_page_ssh_ai_button_ignores_duplicate_click_while_pending(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::Modifiers;
+    use ruum_core::storage::{AuthMode, SshProfile};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let cfg_dir = tempfile::tempdir().expect("cfg dir");
+    let store = CountingRootSecret::new([0x45; 32])
+        .store_for(&cfg_dir.path().join("creds.enc"));
+    let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.simulate_resize(gpui_kit::size(px(1100.), px(900.)));
+
+    let profile = SshProfile {
+        id: "srv-remote-pending".into(),
+        alias: "remote-pending".into(),
+        host: "127.0.0.1".into(),
+        port: 22,
+        username: "deploy".into(),
+        auth_mode: AuthMode::Password,
+        default_path: Some("~".into()),
+        created_at_secs: 1,
+        updated_at_secs: 1,
+        last_total_bytes: None,
+        last_available_bytes: None,
+        last_scanned_secs: None,
+        pending_script_path: None,
+        pending_script_items: None,
+        pending_reclaim_bytes: None,
+        pending_created_secs: None,
+    };
+
+    update(&view, win_cx, |app, cx| {
+        app.cred_store = Some(store);
+        app.ai_config.setup_completed = true;
+        app.ssh_profiles = vec![profile];
+        app.ssh_analyzing_profiles
+            .insert("srv-remote-pending".into());
+        app.ssh_analysis_epochs
+            .insert("srv-remote-pending".into(), 3);
+        app.navigate_rail(Screen::Remote, cx);
+    });
+    draw(win_cx);
+
+    assert!(win_cx.debug_bounds("ssh-ai-spin-0").is_some());
+    let btn_bounds = win_cx.debug_bounds("ssh-ai-0").expect("ssh-ai-0");
+    win_cx.simulate_click(btn_bounds.center(), Modifiers::none());
+    draw(win_cx);
+
+    read(&view, win_cx, |app| {
+        assert_eq!(
+            app.ssh_analysis_epochs.get("srv-remote-pending").copied(),
+            Some(3)
+        );
+        assert!(app.notice.is_none());
     });
 }
 
@@ -12161,7 +12297,7 @@ fn ruum_cloud_errors_surface_toast_last_error_with_trace_and_keep_local_ops_inta
     let mode_srv = Arc::clone(&mode);
     let server = TestCloudStubServer::start(move |req| {
         match req.path.as_str() {
-        "/v1/entitlement/status" => StubCloudReply {
+        "/v1/entitlement/status" | "/v1/entitlement/status?refresh=1" => StubCloudReply {
             status: "200 OK".into(),
             trace_id: Some("tr-ent".into()),
             body: serde_json::json!({
@@ -12322,6 +12458,156 @@ fn ruum_cloud_errors_surface_toast_last_error_with_trace_and_keep_local_ops_inta
     assert!(finished, "local removal finished after cloud errors");
     assert!(!junk_dir.exists(), "marked junk dir must be removed");
     assert!(keep_file.is_file(), "unmarked keep file must remain intact");
+}
+
+#[gpui_kit::test]
+fn cloud_abort_if_models_locked_respects_cached_entitlement(
+    cx: &mut TestAppContext,
+) {
+    use ruum_core::storage::StorageDb;
+    use ruum_core::watchdog_config::AiCliProvider;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    cx.update(init_test_theme);
+    cx.update(|cx| crate::install_notification_handler(cx));
+    let temp = fixture();
+    let cfg_dir = tempfile::tempdir().expect("cfg dir");
+    let db_path = cfg_dir.path().join("ruum-lock-check.db");
+    let enc_path = cfg_dir.path().join("creds.enc");
+    let store = CountingRootSecret::new([0x39; 32]).store_for(&enc_path);
+
+    let unlocked_on_server = Arc::new(AtomicBool::new(true));
+    let unlocked_srv = Arc::clone(&unlocked_on_server);
+    let server =
+        TestCloudStubServer::start(move |req| match req.path.as_str() {
+            "/v1/entitlement/status" | "/v1/entitlement/status?refresh=1" => {
+                let allow = unlocked_srv.load(Ordering::Acquire);
+                StubCloudReply {
+                    status: "200 OK".into(),
+                    trace_id: Some("tr-lock-ent".into()),
+                    body: serde_json::json!({
+                        "code": "OK",
+                        "message": "ok",
+                        "data": stub_cloud_entitlement_json(
+                            false,
+                            "trial",
+                            if allow { "ALLOW" } else { "DENY" },
+                            if allow { 3 } else { 0 },
+                            None,
+                            "green",
+                        ),
+                        "traceId": "tr-lock-ent",
+                    })
+                    .to_string(),
+                }
+            }
+            "/v1/models" => {
+                let allow = unlocked_srv.load(Ordering::Acquire);
+                StubCloudReply {
+                    status: "200 OK".into(),
+                    trace_id: Some("tr-lock-mod".into()),
+                    body: stub_cloud_models_json(&serde_json::json!([{
+                        "id": "ruum-fast",
+                        "display_name": "Ruum Fast",
+                        "tier": "trial",
+                        "available": allow,
+                    }])),
+                }
+            }
+            "/v1/chat/completions" => StubCloudReply {
+                status: "200 OK".into(),
+                trace_id: Some("tr-lock-chat".into()),
+                body: serde_json::json!({
+                    "id": "chat-unlock-1",
+                    "object": "chat.completion",
+                    "model": "ruum-fast",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": r#"{"summary":"Clean","items":[]}"#
+                        },
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string(),
+            },
+            other => panic!("unexpected path: {other}"),
+        });
+
+    // Case 1: Stale locked models_json + cached trial_remaining: 3 -> must NOT
+    // fast-abort locally; proceeds to server and refreshes models_json.
+    seed_cloud_auth_and_state(
+        &db_path,
+        &store,
+        &server.base_url(),
+        Some(
+            stub_cloud_entitlement_json(
+                false, "trial", "ALLOW", 3, None, "green",
+            )
+            .to_string(),
+        ),
+        Some(stub_cloud_models_json(&serde_json::json!([{
+            "id": "ruum-fast",
+            "display_name": "Ruum Fast",
+            "tier": "trial",
+            "available": false,
+        }]))),
+        None,
+    );
+
+    let (view, win_cx) = view_over(temp.path(), cx);
+    update(&view, win_cx, |app, cx| {
+        app.db_path = Some(db_path.clone());
+        app.cred_store = Some(store.clone());
+        app.cloud_base_url_override = Some(server.base_url());
+        app.set_locale(crate::i18n::Locale::En);
+        app.ai_config.setup_completed = true;
+        app.ai_config.provider = AiCliProvider::RuumCloud;
+        app.watchdog_draft.ai_provider = AiCliProvider::RuumCloud;
+        app.reload_cloud_state();
+        app.run_ai_analysis_now(cx);
+    });
+    win_cx.run_until_parked();
+
+    read(&view, win_cx, |app| {
+        assert!(!app.watchdog_analyzing);
+        assert_eq!(app.ai_last_error, None);
+        assert!(app.cached_cloud_models().iter().any(|m| m.available));
+    });
+    let reqs_before = server.recorded_requests().len();
+    assert!(reqs_before >= 3);
+
+    // Case 2: Exhausted cached entitlement (0 / DENY) + locked models -> fast-aborts
+    // locally without making network requests.
+    unlocked_on_server.store(false, Ordering::Release);
+    {
+        let db = StorageDb::open(&db_path).expect("open db");
+        let mut st = db.load_cloud_state().expect("load cloud_state");
+        st.entitlement_json = Some(
+            stub_cloud_entitlement_json(
+                false, "trial", "DENY", 0, None, "green",
+            )
+            .to_string(),
+        );
+        st.models_json = Some(stub_cloud_models_json(&serde_json::json!([{
+            "id": "ruum-fast",
+            "display_name": "Ruum Fast",
+            "tier": "trial",
+            "available": false,
+        }])));
+        db.save_cloud_state(&st).expect("save locked state");
+    }
+    update(&view, win_cx, |app, cx| {
+        app.reload_cloud_state();
+        app.run_ai_analysis_now(cx);
+    });
+    read(&view, win_cx, |app| {
+        assert!(app.cloud_payment_required);
+        assert!(app.ai_last_error.is_some());
+    });
+    assert_eq!(server.recorded_requests().len(), reqs_before);
 }
 
 #[test]
@@ -14173,6 +14459,11 @@ fn e2e_cloud_full_lifecycle_onboarding_trial_402_alipay_qr_unlock_and_pro_analys
     read(&view, win_cx, |app| {
         assert!(!app.watchdog_analyzing);
         assert!(app.cloud_payment_required);
+        let ent = app
+            .cached_cloud_entitlement()
+            .expect("post-402 cached entitlement");
+        assert_eq!(ent.trial_remaining, 0);
+        assert_eq!(ent.decision, "DENY");
         let (msg, status) = app.notice.as_ref().expect("402 error toast");
         assert_eq!(*status, gpui_omarchy::Status::Error);
         assert!(msg.contains("[Trace: tr-e2e-402]"), "toast={msg}");
@@ -14399,7 +14690,7 @@ fn e2e_cloud_redemption_code_unlock_leads_to_paid_pro_analysis(
                     }
                 }
             }
-            "/v1/entitlement/status" => StubCloudReply {
+            "/v1/entitlement/status" | "/v1/entitlement/status?refresh=1" => StubCloudReply {
                 status: "200 OK".into(),
                 trace_id: Some("tr-ent".into()),
                 body: serde_json::json!({
@@ -16269,13 +16560,25 @@ fn option_b_event_key_isolation_and_manual_supersede_behavior(
         );
         assert!(!tok_local.is_cancelled());
 
+        // Duplicate Manual trigger on the same key is rejected without cancelling
+        // the active job.
+        assert!(
+            begin_ai_job(
+                AiEventKey::DiskCleanupLocal,
+                AiAnalysisOrigin::Manual,
+                cx,
+            )
+            .is_none()
+        );
+        assert!(!tok_local.is_cancelled());
+
         // Independent SSH profiles stay isolated from Local and from each other.
         let (seq_a1, tok_a1) = begin_ai_job(
             AiEventKey::DiskCleanupSsh("srv-a".into()),
-            AiAnalysisOrigin::Manual,
+            AiAnalysisOrigin::Watchdog,
             cx,
         )
-        .expect("ssh a begins");
+        .expect("ssh a watchdog begins");
         let (seq_b1, tok_b1) = begin_ai_job(
             AiEventKey::DiskCleanupSsh("srv-b".into()),
             AiAnalysisOrigin::Manual,
@@ -16286,13 +16589,14 @@ fn option_b_event_key_isolation_and_manual_supersede_behavior(
         assert!(!tok_a1.is_cancelled());
         assert!(!tok_b1.is_cancelled());
 
-        // Re-triggering SSH `srv-a` cancels only `tok_a1`, leaving Local & `srv-b`.
-        let (_seq_a2, tok_a2) = begin_ai_job(
+        // Manual trigger on SSH `srv-a` may still supersede an in-flight
+        // `Watchdog` tick, leaving Local & `srv-b` untouched.
+        let (seq_a2, tok_a2) = begin_ai_job(
             AiEventKey::DiskCleanupSsh("srv-a".into()),
             AiAnalysisOrigin::Manual,
             cx,
         )
-        .expect("ssh a supersede begins");
+        .expect("manual ssh a supersedes watchdog");
         assert!(tok_a1.is_cancelled());
         assert!(!tok_a2.is_cancelled());
         assert!(!tok_local.is_cancelled());
@@ -16300,17 +16604,19 @@ fn option_b_event_key_isolation_and_manual_supersede_behavior(
 
         // Finishing stale seq_a1 must not clear active seq_a2.
         finish_ai_job(&AiEventKey::DiskCleanupSsh("srv-a".into()), seq_a1, cx);
-        let (seq_a3, tok_a3) = begin_ai_job(
-            AiEventKey::DiskCleanupSsh("srv-a".into()),
-            AiAnalysisOrigin::Manual,
-            cx,
-        )
-        .expect("ssh a second supersede begins");
-        assert!(tok_a2.is_cancelled());
-        finish_ai_job(&AiEventKey::DiskCleanupSsh("srv-a".into()), seq_a3, cx);
+        assert!(
+            begin_ai_job(
+                AiEventKey::DiskCleanupSsh("srv-a".into()),
+                AiAnalysisOrigin::Manual,
+                cx,
+            )
+            .is_none()
+        );
+        assert!(!tok_a2.is_cancelled());
+        finish_ai_job(&AiEventKey::DiskCleanupSsh("srv-a".into()), seq_a2, cx);
         finish_ai_job(&AiEventKey::DiskCleanupSsh("srv-b".into()), seq_b1, cx);
         finish_ai_job(&AiEventKey::DiskCleanupLocal, seq_local, cx);
-        assert!(!tok_a3.is_cancelled());
+        assert!(!tok_a2.is_cancelled());
     });
 }
 
@@ -16420,10 +16726,11 @@ fn option_b_local_supersede_cancels_first_silently_and_accepts_second(
 
     read(&view, win_cx, |app| {
         assert!(!app.watchdog_analyzing);
-        assert_eq!(app.watchdog_analysis_epoch, 2);
+        assert_eq!(app.watchdog_analysis_epoch, 1);
         assert_eq!(app.ai_last_error, None);
         assert!(app.ai_proposal.is_some());
     });
+    assert_eq!(handled.load(Ordering::Acquire), 1);
     assert!(win_cx.shown_system_notifications().is_empty());
 }
 

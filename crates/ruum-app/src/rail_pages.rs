@@ -654,6 +654,7 @@ fn ssh_profiles_card(
                             cx,
                         )
                     }
+                    .disabled(is_analyzing)
                     .on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.analyze_ssh_profile(&id_ai, cx);

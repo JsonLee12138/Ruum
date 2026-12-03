@@ -6928,8 +6928,21 @@ impl Ruum {
         }
     }
 
+    fn sync_cloud_payment_required_from_cache(&mut self, now_secs: u64) {
+        let models = self.cached_cloud_models();
+        let all_locked =
+            !models.is_empty() && models.iter().all(|m| !m.available);
+        let exhausted = self.cached_cloud_entitlement().is_some_and(|ent| {
+            !ent.is_effectively_paid_at(now_secs)
+                && (ent.trial_remaining == 0
+                    || ent.decision.eq_ignore_ascii_case("DENY"))
+        });
+        self.cloud_payment_required = all_locked || exhausted;
+    }
+
     /// Block Ruum Cloud analysis before network when cached virtual models
-    /// exist and every model has `available == false`.
+    /// exist, every model has `available == false`, and cached entitlement does
+    /// not indicate remaining trial or active paid access.
     fn abort_if_cloud_models_locked(
         &mut self,
         ai_cfg: &AiConfig,
@@ -6944,6 +6957,14 @@ impl Ruum {
             return false;
         }
         let now_secs = u64::try_from(now_seconds()).unwrap_or(0);
+        if let Some(ent) = self.cached_cloud_entitlement() {
+            let has_usable_entitlement = ent.is_effectively_paid_at(now_secs)
+                || (ent.trial_remaining > 0
+                    && !ent.decision.eq_ignore_ascii_case("DENY"));
+            if has_usable_entitlement {
+                return false;
+            }
+        }
         let raw = crate::i18n::messages::cloud_no_available_models_blocked(
             self.locale,
         );
@@ -7067,6 +7088,9 @@ impl Ruum {
     /// Re-triggering while a local analysis is active supersedes and cancels
     /// the prior in-flight request (Option B event-keyed auto-cancel).
     pub fn run_ai_analysis_now(&mut self, cx: &mut Context<'_, Self>) {
+        if self.watchdog_analyzing {
+            return;
+        }
         if !self.ai_config.setup_completed {
             self.ai_setup_choice_modal = Some(AiSetupChoiceModalState {
                 pending_action: PendingAiSetupAction::LocalAnalysis,
@@ -7254,7 +7278,9 @@ impl Ruum {
                             this.ai_last_error = None;
                             this.ai_last_error_at_secs = None;
                             if is_cloud {
-                                this.cloud_payment_required = false;
+                                this.sync_cloud_payment_required_from_cache(
+                                    done_secs,
+                                );
                             }
                             let ai_state =
                                 ruum_core::storage::AiState::from_proposal(
@@ -8586,8 +8612,8 @@ impl Ruum {
     /// `RemoteScan::spawn_with_session` and running local AI CLI + pure-memory
     /// tree validation (zero remote AI CLI requirement).
     ///
-    /// Re-triggering the same SSH profile supersedes only that profile's prior
-    /// in-flight request while leaving Local and other SSH profiles untouched.
+    /// Re-triggering the same SSH profile while an analysis is already in
+    /// flight is ignored while leaving Local and other SSH profiles untouched.
     pub fn analyze_ssh_profile(
         &mut self,
         id: &str,
@@ -8598,6 +8624,9 @@ impl Ruum {
         else {
             return;
         };
+        if self.ssh_analyzing_profiles.contains(&profile.id) {
+            return;
+        }
         if !self.ai_config.setup_completed {
             self.ai_setup_choice_modal = Some(AiSetupChoiceModalState {
                 pending_action: PendingAiSetupAction::SshAnalysis {
@@ -8894,7 +8923,9 @@ impl Ruum {
                             this.ai_last_error = None;
                             this.ai_last_error_at_secs = None;
                             if is_cloud {
-                                this.cloud_payment_required = false;
+                                this.sync_cloud_payment_required_from_cache(
+                                    done_secs,
+                                );
                             }
                             if let Some(db) = open_db_for_window(this) {
                                 let _ = db.clear_ai_error(done_secs);

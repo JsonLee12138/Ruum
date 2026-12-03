@@ -87,6 +87,7 @@ pub struct TrayMenu {
     gauge_adapter: Box<dyn TrayGaugeAdapter>,
     status_item: MenuItem,
     check_updates_item: MenuItem,
+    run_ai_item: MenuItem,
     review_proposal_item: MenuItem,
     cleanup_progress_item: MenuItem,
     last_visual: RefCell<TrayVisualSignature>,
@@ -238,6 +239,7 @@ impl TrayMenu {
             gauge_adapter,
             status_item,
             check_updates_item,
+            run_ai_item,
             review_proposal_item,
             cleanup_progress_item,
             last_visual: RefCell::new(initial_sig),
@@ -316,6 +318,11 @@ impl TrayMenu {
         let label = format_cleanup_progress_label(cleanup, self.locale);
         self.cleanup_progress_item.set_text(&label);
         self.cleanup_progress_item.set_enabled(cleanup.is_some());
+    }
+
+    /// Enable or disable the tray AI-analysis action while an analysis is active.
+    pub fn set_ai_analysis_running(&self, running: bool) {
+        self.run_ai_item.set_enabled(!running);
     }
 
     /// Pop the next queued [`TrayAction`], if any.

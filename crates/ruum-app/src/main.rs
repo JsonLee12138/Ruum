@@ -256,7 +256,8 @@ fn run() -> Result<()> {
             ruum_core::credentials::LazyCredentialStore::open_default().ok();
         cx.set_global(AppRuntime {
             launch,
-            cred_store: shared_cred_store.clone(),
+            cred_store: shared_cred_store,
+            cred_preload_attempted: false,
             main_window: None,
             confirm_window: None,
             cleanup_progress_window: None,
@@ -296,19 +297,6 @@ fn run() -> Result<()> {
             #[cfg(test)]
             test_cleanup_gate: None,
         });
-        if !cfg!(test)
-            && let Some(store) = shared_cred_store
-        {
-            let db_path = ruum_watchdog::ruum_db_path();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = preload_credentials_if_needed(
-                        db_path.as_deref(),
-                        &store,
-                    );
-                })
-                .detach();
-        }
 
         cx.on_action(|_: &app_menu::OpenExplore, cx| {
             open_or_navigate_main_window(Some(Screen::Explore), cx);
@@ -2033,6 +2021,7 @@ pub(crate) fn refresh_tray_status_with_space(
     {
         tray.update_status(space, has_proposal, show_disk_space);
         tray.set_cleanup_progress(cleanup_status);
+        tray.set_ai_analysis_running(rt.background_analysis_in_flight);
     }
     with_runtime_mut(cx, |rt| {
         rt.last_tray_space_refresh = Some(now);
@@ -2193,9 +2182,10 @@ struct ActiveAiJob {
     seq: u64,
 }
 
-/// Registers an active AI job under Option B event-key semantics:
-/// - `Watchdog` silently yields if a `Manual` job is already active for `key`.
-/// - Otherwise cancels any existing job for `key` and starts a new token.
+/// Registers an active AI job under per-key anti-reentry semantics:
+/// - `Watchdog` silently yields if any job is already active for `key`.
+/// - `Manual` rejects duplicate `Manual` runs for `key`, and supersedes an
+///   in-flight `Watchdog` tick so user-initiated runs still take precedence.
 pub(crate) fn begin_ai_job(
     key: AiEventKey,
     origin: AiAnalysisOrigin,
@@ -2207,13 +2197,12 @@ pub(crate) fn begin_ai_job(
     }
     let stage_watcher_needed = {
         let rt = cx.global_mut::<AppRuntime>();
-        if origin == AiAnalysisOrigin::Watchdog
-            && rt
-                .active_ai_jobs
-                .get(&key)
-                .is_some_and(|job| job.origin == AiAnalysisOrigin::Manual)
-        {
-            return None;
+        if let Some(existing) = rt.active_ai_jobs.get(&key) {
+            let allow_supersede = origin == AiAnalysisOrigin::Manual
+                && existing.origin == AiAnalysisOrigin::Watchdog;
+            if !allow_supersede {
+                return None;
+            }
         }
         if let Some(prev) = rt.active_ai_jobs.remove(&key) {
             prev.token.cancel();
@@ -2232,6 +2221,9 @@ pub(crate) fn begin_ai_job(
         rt.background_analysis_in_flight = rt
             .active_ai_jobs
             .contains_key(&AiEventKey::DiskCleanupLocal);
+        if let Some(tray) = &rt.tray {
+            tray.set_ai_analysis_running(rt.background_analysis_in_flight);
+        }
         let spawn_watcher =
             !rt.ai_stage_watcher_active && rt.main_window.is_some();
         if spawn_watcher {
@@ -2285,6 +2277,9 @@ pub(crate) fn finish_ai_job(key: &AiEventKey, seq: u64, cx: &mut App) {
         rt.background_analysis_in_flight = rt
             .active_ai_jobs
             .contains_key(&AiEventKey::DiskCleanupLocal);
+        if let Some(tray) = &rt.tray {
+            tray.set_ai_analysis_running(rt.background_analysis_in_flight);
+        }
         rt.ai_stage_signal.notify();
     });
 }
@@ -2351,6 +2346,7 @@ pub(crate) fn remote_scan_coordinators(
 pub(crate) struct AppRuntime {
     launch: LaunchConfig,
     pub(crate) cred_store: Option<ruum_core::credentials::LazyCredentialStore>,
+    pub(crate) cred_preload_attempted: bool,
     pub(crate) main_window: Option<WindowHandle<Ruum>>,
     confirm_window: Option<WindowHandle<CleanupConfirmWindow>>,
     cleanup_progress_window: Option<WindowHandle<CleanupProgressWindow>>,
@@ -2412,6 +2408,7 @@ pub(crate) fn install_test_runtime(
             initial_screen: None,
         },
         cred_store: None,
+        cred_preload_attempted: false,
         main_window,
         confirm_window: None,
         cleanup_progress_window: None,
@@ -2539,25 +2536,37 @@ pub(crate) const DEFAULT_MAIN_WINDOW_SIZE: Size<Pixels> =
 /// Minimum main window size (`900×600`).
 pub(crate) const MIN_MAIN_WINDOW_SIZE: Size<Pixels> = size(px(900.), px(600.));
 
-/// Pre-authorize the process-shared credential store once in the background
-/// when an existing `ruum.db` has saved SSH profiles and
-/// `device-credentials.enc` already exists on disk. Never creates an empty DB.
-pub(crate) fn preload_credentials_if_needed(
-    db_path: Option<&std::path::Path>,
+/// Pre-authorize and cache the process-shared root secret in memory when the
+/// GUI opens its first foreground window. Never creates an empty
+/// `device-credentials.enc` file or an empty `ruum.db`.
+pub(crate) fn preload_credentials_on_launch(
     store: &ruum_core::credentials::LazyCredentialStore,
 ) -> Result<bool, String> {
-    if store.is_loaded() || !store.has_encrypted_file() {
-        return Ok(false);
-    }
-    let Some(path) = db_path.filter(|p| p.is_file()) else {
-        return Ok(false);
+    store.preload_root_secret()
+}
+
+/// Spawn a single background keychain pre-authorization per GUI process once a
+/// foreground main window opens, keeping `--background` / login-item startup
+/// silent until the user brings Ruum to the foreground.
+fn trigger_credential_preload_once(cx: &mut App) {
+    let store = cx.try_global::<AppRuntime>().and_then(|rt| {
+        if rt.cred_preload_attempted {
+            None
+        } else {
+            rt.cred_store.clone()
+        }
+    });
+    let Some(store) = store else {
+        return;
     };
-    let db = StorageDb::open(path).map_err(|err| err.to_string())?;
-    let profiles = db.list_ssh_profiles().map_err(|err| err.to_string())?;
-    if profiles.is_empty() {
-        return Ok(false);
-    }
-    store.preload()
+    with_runtime_mut(cx, |rt| {
+        rt.cred_preload_attempted = true;
+    });
+    cx.background_executor()
+        .spawn(async move {
+            let _ = preload_credentials_on_launch(&store);
+        })
+        .detach();
 }
 
 /// Compute initial main window dimensions (default 1440x900, clamped to the
@@ -2698,6 +2707,7 @@ fn open_main_window(
         window.focus(&focus, cx);
         window.activate_window();
     });
+    trigger_credential_preload_once(cx);
     window
 }
 
@@ -3183,6 +3193,7 @@ fn maybe_run_in_app_watchdog_tick(cx: &mut App) {
     }
     let confirm_tx = rt.in_proc_confirm_tx.clone();
     let notif_tx = rt.in_proc_notif_tx.clone();
+    let shared_cred_store = rt.cred_store.clone();
     // If a Manual local AI task is active, skip ONLY the Watchdog AI step while
     // keeping space probing, low-space alerts, and webhooks running.
     let ai_job = begin_ai_job(
@@ -3219,6 +3230,9 @@ fn maybe_run_in_app_watchdog_tick(cx: &mut App) {
         let mut ai_ctx = ruum_core::ai::AiExecutionContext::default()
             .with_db_path(db.db_path().to_path_buf())
             .with_event_key(event_key);
+        if let Some(store) = shared_cred_store {
+            ai_ctx = ai_ctx.with_credential_store(store);
+        }
         if let Some(tok) = cancel_token {
             ai_ctx = ai_ctx.with_cancel(tok);
         } else {

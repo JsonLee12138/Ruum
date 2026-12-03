@@ -101,6 +101,8 @@ jobs:
         env:
           RUUM_UPDATE_BASE_URL: ${{ vars.RUUM_UPDATE_BASE_URL }}
           RUUM_UPDATE_PUBLIC_KEY: ${{ vars.RUUM_UPDATE_PUBLIC_KEY }}
+          RUUM_SENTRY_DSN: ${{ secrets.RUUM_SENTRY_DSN }}
+          RUUM_SENTRY_ENV: production
         run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           cargo xtask portable
@@ -353,6 +355,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           RUUM_UPDATE_BASE_URL: ${{ vars.RUUM_UPDATE_BASE_URL }}
           RUUM_UPDATE_PUBLIC_KEY: ${{ vars.RUUM_UPDATE_PUBLIC_KEY }}
+          RUUM_SENTRY_DSN: ${{ secrets.RUUM_SENTRY_DSN }}
+          RUUM_SENTRY_ENV: production
         run: |
           trap 'rm -f "$RUNNER_TEMP/AuthKey.p8"' EXIT
           args=(--all --require-scanner-pack)
@@ -483,6 +487,8 @@ jobs:
         env:
           RUUM_UPDATE_BASE_URL: ${{ vars.RUUM_UPDATE_BASE_URL }}
           RUUM_UPDATE_PUBLIC_KEY: ${{ vars.RUUM_UPDATE_PUBLIC_KEY }}
+          RUUM_SENTRY_DSN: ${{ secrets.RUUM_SENTRY_DSN }}
+          RUUM_SENTRY_ENV: production
         run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           cargo xtask scanner-pack --strict --out target/scanner/ruum-scan-linux.pack

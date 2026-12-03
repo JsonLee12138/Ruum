@@ -203,6 +203,13 @@ options:
   -h, --help                   show this help";
 
 fn main() -> ExitCode {
+    let _telemetry = if std::env::var_os(ENV_ASKPASS_CMD)
+        .is_some_and(|v| v == "ssh-askpass")
+    {
+        None
+    } else {
+        Some(ruum_core::telemetry::init_telemetry())
+    };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

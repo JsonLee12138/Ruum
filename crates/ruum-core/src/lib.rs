@@ -63,6 +63,8 @@ pub mod ssh_session;
 #[cfg(feature = "service")]
 pub mod storage;
 #[cfg(feature = "service")]
+pub mod telemetry;
+#[cfg(feature = "service")]
 pub mod terminal_launcher;
 pub mod trash_adapter;
 pub mod tree;

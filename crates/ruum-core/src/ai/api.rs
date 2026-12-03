@@ -20,14 +20,14 @@ use crate::tree::Node;
 use crate::watchdog_config::{ApiProtocol, CleanupProposal};
 
 use super::prompt::{
-    PromptContext, PromptToolMode,
-    build_direct_api_analysis_prompt_with_context,
+    PromptContext, PromptSystemScope, PromptToolMode,
+    build_direct_api_analysis_prompt_parts_with_mode,
     build_tree_analysis_prompt_parts, collect_candidates_from_tree,
     collect_tree_candidates_for_os,
 };
 use super::proposal::{
-    parse_and_validate_proposal_with_tree,
-    validate_proposal_against_tree_with_locale,
+    parse_and_validate_proposal_with_tree_detailed,
+    validate_proposal_against_tree_with_locale_detailed,
 };
 use super::{
     AI_CANCELLED_SENTINEL, AiBackendKind, AiExecutionAdapter,
@@ -311,6 +311,10 @@ impl AiExecutionAdapter for DirectApiAiAdapter {
         let resolved_tree =
             resolve_local_tree_for_analysis(home_dir, existing_tree, ctx)?;
         let effective_tree = existing_tree.or(resolved_tree.as_deref());
+        // Align with RuumCloud: when a complete scanned tree snapshot is
+        // already available, run single-turn inference with 0 tools so models
+        // never emit raw text pseudo-tool-calls instead of the proposal JSON.
+        let has_tree_snapshot = effective_tree.is_some();
         let candidates = effective_tree.map_or_else(Vec::new, |tree| {
             collect_candidates_from_tree(home_dir, user_home, tree, now_secs)
         });
@@ -322,40 +326,49 @@ impl AiExecutionAdapter for DirectApiAiAdapter {
             locale,
             now_secs,
         };
+        let tool_mode = if has_tree_snapshot {
+            PromptToolMode::SnapshotOnly
+        } else {
+            PromptToolMode::DirectTools
+        };
         let (instruction, prompt) =
-            build_direct_api_analysis_prompt_with_context(
+            build_direct_api_analysis_prompt_parts_with_mode(
                 &prompt_ctx,
+                tool_mode,
+                PromptSystemScope::Full,
                 &candidates,
                 docker_summary,
                 effective_tree,
             );
 
-        let mut mcp = McpServer::default().with_read_only(true);
-        if let Some(ref coord) = ctx.local_scan_coordinator {
-            mcp = mcp.with_local_coordinator(Arc::clone(coord));
-        }
-        if let Some(tree) = effective_tree {
-            mcp.seed_local_tree_cache(
-                home_dir,
-                tree.clone(),
-                ctx.user_home.clone().or_else(std::env::home_dir),
-            );
-        }
-        let shared_mcp = Arc::new(Mutex::new(mcp));
-
         let mut req = ruum_adk::AdkAgentRequest::new(instruction, prompt);
-        req.tools = build_local_mcp_adk_tools(&shared_mcp);
+        let shared_mcp_opt = if has_tree_snapshot {
+            req.tools = Vec::new();
+            req.max_iterations = 1;
+            req.fallback_without_tools_on_unsupported = false;
+            None
+        } else {
+            let mut mcp = McpServer::default().with_read_only(true);
+            if let Some(ref coord) = ctx.local_scan_coordinator {
+                mcp = mcp.with_local_coordinator(Arc::clone(coord));
+            }
+            let shared_mcp = Arc::new(Mutex::new(mcp));
+            req.tools = build_local_mcp_adk_tools(&shared_mcp);
+            Some(shared_mcp)
+        };
         req.cancel.clone_from(&ctx.cancel);
 
         let resp = client
             .run_agent(&adk_cfg, req)
             .map_err(|err| sanitize_adk_error(&err, key_ref))?;
-        let mcp_tree = shared_mcp
-            .lock()
-            .ok()
-            .and_then(|srv| srv.cached_local_tree(home_dir));
+        let mcp_tree = shared_mcp_opt.and_then(|shared| {
+            shared
+                .lock()
+                .ok()
+                .and_then(|srv| srv.cached_local_tree(home_dir))
+        });
         let final_tree = mcp_tree.as_ref().or(effective_tree);
-        parse_and_validate_proposal_with_tree(
+        parse_and_validate_proposal_with_tree_detailed(
             &resp.text,
             home_dir,
             user_home,
@@ -365,6 +378,15 @@ impl AiExecutionAdapter for DirectApiAiAdapter {
             now_secs,
             crate::removal::is_trash_target,
         )
+        .map_err(|err| {
+            err.report_and_into_message(
+                "direct_api",
+                Some(config.api_protocol.id()),
+                &resp.model,
+                resp.finish_reason,
+                resp.tool_calls_made,
+            )
+        })
     }
 
     fn run_tree_analysis(
@@ -426,9 +448,18 @@ impl AiExecutionAdapter for DirectApiAiAdapter {
         let resp = client
             .run_agent(&adk_cfg, req)
             .map_err(|err| sanitize_adk_error(&err, key_ref))?;
-        validate_proposal_against_tree_with_locale(
+        validate_proposal_against_tree_with_locale_detailed(
             &resp.text, root_path, home_path, tree, docker, target_os, locale,
             now_secs,
         )
+        .map_err(|err| {
+            err.report_and_into_message(
+                "direct_api",
+                Some(config.api_protocol.id()),
+                &resp.model,
+                resp.finish_reason,
+                resp.tool_calls_made,
+            )
+        })
     }
 }

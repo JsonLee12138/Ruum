@@ -119,6 +119,9 @@ pub(crate) struct GuiArgs {
 fn main() -> Result<()> {
     #[cfg(windows)]
     console::attach();
+    // Hold the Sentry guard for the entire process lifetime; pure no-op when
+    // `RUUM_SENTRY_DSN` is unset or empty.
+    let _telemetry = ruum_core::telemetry::init_telemetry();
     let outcome = run();
     #[cfg(windows)]
     console::detach();

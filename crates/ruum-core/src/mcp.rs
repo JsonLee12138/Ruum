@@ -458,6 +458,7 @@ impl McpServer {
 
     /// Seed the local scan cache from an existing in-memory treemap so
     /// in-process read-only AI tool calls reuse it without rescanning disk.
+    #[cfg(test)]
     pub(crate) fn seed_local_tree_cache(
         &mut self,
         root: &Path,

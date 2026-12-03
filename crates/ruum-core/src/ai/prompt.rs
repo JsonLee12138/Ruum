@@ -2275,6 +2275,19 @@ pub(crate) fn build_v2_prompt_parts_scoped(
          ]"
     };
 
+    let (path_example, windows_path_escape_note) = match ctx.target_os {
+        TrashOs::Windows => (
+            r"C:\\Users\\name\\AppData\\Local\\Temp\\example",
+            "- Windows JSON path escaping: escape every backslash as `\\\\` \
+             (e.g. `\"C:\\\\Users\\\\name\\\\AppData\\\\Local\\\\Temp\\\\...\"`) \
+             or use forward slashes (`\"C:/Users/name/AppData/Local/Temp/...\"`), \
+             and omit trailing backslashes.\n",
+        ),
+        TrashOs::MacOs | TrashOs::Linux => {
+            ("/exact/path/under/scanned/root", "")
+        }
+    };
+
     let user_prompt = format!(
         "Analyze reclaimable disk space under `{root_str}` on {os_label}.\n\n\
          {cand_block}\
@@ -2284,7 +2297,8 @@ pub(crate) fn build_v2_prompt_parts_scoped(
          {lang_label} (`{lang_tag}`).\n\
          {style_note}\n\
          - Keep JSON keys, exact paths, `mode` (`\"trash\"`|`\"permanent\"`), \
-         and `docker_targets` IDs exact.\n\n\
+         and `docker_targets` IDs exact.\n\
+         {windows_path_escape_note}\n\
          Output ONLY a valid JSON object:\n\
          {{\n  \
            \"summary\": \"1-2 natural sentences in {lang_label} reflecting \
@@ -2292,7 +2306,7 @@ pub(crate) fn build_v2_prompt_parts_scoped(
          space if relevant (no summed GiB/MiB total)\",\n  \
            \"items\": [\n    \
              {{\n      \
-               \"path\": \"/exact/path/under/scanned/root\",\n      \
+               \"path\": \"{path_example}\",\n      \
                \"mode\": \"trash\" or \"permanent\",\n      \
                \"reason\": \"1 concise natural sentence in {lang_label}\"\n    \
              }}\n  \
@@ -2383,8 +2397,9 @@ pub(crate) fn build_cli_analysis_prompt_with_context(
     format!("{instruction}\n\n{user_prompt}")
 }
 
-pub(crate) fn build_direct_api_analysis_prompt_parts_scoped(
+pub(crate) fn build_direct_api_analysis_prompt_parts_with_mode(
     ctx: &PromptContext<'_>,
+    tool_mode: PromptToolMode<'_>,
     system_scope: PromptSystemScope,
     candidates: &[ReclaimCandidateSummary],
     docker: Option<&DockerUsageSummary>,
@@ -2409,13 +2424,31 @@ pub(crate) fn build_direct_api_analysis_prompt_parts_scoped(
     let docker_block = format_docker_snapshot_block(docker, docker_budget);
     build_v2_prompt_parts_scoped(
         ctx,
-        PromptToolMode::DirectTools,
+        tool_mode,
         system_scope,
         &cand_block,
         &docker_block,
     )
 }
 
+pub(crate) fn build_direct_api_analysis_prompt_parts_scoped(
+    ctx: &PromptContext<'_>,
+    system_scope: PromptSystemScope,
+    candidates: &[ReclaimCandidateSummary],
+    docker: Option<&DockerUsageSummary>,
+    tree: Option<&Node>,
+) -> (String, String) {
+    build_direct_api_analysis_prompt_parts_with_mode(
+        ctx,
+        PromptToolMode::DirectTools,
+        system_scope,
+        candidates,
+        docker,
+        tree,
+    )
+}
+
+#[cfg(test)]
 pub(super) fn build_direct_api_analysis_prompt_with_context(
     ctx: &PromptContext<'_>,
     candidates: &[ReclaimCandidateSummary],

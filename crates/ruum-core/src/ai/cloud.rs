@@ -29,8 +29,8 @@ use super::prompt::{
     format_candidates_block_with_tree, format_docker_snapshot_block,
 };
 use super::proposal::{
-    parse_and_validate_proposal_with_tree,
-    validate_proposal_against_tree_with_locale,
+    parse_and_validate_proposal_with_tree_detailed,
+    validate_proposal_against_tree_with_locale_detailed,
 };
 use super::{
     AI_CANCELLED_SENTINEL, AiBackendKind, AiExecutionAdapter,
@@ -817,7 +817,7 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
                 .and_then(|srv| srv.cached_local_tree(home_dir))
         });
         let final_tree = mcp_tree.as_ref().or(effective_tree);
-        parse_and_validate_proposal_with_tree(
+        parse_and_validate_proposal_with_tree_detailed(
             &resp.text,
             home_dir,
             user_home,
@@ -827,6 +827,15 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
             now_secs,
             crate::removal::is_trash_target,
         )
+        .map_err(|err| {
+            err.report_and_into_message(
+                "ruum_cloud",
+                None,
+                &resp.model,
+                resp.finish_reason,
+                resp.tool_calls_made,
+            )
+        })
     }
 
     fn run_tree_analysis(
@@ -923,9 +932,18 @@ impl AiExecutionAdapter for RuumCloudAiAdapter {
                 return Err(format_cloud_adk_err(&err, locale));
             }
         };
-        validate_proposal_against_tree_with_locale(
+        validate_proposal_against_tree_with_locale_detailed(
             &resp.text, root_path, home_path, tree, docker, target_os, locale,
             now_secs,
         )
+        .map_err(|err| {
+            err.report_and_into_message(
+                "ruum_cloud",
+                None,
+                &resp.model,
+                resp.finish_reason,
+                resp.tool_calls_made,
+            )
+        })
     }
 }

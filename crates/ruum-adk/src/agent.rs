@@ -154,6 +154,8 @@ pub struct AdkAgentResponse {
     pub model: String,
     /// Total tool calls issued during the multi-turn loop.
     pub tool_calls_made: usize,
+    /// Finish reason reported on the final non-partial assistant turn, if any.
+    pub finish_reason: Option<adk_core::FinishReason>,
 }
 
 /// Configuration for spawning an external Stdio MCP server (`mcp-stdio` feature).
@@ -536,6 +538,7 @@ async fn run_agent_once(
     let mut tool_calls_made = 0_usize;
     let mut reasoning_parts = Vec::new();
     let mut final_text: Option<String> = None;
+    let mut final_finish_reason: Option<adk_core::FinishReason> = None;
 
     while let Some(item) = stream.next().await {
         let event = match item {
@@ -603,6 +606,10 @@ async fn run_agent_once(
 
         if turn_tool_calls == 0 && !turn_text.is_empty() {
             final_text = Some(turn_text);
+            // Record only the final non-partial assistant turn's finish_reason;
+            // do not fail unconditionally on `MaxTokens` since the payload may
+            // still contain complete valid JSON.
+            final_finish_reason = event.llm_response.finish_reason;
         }
     }
 
@@ -633,6 +640,7 @@ async fn run_agent_once(
         reasoning,
         model: model_name.to_string(),
         tool_calls_made,
+        finish_reason: final_finish_reason,
     })
 }
 

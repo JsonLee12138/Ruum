@@ -1135,7 +1135,7 @@ fn direct_api_probe_discover_benchmark_and_error_redaction() {
 }
 
 #[test]
-fn direct_api_local_analysis_runs_read_only_mcp_and_reuses_seeded_tree() {
+fn direct_api_local_analysis_runs_read_only_mcp_when_no_tree_snapshot() {
     use crate::credentials::{
         CREDENTIALS_FILE_NAME, LazyCredentialStore,
         test_helpers::MemoryRootSecretStore,
@@ -1148,16 +1148,6 @@ fn direct_api_local_analysis_runs_read_only_mcp_and_reuses_seeded_tree() {
     let cache_dir = home.join(".cache");
     fs::create_dir_all(&cache_dir).unwrap();
     fs::write(cache_dir.join("blob.bin"), vec![7_u8; 4096]).unwrap();
-
-    let mut tree = make_tree_dir(
-        "home",
-        vec![make_tree_dir(
-            ".cache",
-            vec![Node::entry("blob.bin", NodeKind::File, 128 << 20)],
-        )],
-    );
-    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
-    crate::classify::classify(&mut tree);
 
     let cred_file = home.join(CREDENTIALS_FILE_NAME);
     let root_store = Arc::new(MemoryRootSecretStore::new([11_u8; 32]));
@@ -1213,12 +1203,12 @@ fn direct_api_local_analysis_runs_read_only_mcp_and_reuses_seeded_tree() {
             &turn1,
         );
 
-        // Turn 2: assert tool output arrived from seeded cache, then reply.
+        // Turn 2: assert tool output arrived from MCP scan, then reply.
         let (mut s2, _) = listener.accept().unwrap();
         let (_h2, b2) = read_mock_http_request(&mut s2);
         assert!(
-            b2.contains("134217728"),
-            "seeded 128 MiB cache result must appear in turn 2: {b2}"
+            b2.contains(".cache"),
+            "MCP find_reclaimable result must appear in turn 2: {b2}"
         );
         let final_json = serde_json::json!({
             "summary": "Reclaim cached artifacts",
@@ -1245,23 +1235,23 @@ fn direct_api_local_analysis_runs_read_only_mcp_and_reuses_seeded_tree() {
         model: Some("gpt-mock".to_owned()),
         ..AiConfig::default()
     };
-    let ctx = AiExecutionContext::default().with_credential_store(cred_store);
+    let ctx = AiExecutionContext::default()
+        .with_credential_store(cred_store)
+        .with_disable_fallback_scan(true);
     let proposal = run_analysis_with_tree_for_config_with_context(
         &cfg,
         &home,
         Path::new("/bin/ruum"),
         1_700_000_888,
-        Some(&tree),
+        None,
         &MockCommandRunner::default(),
         &ctx,
     )
-    .expect("direct API local analysis");
+    .expect("direct API local analysis without tree");
 
     assert_eq!(proposal.items.len(), 1);
     assert_eq!(proposal.items[0].path, cache_dir);
-    // Single Scanner Iron Law: proposal validation reuses the seeded
-    // tree's bytes (`128 MiB`) directly without re-walking disk.
-    assert_eq!(proposal.items[0].bytes, 128 * 1024 * 1024);
+    assert!(proposal.items[0].bytes > 0);
     assert_eq!(proposal.items[0].mode, RemovalMode::Trash);
 
     server.join().unwrap();
@@ -3541,4 +3531,713 @@ fn ruum_cloud_local_dir_without_existing_tree_scans_once_and_runs_one_turn_tree_
         "resolved local tree must route to 1-turn tree_analysis without tools"
     );
     assert!(comp.body.get("tools").is_none());
+}
+
+#[test]
+fn multiline_failing_json_reports_cause_and_flattened_snippet_within_160_chars()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let bad_multiline = "{\n  \"summary\": \"Clean cache\",\n  \"items\": [\n    {\"path\": \"/tmp/a\", \"mode\": bad_token}\n  ]\n}";
+    let err = parse_and_validate_proposal(bad_multiline, temp.path(), 100)
+        .unwrap_err();
+    assert!(
+        err.contains("line 4"),
+        "expected line number in diagnostic error: {err}"
+    );
+    assert!(
+        !err.trim_end().ends_with(": {"),
+        "must not truncate multiline JSON to `{{`: {err}"
+    );
+    assert!(
+        err.contains("bad_token"),
+        "flattened error-centered snippet should show failing token: {err}"
+    );
+
+    let summary =
+        crate::i18n::format_ai_failure_summary(&err, crate::i18n::Locale::En);
+    assert!(
+        summary.chars().count() <= crate::i18n::MAX_AI_FAILURE_SUMMARY_CHARS,
+        "summary exceeded 160 chars: {summary}"
+    );
+    assert!(
+        summary.contains("line 4"),
+        "160-char summary must keep cause: {summary}"
+    );
+
+    // Unclosed multiline JSON with no closing `}` reports real EOF line/col.
+    let truncated = "Here is the plan:\n```json\n{\n  \"summary\": \"Clean\",\n  \"items\": [\n    {\"path\": \"/tmp/a\", \"mode\": \"trash\"";
+    let eof_err =
+        parse_and_validate_proposal(truncated, temp.path(), 100).unwrap_err();
+    assert!(
+        eof_err.contains("EOF") || eof_err.contains("truncated"),
+        "unclosed JSON must report EOF/truncation: {eof_err}"
+    );
+    assert!(
+        eof_err.contains("line 4"),
+        "unclosed JSON must report real EOF line: {eof_err}"
+    );
+    assert!(
+        eof_err.contains("/tmp/a"),
+        "unclosed JSON snippet must show tail near EOF: {eof_err}"
+    );
+}
+
+#[test]
+fn windows_prompt_context_includes_json_path_escaping_rules_and_example() {
+    let ctx = PromptContext {
+        target_os: TrashOs::Windows,
+        target_root: Path::new(r"C:\Users\tester"),
+        user_home: Some(Path::new(r"C:\Users\tester")),
+        volume_space: None,
+        locale: crate::i18n::Locale::En,
+        now_secs: 1_700_000_000,
+    };
+    let (_instr, user_prompt) =
+        build_v2_prompt_parts(&ctx, PromptToolMode::SnapshotOnly, "", "");
+    assert!(
+        user_prompt.contains(r"C:\\Users\\"),
+        "Windows prompt should show escaped Windows path example: {user_prompt}"
+    );
+    assert!(
+        user_prompt.contains(r"\\") && user_prompt.contains('/'),
+        "Windows prompt should explain backslash escaping or forward slashes: {user_prompt}"
+    );
+    assert!(
+        !user_prompt.contains("\"/exact/path/under/scanned/root\""),
+        "Windows prompt should not show Unix example path: {user_prompt}"
+    );
+}
+
+#[test]
+fn fallback_repair_handles_unescaped_windows_paths_without_corrupting_escapes()
+{
+    let mut tree = make_tree_dir(
+        "C:",
+        vec![make_tree_dir(
+            "Users",
+            vec![make_tree_dir(
+                "纾宜",
+                vec![
+                    make_tree_dir(
+                        "AppData",
+                        vec![make_tree_dir(
+                            "Local",
+                            vec![make_tree_dir(
+                                "temp",
+                                vec![make_tree_dir(
+                                    "node_modules",
+                                    vec![make_tree_dir(
+                                        "build",
+                                        vec![make_tree_dir(
+                                            "report",
+                                            vec![make_tree_dir(
+                                                "files",
+                                                vec![Node::entry(
+                                                    "a.bin",
+                                                    NodeKind::File,
+                                                    10 << 20,
+                                                )],
+                                            )],
+                                        )],
+                                    )],
+                                )],
+                            )],
+                        )],
+                    ),
+                    make_tree_dir(
+                        "CacheDir",
+                        vec![Node::entry("b.bin", NodeKind::File, 5 << 20)],
+                    ),
+                ],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    // Raw AI output with unescaped `\U`, `\A`, `\L`, `\t`, `\n`, `\b`, `\r`, `\f`,
+    // trailing `\` on a Windows path, and valid `\n` + `\"` in summary/reason.
+    let raw = r#"Sure, here is the cleanup proposal:
+{
+  "summary": "Line 1\nLine 2 \"quoted\" for C:\Users\纾宜",
+  "items": [
+    {
+      "path": "C:\Users\纾宜\AppData\Local\temp\node_modules\build\report\files",
+      "mode": "permanent",
+      "reason": "Old build\ncache in \"temp\" dir"
+    },
+    {
+      "path": "C:\Users\纾宜\CacheDir\",
+      "mode": "trash",
+      "reason": "Trailing backslash \"folder\""
+    }
+  ]
+}
+Done (note: ignore trailing brace })."#;
+
+    let prop = validate_proposal_against_tree(
+        raw,
+        Path::new(r"C:\"),
+        Some(Path::new(r"C:\Users\纾宜")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Windows,
+        1_700_000_000,
+    )
+    .expect("fallback repair should parse unescaped Windows paths");
+
+    assert_eq!(
+        prop.summary,
+        "Line 1\nLine 2 \"quoted\" for C:\\Users\\纾宜"
+    );
+    assert_eq!(prop.items.len(), 2);
+    assert_eq!(
+        prop.items[0].path,
+        PathBuf::from(
+            r"C:\Users\纾宜\AppData\Local\temp\node_modules\build\report\files"
+        )
+    );
+    assert_eq!(
+        prop.items[0].reason.as_deref(),
+        Some("Old build\ncache in \"temp\" dir")
+    );
+    assert_eq!(prop.items[1].path, PathBuf::from(r"C:\Users\纾宜\CacheDir"));
+    assert_eq!(
+        prop.items[1].reason.as_deref(),
+        Some("Trailing backslash \"folder\"")
+    );
+}
+
+#[test]
+fn proposal_parser_handles_null_arrays_partial_bad_items_all_bad_items_and_trailing_commas()
+ {
+    let mut tree = make_tree_dir(
+        "home",
+        vec![make_tree_dir(
+            "cache,old",
+            vec![Node::entry("x.bin", NodeKind::File, 8 << 20)],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    // 1. `"items": null` and `"docker_targets": null` -> empty vecs.
+    let null_arrays = r#"{"summary": "Nothing to clean", "items": null, "docker_targets": null}"#;
+    let p_null = validate_proposal_against_tree(
+        null_arrays,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        100,
+    )
+    .expect("null items and docker_targets should parse as empty");
+    assert!(p_null.items.is_empty());
+    assert!(p_null.docker_targets.is_empty());
+
+    // 2. Single malformed item skipped when valid item exists + trailing commas
+    //    stripped while commas inside strings stay intact.
+    let partial_and_commas = r#"{
+      "summary": "Keep, commas, inside",
+      "items": [
+        {"mode": "trash", "reason": "missing path"},
+        {"path": "/home/cache,old", "mode": "permanent", "reason": "a, b",},
+      ],
+      "docker_targets": null,
+    }"#;
+    let p_partial = validate_proposal_against_tree(
+        partial_and_commas,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        100,
+    )
+    .expect("one bad item + trailing commas should still yield valid item");
+    assert_eq!(p_partial.summary, "Keep, commas, inside");
+    assert_eq!(p_partial.items.len(), 1);
+    assert_eq!(p_partial.items[0].path, PathBuf::from("/home/cache,old"));
+    assert_eq!(p_partial.items[0].reason.as_deref(), Some("a, b"));
+
+    // 3. Non-empty `items` where ALL items fail MUST return an error.
+    let all_bad = r#"{
+      "summary": "Broken items",
+      "items": [
+        {"mode": "trash", "reason": "missing path"},
+        "not even an object"
+      ]
+    }"#;
+    let err = validate_proposal_against_tree(
+        all_bad,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        100,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("invalid proposal items"),
+        "all-malformed non-empty items must error, got: {err}"
+    );
+}
+
+fn openai_sse_body_with_finish(
+    content: Option<&str>,
+    finish_reason: &str,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    if let Some(text) = content {
+        let chunk = serde_json::json!({
+            "id": "chatcmpl-fr",
+            "object": "chat.completion.chunk",
+            "model": "test-model",
+            "choices": [{
+                "index": 0,
+                "delta": { "role": "assistant", "content": text },
+                "finish_reason": null
+            }]
+        });
+        let _ = write!(out, "data: {chunk}\n\n");
+    }
+    let done = serde_json::json!({
+        "id": "chatcmpl-fr",
+        "object": "chat.completion.chunk",
+        "model": "test-model",
+        "choices": [{
+            "index": 0,
+            "delta": {},
+            "finish_reason": finish_reason
+        }]
+    });
+    let _ = write!(out, "data: {done}\n\ndata: [DONE]\n\n");
+    out
+}
+
+fn anthropic_sse_body_with_stop(text: &str, stop_reason: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    let start = serde_json::json!({
+        "type": "message_start",
+        "message": {
+            "id": "msg_fr",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-mock",
+            "content": [],
+            "stop_reason": null,
+            "stop_sequence": null,
+            "usage": { "input_tokens": 10, "output_tokens": 0 }
+        }
+    });
+    let bs = serde_json::json!({
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": { "type": "text", "text": "" }
+    });
+    let bd = serde_json::json!({
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": { "type": "text_delta", "text": text }
+    });
+    let be = serde_json::json!({ "type": "content_block_stop", "index": 0 });
+    let md = serde_json::json!({
+        "type": "message_delta",
+        "delta": { "stop_reason": stop_reason, "stop_sequence": null },
+        "usage": { "output_tokens": 5 }
+    });
+    let _ = write!(
+        out,
+        "event: message_start\ndata: {start}\n\n\
+         event: content_block_start\ndata: {bs}\n\n\
+         event: content_block_delta\ndata: {bd}\n\n\
+         event: content_block_stop\ndata: {be}\n\n\
+         event: message_delta\ndata: {md}\n\n\
+         event: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
+    );
+    out
+}
+
+#[test]
+fn direct_api_local_analysis_with_existing_tree_uses_snapshot_only_and_zero_tools()
+ {
+    use crate::watchdog_config::ApiProtocol;
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = crate::removal::normalize(dir.path());
+    let cache_dir = home.join(".cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(cache_dir.join("blob.bin"), vec![7_u8; 4096]).unwrap();
+
+    let mut tree = make_tree_dir(
+        "home",
+        vec![make_tree_dir(
+            ".cache",
+            vec![Node::entry("blob.bin", NodeKind::File, 128 << 20)],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    let cache_str = cache_dir.display().to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = std::thread::spawn(move || {
+        let (mut s1, _) = listener.accept().unwrap();
+        let (_h1, b1) = read_mock_http_request(&mut s1);
+        let req1: serde_json::Value = serde_json::from_str(&b1).unwrap();
+        assert!(
+            req1.get("tools")
+                .and_then(|t| t.as_array())
+                .is_none_or(Vec::is_empty),
+            "DirectApi with existing_tree must attach 0 tools: {b1}"
+        );
+        assert!(
+            b1.contains("Snapshot-only mode (0 tools)"),
+            "DirectApi with existing_tree must use SnapshotOnly prompt mode: {b1}"
+        );
+        let final_json = serde_json::json!({
+            "summary": "Snapshot cleanup",
+            "items": [{
+                "path": cache_str,
+                "mode": "trash",
+                "reason": "cache dir"
+            }]
+        })
+        .to_string();
+        let body = openai_sse_body(Some(&final_json), None);
+        write_mock_http_response(&mut s1, "200 OK", "text/event-stream", &body);
+    });
+
+    let cfg = AiConfig {
+        provider: AiCliProvider::Api,
+        api_protocol: ApiProtocol::OpenAi,
+        api_base_url: format!("http://{addr}/v1"),
+        model: Some("gpt-mock".to_owned()),
+        ..AiConfig::default()
+    };
+    let ctx = AiExecutionContext::default().with_api_key("test-api-key");
+    let prop = run_analysis_with_tree_for_config_with_context(
+        &cfg,
+        &home,
+        Path::new("/bin/ruum"),
+        1_700_000_888,
+        Some(&tree),
+        &MockCommandRunner::default(),
+        &ctx,
+    )
+    .expect("DirectApi with existing_tree should succeed in 1 turn");
+
+    assert_eq!(prop.items.len(), 1);
+    assert_eq!(prop.items[0].bytes, 128 << 20);
+    server.join().unwrap();
+}
+
+#[test]
+fn direct_api_max_tokens_reports_truncation_on_invalid_json_but_allows_complete_json()
+ {
+    use crate::watchdog_config::ApiProtocol;
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = crate::removal::normalize(dir.path());
+    let cache_dir = home.join(".cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(cache_dir.join("blob.bin"), vec![1_u8; 4096]).unwrap();
+
+    let mut tree = make_tree_dir(
+        "home",
+        vec![make_tree_dir(
+            ".cache",
+            vec![Node::entry("blob.bin", NodeKind::File, 32 << 20)],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    // 1. DirectApi run_analysis_with_tree: length + truncated JSON -> explicit truncation error.
+    let listener1 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr1 = listener1.local_addr().unwrap();
+    let srv1 = std::thread::spawn(move || {
+        let (mut s, _) = listener1.accept().unwrap();
+        let _ = read_mock_http_request(&mut s);
+        let body = openai_sse_body_with_finish(
+            Some(
+                "{\n  \"summary\": \"Clean\",\n  \"items\": [{\"path\": \"/tmp/x\"",
+            ),
+            "length",
+        );
+        write_mock_http_response(&mut s, "200 OK", "text/event-stream", &body);
+    });
+    let cfg1 = AiConfig {
+        provider: AiCliProvider::Api,
+        api_protocol: ApiProtocol::OpenAi,
+        api_base_url: format!("http://{addr1}/v1"),
+        model: Some("gpt-mock".to_owned()),
+        ..AiConfig::default()
+    };
+    let ctx = AiExecutionContext::default().with_api_key("test-api-key");
+    let err1 = run_analysis_with_tree_for_config_with_context(
+        &cfg1,
+        &home,
+        Path::new("/bin/ruum"),
+        1_700_000_000,
+        Some(&tree),
+        &MockCommandRunner::default(),
+        &ctx,
+    )
+    .unwrap_err();
+    srv1.join().unwrap();
+    assert!(
+        err1.contains("truncated (max_tokens)"),
+        "expected max_tokens truncation error: {err1}"
+    );
+    let summary1 =
+        crate::i18n::format_ai_failure_summary(&err1, crate::i18n::Locale::En);
+    assert!(summary1.contains("truncated (max_tokens)"));
+    assert!(
+        summary1.chars().count() <= crate::i18n::MAX_AI_FAILURE_SUMMARY_CHARS
+    );
+
+    // 2. DirectApi run_analysis_with_tree: length + COMPLETE valid JSON -> must succeed.
+    let cache_str = cache_dir.display().to_string();
+    let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let srv2 = std::thread::spawn(move || {
+        let (mut s, _) = listener2.accept().unwrap();
+        let _ = read_mock_http_request(&mut s);
+        let valid = serde_json::json!({
+            "summary": "Complete despite max_tokens",
+            "items": [{
+                "path": cache_str,
+                "mode": "trash",
+                "reason": "cache"
+            }]
+        })
+        .to_string();
+        let body = openai_sse_body_with_finish(Some(&valid), "length");
+        write_mock_http_response(&mut s, "200 OK", "text/event-stream", &body);
+    });
+    let cfg2 = AiConfig {
+        provider: AiCliProvider::Api,
+        api_protocol: ApiProtocol::OpenAi,
+        api_base_url: format!("http://{addr2}/v1"),
+        model: Some("gpt-mock".to_owned()),
+        ..AiConfig::default()
+    };
+    let ok2 = run_analysis_with_tree_for_config_with_context(
+        &cfg2,
+        &home,
+        Path::new("/bin/ruum"),
+        1_700_000_000,
+        Some(&tree),
+        &MockCommandRunner::default(),
+        &ctx,
+    )
+    .expect("complete valid JSON with finish_reason=length must not fail");
+    srv2.join().unwrap();
+    assert_eq!(ok2.items.len(), 1);
+
+    // 3. DirectApi run_tree_analysis (Anthropic stop_reason = max_tokens) + truncated JSON.
+    let listener3 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr3 = listener3.local_addr().unwrap();
+    let srv3 = std::thread::spawn(move || {
+        let (mut s, _) = listener3.accept().unwrap();
+        let _ = read_mock_http_request(&mut s);
+        let body = anthropic_sse_body_with_stop(
+            "{\n  \"summary\": \"Remote\",\n  \"items\": [{\"path\": \"/home/.cache\"",
+            "max_tokens",
+        );
+        write_mock_http_response(&mut s, "200 OK", "text/event-stream", &body);
+    });
+    let cfg3 = AiConfig {
+        provider: AiCliProvider::Api,
+        api_protocol: ApiProtocol::Anthropic,
+        api_base_url: format!("http://{addr3}/anthropic/v1"),
+        model: Some("claude-mock".to_owned()),
+        ..AiConfig::default()
+    };
+    let err3 = run_tree_analysis_for_config_with_context(
+        &cfg3,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        1_700_000_000,
+        &MockCommandRunner::default(),
+        &ctx,
+    )
+    .unwrap_err();
+    srv3.join().unwrap();
+    assert!(
+        err3.contains("truncated (max_tokens)"),
+        "expected Anthropic max_tokens truncation error in run_tree_analysis: {err3}"
+    );
+}
+
+#[test]
+fn ruum_cloud_max_tokens_reports_truncation_in_both_local_and_tree_analysis() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("a.o"), b"12345").unwrap();
+
+    let mut tree = make_tree_dir(
+        "home",
+        vec![make_tree_dir(
+            "target",
+            vec![Node::entry("a.o", NodeKind::File, 16 << 20)],
+        )],
+    );
+    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut tree);
+
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 900;
+    let ent_ok = serde_json::json!({
+        "code": "OK",
+        "message": "success",
+        "data": {
+            "subjectId": "sub_test",
+            "deviceId": "dev_test",
+            "isPaid": true,
+            "source": "alipay",
+            "decision": "ALLOW",
+            "trialRemaining": 0,
+            "validUntilSecs": exp + 86400,
+            "fupZone": "green",
+            "syncedAtSecs": exp - 10
+        },
+        "traceId": "tr-ent-mt"
+    })
+    .to_string();
+    let models_ok = serde_json::json!({
+        "object": "list",
+        "traceId": "tr-mod-mt",
+        "data": [{
+            "id": "ruum-pro",
+            "display_name": "Ruum Pro",
+            "tier": "paid",
+            "available": true
+        }]
+    })
+    .to_string();
+    let chat_truncated = serde_json::json!({
+        "id": "chatcmpl-mt-1",
+        "object": "chat.completion",
+        "model": "ruum-pro",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "{\n  \"summary\": \"Cut off\",\n  \"items\": [{\"path\": \"/home/target\""
+            },
+            "finish_reason": "length"
+        }]
+    })
+    .to_string();
+    let chat_complete_at_length = serde_json::json!({
+        "id": "chatcmpl-mt-2",
+        "object": "chat.completion",
+        "model": "ruum-pro",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "{\"summary\":\"Complete\",\"items\":[{\"path\":\"/home/target\",\"mode\":\"permanent\",\"reason\":\"build\"}]}"
+            },
+            "finish_reason": "length"
+        }]
+    })
+    .to_string();
+
+    let cfg = AiConfig {
+        setup_completed: true,
+        provider: AiCliProvider::RuumCloud,
+        ..AiConfig::default()
+    };
+
+    // 1. RuumCloud run_analysis_with_tree truncated.
+    let mut srv1 = spawn_cloud_stub(vec![
+        (200, vec![], ent_ok.clone()),
+        (200, vec![], models_ok.clone()),
+        (200, vec![], chat_truncated.clone()),
+    ]);
+    let (ctx1, _db1) = seed_registered_cloud_ctx(temp.path(), &srv1.base_url);
+    let err1 = run_analysis_with_tree_for_config_with_context(
+        &cfg,
+        temp.path(),
+        Path::new("/bin/ruum"),
+        1_700_005_000,
+        Some(&tree),
+        &MockCommandRunner::default(),
+        &ctx1,
+    )
+    .unwrap_err();
+    srv1.stop();
+    assert!(
+        err1.contains("truncated (max_tokens)"),
+        "RuumCloud run_analysis_with_tree must report max_tokens truncation: {err1}"
+    );
+
+    // 2. RuumCloud run_tree_analysis truncated.
+    let temp2 = tempfile::tempdir().unwrap();
+    let mut srv2 = spawn_cloud_stub(vec![
+        (200, vec![], ent_ok.clone()),
+        (200, vec![], models_ok.clone()),
+        (200, vec![], chat_truncated),
+    ]);
+    let (ctx2, _db2) = seed_registered_cloud_ctx(temp2.path(), &srv2.base_url);
+    let err2 = run_tree_analysis_for_config_with_context(
+        &cfg,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        1_700_005_000,
+        &MockCommandRunner::default(),
+        &ctx2,
+    )
+    .unwrap_err();
+    srv2.stop();
+    assert!(
+        err2.contains("truncated (max_tokens)"),
+        "RuumCloud run_tree_analysis must report max_tokens truncation: {err2}"
+    );
+
+    // 3. RuumCloud run_tree_analysis complete valid JSON with finish_reason=length succeeds.
+    let temp3 = tempfile::tempdir().unwrap();
+    let mut srv3 = spawn_cloud_stub(vec![
+        (200, vec![], ent_ok),
+        (200, vec![], models_ok),
+        (200, vec![], chat_complete_at_length),
+    ]);
+    let (ctx3, _db3) = seed_registered_cloud_ctx(temp3.path(), &srv3.base_url);
+    let ok3 = run_tree_analysis_for_config_with_context(
+        &cfg,
+        Path::new("/home"),
+        Some(Path::new("/home")),
+        &tree,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+        1_700_005_000,
+        &MockCommandRunner::default(),
+        &ctx3,
+    )
+    .expect("complete valid JSON with finish_reason=length must succeed");
+    srv3.stop();
+    assert_eq!(ok3.items.len(), 1);
 }

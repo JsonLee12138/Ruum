@@ -7,6 +7,7 @@ pub mod cancel;
 pub mod cloud_llm;
 pub mod model;
 
+pub use adk_core::FinishReason;
 pub use agent::{
     AdkAgentRequest, AdkAgentResponse, AdkDirectClient, AdkToolDef,
     AdkToolExecutor, strip_thinking_from_text,

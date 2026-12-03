@@ -18,8 +18,8 @@ use crate::ai::prompt::{
     collect_tree_candidates_for_os,
 };
 use crate::ai::proposal::{
-    parse_and_validate_proposal_with_tree,
-    validate_proposal_against_tree_with_locale,
+    parse_and_validate_proposal_with_tree_detailed,
+    validate_proposal_against_tree_with_locale_detailed,
 };
 use crate::ai::{
     AI_CANCELLED_SENTINEL, AiBackendKind, AiExecutionAdapter,
@@ -1397,7 +1397,7 @@ fn cli_run_analysis_with_tree(
     } else {
         &output.stdout
     };
-    parse_and_validate_proposal_with_tree(
+    parse_and_validate_proposal_with_tree_detailed(
         raw,
         home_dir,
         user_home,
@@ -1407,6 +1407,15 @@ fn cli_run_analysis_with_tree(
         now_secs,
         crate::removal::is_trash_target,
     )
+    .map_err(|err| {
+        err.report_and_into_message(
+            config.provider.id(),
+            None,
+            config.model.as_deref().unwrap_or("(default)"),
+            None,
+            0,
+        )
+    })
 }
 
 #[allow(
@@ -1497,9 +1506,18 @@ fn cli_run_tree_analysis(
     } else {
         &output.stdout
     };
-    validate_proposal_against_tree_with_locale(
+    validate_proposal_against_tree_with_locale_detailed(
         raw, root_path, home_path, tree, docker, target_os, locale, now_secs,
     )
+    .map_err(|err| {
+        err.report_and_into_message(
+            config.provider.id(),
+            None,
+            config.model.as_deref().unwrap_or("(default)"),
+            None,
+            0,
+        )
+    })
 }
 
 /// Adapter routing `agy`, `pi`, `codex`, and `custom` through external CLIs.

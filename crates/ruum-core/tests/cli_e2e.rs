@@ -2848,7 +2848,7 @@ fn config_ai_api_flags_redact_secret_and_preserve_lazy_keychain() {
 }
 
 #[test]
-fn analyze_direct_api_uses_env_key_without_keychain_and_runs_local_mcp() {
+fn analyze_direct_api_uses_env_key_without_keychain_and_runs_snapshot_only() {
     let sb = Sandbox::new();
     let canonical_home =
         dunce::canonicalize(&sb.home).unwrap_or_else(|_| sb.home.clone());
@@ -2858,115 +2858,89 @@ fn analyze_direct_api_uses_env_key_without_keychain_and_runs_local_mcp() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let scan_root_str = canonical_home.display().to_string();
     let cache_str = cache_dir.display().to_string();
 
     let server = thread::spawn(move || {
-        for turn in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut buf = Vec::new();
-            let mut chunk = [0_u8; 4096];
-            let header_end = loop {
-                let n = stream.read(&mut chunk).unwrap();
-                assert!(n > 0);
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
-                {
-                    break pos;
-                }
-            };
-            let headers = String::from_utf8_lossy(&buf[..header_end]);
-            let content_len: usize = headers
-                .lines()
-                .find_map(|line| {
-                    let (k, v) = line.split_once(':')?;
-                    k.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| v.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            while buf.len() < header_end + 4 + content_len {
-                let n = stream.read(&mut chunk).unwrap();
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..n]);
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
             }
-            let body = if turn == 0 {
-                let call_args = json!({ "root": scan_root_str }).to_string();
-                let chunk1 = json!({
-                    "id": "e2e-1",
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-e2e",
-                    "choices": [{
-                        "index": 0,
-                        "delta": {
-                            "role": "assistant",
-                            "tool_calls": [{
-                                "index": 0,
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {
-                                    "name": "find_reclaimable",
-                                    "arguments": call_args
-                                }
-                            }]
-                        },
-                        "finish_reason": null
-                    }]
-                });
-                let chunk2 = json!({
-                    "id": "e2e-1",
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-e2e",
-                    "choices": [{
-                        "index": 0,
-                        "delta": {},
-                        "finish_reason": "tool_calls"
-                    }]
-                });
-                format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
-            } else {
-                let proposal = json!({
-                    "summary": "E2E cache cleanup",
-                    "items": [{
-                        "path": cache_str,
-                        "mode": "trash",
-                        "reason": "e2e cache"
-                    }]
-                })
-                .to_string();
-                let chunk1 = json!({
-                    "id": "e2e-2",
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-e2e",
-                    "choices": [{
-                        "index": 0,
-                        "delta": { "role": "assistant", "content": proposal },
-                        "finish_reason": null
-                    }]
-                });
-                let chunk2 = json!({
-                    "id": "e2e-2",
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-e2e",
-                    "choices": [{
-                        "index": 0,
-                        "delta": {},
-                        "finish_reason": "stop"
-                    }]
-                });
-                format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
-            };
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(resp.as_bytes()).unwrap();
-            stream.flush().unwrap();
+        };
+        let headers = String::from_utf8_lossy(&buf[..header_end]);
+        let content_len: usize = headers
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + 4 + content_len {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
         }
+        let req_body = String::from_utf8_lossy(&buf[header_end + 4..]);
+        let req_json: Value = serde_json::from_str(&req_body).unwrap();
+        assert!(
+            req_json
+                .get("tools")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty),
+            "DirectApi with pre-scanned tree must attach 0 tools: {req_body}"
+        );
+        assert!(
+            req_body.contains("Snapshot-only mode (0 tools)"),
+            "DirectApi with pre-scanned tree must use SnapshotOnly prompt: {req_body}"
+        );
+        let proposal = json!({
+            "summary": "E2E cache cleanup",
+            "items": [{
+                "path": cache_str,
+                "mode": "trash",
+                "reason": "e2e cache"
+            }]
+        })
+        .to_string();
+        let chunk1 = json!({
+            "id": "e2e-1",
+            "object": "chat.completion.chunk",
+            "model": "gpt-e2e",
+            "choices": [{
+                "index": 0,
+                "delta": { "role": "assistant", "content": proposal },
+                "finish_reason": null
+            }]
+        });
+        let chunk2 = json!({
+            "id": "e2e-1",
+            "object": "chat.completion.chunk",
+            "model": "gpt-e2e",
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+            }]
+        });
+        let body =
+            format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n");
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+        stream.flush().unwrap();
     });
 
     let cfg_set = sb.run(&[

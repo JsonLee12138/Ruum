@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     apparent_size INTEGER NOT NULL DEFAULT 0,
     include_hidden INTEGER NOT NULL DEFAULT 1,
     follow_system_appearance INTEGER NOT NULL DEFAULT 1,
+    theme_mode TEXT NOT NULL DEFAULT 'system',
     ssh_session_duration_minutes INTEGER NOT NULL DEFAULT 15,
     close_to_background INTEGER NOT NULL DEFAULT 1,
     launch_at_login INTEGER NOT NULL DEFAULT 0,
@@ -175,6 +176,44 @@ CREATE TABLE IF NOT EXISTS update_settings (
 );
 ";
 
+/// UI theme mode preference persisted in `app_settings`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    /// All selectable modes in display order.
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// Canonical `SQLite` / CLI string key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Parse a persisted or CLI theme mode string.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "system" | "auto" => Some(Self::System),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+}
+
 /// Application-wide user preferences persisted in `app_settings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -184,6 +223,7 @@ pub struct AppSettings {
     pub apparent_size: bool,
     pub include_hidden: bool,
     pub follow_system_appearance: bool,
+    pub theme_mode: ThemeMode,
     pub ssh_session_duration_minutes: u64,
     pub close_to_background: bool,
     pub launch_at_login: bool,
@@ -199,6 +239,7 @@ impl Default for AppSettings {
             apparent_size: false,
             include_hidden: true,
             follow_system_appearance: true,
+            theme_mode: ThemeMode::System,
             ssh_session_duration_minutes: DEFAULT_SSH_SESSION_DURATION_MINUTES,
             close_to_background: true,
             launch_at_login: false,
@@ -213,6 +254,14 @@ impl AppSettings {
     #[must_use]
     pub fn normalized(&self) -> Self {
         let preset = self.power_preset.trim();
+        let (theme_mode, follow_system_appearance) = match self.theme_mode {
+            ThemeMode::Light => (ThemeMode::Light, false),
+            ThemeMode::Dark => (ThemeMode::Dark, false),
+            ThemeMode::System if !self.follow_system_appearance => {
+                (ThemeMode::Dark, false)
+            }
+            ThemeMode::System => (ThemeMode::System, true),
+        };
         Self {
             power_preset: if preset.is_empty() {
                 DEFAULT_POWER_PRESET.to_owned()
@@ -222,7 +271,8 @@ impl AppSettings {
             default_depth: self.default_depth.clamp(MIN_DEPTH, MAX_DEPTH),
             apparent_size: self.apparent_size,
             include_hidden: self.include_hidden,
-            follow_system_appearance: self.follow_system_appearance,
+            follow_system_appearance,
+            theme_mode,
             ssh_session_duration_minutes: self
                 .ssh_session_duration_minutes
                 .max(MIN_SSH_SESSION_DURATION_MINUTES),
@@ -1268,6 +1318,19 @@ fn migrate_app_settings_background_columns(
             )?;
         }
     }
+    if !existing.contains("theme_mode") {
+        conn.execute(
+            "ALTER TABLE app_settings ADD COLUMN theme_mode TEXT NOT NULL \
+             DEFAULT 'system'",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE app_settings
+             SET theme_mode = 'dark'
+             WHERE follow_system_appearance = 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -1453,7 +1516,7 @@ impl StorageDb {
         let row = self.with_conn_retry(|conn| {
             conn.query_row(
                 "SELECT power_preset, default_depth, apparent_size, \
-                 include_hidden, follow_system_appearance, \
+                 include_hidden, follow_system_appearance, theme_mode, \
                  ssh_session_duration_minutes, close_to_background, \
                  launch_at_login, tray_show_disk_space, updated_at_secs \
                  FROM app_settings WHERE id = 1",
@@ -1464,18 +1527,27 @@ impl StorageDb {
                     let apparent_size: i64 = row.get(2)?;
                     let include_hidden: i64 = row.get(3)?;
                     let follow_system_appearance: i64 = row.get(4)?;
-                    let ssh_duration: i64 = row.get(5)?;
-                    let close_to_background: i64 = row.get(6)?;
-                    let launch_at_login: i64 = row.get(7)?;
-                    let tray_show_disk_space: i64 = row.get(8)?;
-                    let updated_at_secs: i64 = row.get(9)?;
+                    let theme_mode_raw: String = row.get(5)?;
+                    let ssh_duration: i64 = row.get(6)?;
+                    let close_to_background: i64 = row.get(7)?;
+                    let launch_at_login: i64 = row.get(8)?;
+                    let tray_show_disk_space: i64 = row.get(9)?;
+                    let updated_at_secs: i64 = row.get(10)?;
+                    let follow = follow_system_appearance != 0;
+                    let theme_mode = ThemeMode::parse(&theme_mode_raw)
+                        .unwrap_or(if follow {
+                            ThemeMode::System
+                        } else {
+                            ThemeMode::Dark
+                        });
                     Ok(AppSettings {
                         power_preset,
                         default_depth: u32::try_from(default_depth)
                             .unwrap_or(DEFAULT_DEPTH),
                         apparent_size: apparent_size != 0,
                         include_hidden: include_hidden != 0,
-                        follow_system_appearance: follow_system_appearance != 0,
+                        follow_system_appearance: follow,
+                        theme_mode,
                         ssh_session_duration_minutes: sqlite_i64_to_u64(
                             ssh_duration,
                         ),
@@ -1498,16 +1570,17 @@ impl StorageDb {
             conn.execute(
                 "INSERT INTO app_settings (
                     id, power_preset, default_depth, apparent_size,
-                    include_hidden, follow_system_appearance,
+                    include_hidden, follow_system_appearance, theme_mode,
                     ssh_session_duration_minutes, close_to_background,
                     launch_at_login, tray_show_disk_space, updated_at_secs
-                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(id) DO UPDATE SET
                     power_preset = excluded.power_preset,
                     default_depth = excluded.default_depth,
                     apparent_size = excluded.apparent_size,
                     include_hidden = excluded.include_hidden,
                     follow_system_appearance = excluded.follow_system_appearance,
+                    theme_mode = excluded.theme_mode,
                     ssh_session_duration_minutes =
                         excluded.ssh_session_duration_minutes,
                     close_to_background = excluded.close_to_background,
@@ -1520,6 +1593,7 @@ impl StorageDb {
                     i64::from(norm.apparent_size),
                     i64::from(norm.include_hidden),
                     i64::from(norm.follow_system_appearance),
+                    norm.theme_mode.as_str(),
                     u64_to_sqlite_i64(norm.ssh_session_duration_minutes),
                     i64::from(norm.close_to_background),
                     i64::from(norm.launch_at_login),
@@ -2836,6 +2910,7 @@ mod tests {
         assert!(!defaults.apparent_size);
         assert!(defaults.include_hidden);
         assert!(defaults.follow_system_appearance);
+        assert_eq!(defaults.theme_mode, ThemeMode::System);
         assert_eq!(defaults.ssh_session_duration_minutes, 15);
         assert!(defaults.close_to_background);
         assert!(!defaults.launch_at_login);
@@ -2848,6 +2923,7 @@ mod tests {
             apparent_size: true,
             include_hidden: false,
             follow_system_appearance: false,
+            theme_mode: ThemeMode::Light,
             ssh_session_duration_minutes: 0,
             close_to_background: false,
             launch_at_login: true,
@@ -2865,6 +2941,7 @@ mod tests {
                 apparent_size: true,
                 include_hidden: false,
                 follow_system_appearance: false,
+                theme_mode: ThemeMode::Light,
                 ssh_session_duration_minutes: 1,
                 close_to_background: false,
                 launch_at_login: true,
@@ -2876,6 +2953,7 @@ mod tests {
         let custom2 = AppSettings {
             power_preset: "aggressive".to_owned(),
             default_depth: 0,
+            theme_mode: ThemeMode::Dark,
             ssh_session_duration_minutes: 30,
             updated_at_secs: 1_700_000_020,
             ..loaded
@@ -2884,6 +2962,8 @@ mod tests {
         let loaded2 = db.load_app_settings().unwrap();
         assert_eq!(loaded2.power_preset, "aggressive");
         assert_eq!(loaded2.default_depth, 1);
+        assert_eq!(loaded2.theme_mode, ThemeMode::Dark);
+        assert!(!loaded2.follow_system_appearance);
         assert_eq!(loaded2.ssh_session_duration_minutes, 30);
     }
 
@@ -3766,6 +3846,7 @@ mod tests {
             apparent_size: true,
             include_hidden: false,
             follow_system_appearance: false,
+            theme_mode: ThemeMode::Dark,
             ssh_session_duration_minutes: 20,
             updated_at_secs: 1_700_000_555,
             ..AppSettings::default()
@@ -4142,6 +4223,7 @@ mod tests {
         assert!(migrated.apparent_size);
         assert!(!migrated.include_hidden);
         assert!(!migrated.follow_system_appearance);
+        assert_eq!(migrated.theme_mode, ThemeMode::Dark);
         assert_eq!(migrated.ssh_session_duration_minutes, 25);
         assert!(migrated.close_to_background);
         assert!(!migrated.launch_at_login);
@@ -4149,6 +4231,7 @@ mod tests {
         assert_eq!(migrated.updated_at_secs, 1_700_000_123);
 
         let updated = AppSettings {
+            theme_mode: ThemeMode::Light,
             close_to_background: false,
             launch_at_login: true,
             tray_show_disk_space: true,
@@ -4157,6 +4240,8 @@ mod tests {
         };
         db.save_app_settings(&updated).unwrap();
         let reloaded = db.load_app_settings().unwrap();
+        assert_eq!(reloaded.theme_mode, ThemeMode::Light);
+        assert!(!reloaded.follow_system_appearance);
         assert!(!reloaded.close_to_background);
         assert!(reloaded.launch_at_login);
         assert!(reloaded.tray_show_disk_space);

@@ -56,7 +56,7 @@ use ruum_core::space::{SpaceInfo, device_for, space_info, volume_root_for};
 use ruum_core::ssh_session::SshSession;
 use ruum_core::storage::{
     AiConfig, AppSettings, AuthMode, CloudState, SshProfile, StorageDb,
-    UpdateChannel, UpdateSettings, WebhookConfig, WebhookEndpoint,
+    ThemeMode, UpdateChannel, UpdateSettings, WebhookConfig, WebhookEndpoint,
 };
 use ruum_core::terminal_launcher::{TerminalEnv, TerminalFactory};
 #[cfg(test)]
@@ -1514,6 +1514,7 @@ pub struct WatchdogSettingsDraft {
     pub apparent_size: bool,
     pub include_hidden: bool,
     pub follow_system_appearance: bool,
+    pub theme_mode: ThemeMode,
     pub close_to_background: bool,
     pub launch_at_login: bool,
     pub tray_show_disk_space: bool,
@@ -1540,6 +1541,7 @@ impl WatchdogSettingsDraft {
             apparent_size: app.apparent_size,
             include_hidden: app.include_hidden,
             follow_system_appearance: app.follow_system_appearance,
+            theme_mode: app.theme_mode,
             close_to_background: app.close_to_background,
             launch_at_login: app.launch_at_login,
             tray_show_disk_space: app.tray_show_disk_space,
@@ -1707,6 +1709,11 @@ pub struct Ruum {
 
     pub find: String,
     pub find_open: bool,
+    pub find_input: Option<Entity<InputState>>,
+    find_input_locale: Option<crate::i18n::Locale>,
+    pub find_escape_cancelled_composition: bool,
+    pub find_enter_during_composition: bool,
+    find_debounce_pending: bool,
     /// What the find text matches in the directory on screen, recomputed
     /// on every keystroke. While typing it only dims what does not match.
     pub matches: Option<Arc<Matches>>,
@@ -2308,6 +2315,11 @@ impl Ruum {
             notice: None,
             find: String::new(),
             find_open: false,
+            find_input: None,
+            find_input_locale: None,
+            find_escape_cancelled_composition: false,
+            find_enter_during_composition: false,
+            find_debounce_pending: false,
             matches: None,
             filter_applied: false,
             filter_epoch: 0,
@@ -3015,9 +3027,197 @@ impl Ruum {
         }
     }
 
+    /// Lazily create and synchronize the Explore inline filter input.
+    ///
+    /// Guards both `Change` and `PressEnter` against active IME composition
+    /// (`marked_text_range().is_some()`, equivalent to `isComposing`) so CJK
+    /// preedit keystrokes never filter prematurely or close the box.
+    pub fn prepare_find_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let locale = self.locale;
+        let expected_placeholder =
+            crate::i18n::explore::scanning::find_placeholder(locale);
+        let input = if let Some(existing) = self.find_input.clone() {
+            existing
+        } else {
+            let created = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(expected_placeholder)
+            });
+            cx.subscribe_in(
+                &created,
+                window,
+                |this, input, event, window, cx| {
+                    use gpui_kit::EntityInputHandler as _;
+
+                    let is_composing = input.update(cx, |state, cx| {
+                        state.marked_text_range(window, cx).is_some()
+                    });
+                    match event {
+                        InputEvent::Change => {
+                            if is_composing {
+                                return;
+                            }
+                            let next = input.read(cx).value().to_string();
+                            if this.find != next {
+                                let was_empty = this.find.is_empty();
+                                let was_applied = this.filter_applied;
+                                this.find = next;
+                                this.filter_applied = false;
+                                this.schedule_refresh_matches(cx);
+                                if was_empty
+                                    || this.find.trim().is_empty()
+                                    || was_applied
+                                {
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        InputEvent::PressEnter { .. } => {
+                            if is_composing
+                                || std::mem::take(
+                                    &mut this.find_enter_during_composition,
+                                )
+                            {
+                                return;
+                            }
+                            this.apply_filter(cx);
+                            this.focus_request = Some(FocusTarget::Root);
+                            this.apply_focus(window, cx);
+                        }
+                        InputEvent::Focus => {
+                            if !this.find_open {
+                                this.find_open = true;
+                                cx.notify();
+                            }
+                        }
+                        InputEvent::Blur => {
+                            cx.notify();
+                        }
+                    }
+                },
+            )
+            .detach();
+            let weak_ruum = cx.entity().downgrade();
+            let owner_window = window.window_handle();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() != owner_window {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if !matches!(key, "escape" | "enter") {
+                    return;
+                }
+                let mut stop = false;
+                let _ = weak_ruum.update(cx, |this, cx| {
+                    let composing = this.is_find_composing(window, cx);
+                    if key == "escape" {
+                        this.find_escape_cancelled_composition = composing;
+                    } else if key == "enter" {
+                        this.find_enter_during_composition = composing;
+                        if composing {
+                            // Prevent single-line `Enter` action and simulated
+                            // IME `"\n"` dispatch while CJK IME composition is
+                            // active.
+                            stop = true;
+                        }
+                    }
+                });
+                if stop {
+                    cx.stop_propagation();
+                }
+            })
+            .detach();
+            self.find_input = Some(created.clone());
+            created
+        };
+        if self.find_input_locale != Some(locale) {
+            input.update(cx, |state, cx| {
+                state.set_placeholder(expected_placeholder, window, cx);
+            });
+            self.find_input_locale = Some(locale);
+        }
+        let is_composing = self.is_find_composing(window, cx);
+        if !is_composing && input.read(cx).value().as_ref() != self.find {
+            let target = self.find.clone();
+            input.update(cx, |state, cx| {
+                state.set_value(target, window, cx);
+            });
+        }
+    }
+
+    /// Whether the Explore inline filter input currently has an active IME
+    /// composition (marked text range).
+    pub fn is_find_composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        use gpui_kit::EntityInputHandler as _;
+
+        self.find_input.as_ref().is_some_and(|input| {
+            input.update(cx, |state, cx| {
+                state.marked_text_range(window, cx).is_some()
+            })
+        })
+    }
+
+    /// Move keyboard focus into `find_input` without double-triggering
+    /// `BlinkCursor` (`window.focus` fires `on_focus` once instead of toggling
+    /// cursor visibility off via `InputState::focus`).
+    pub fn focus_find_input(
+        &mut self,
+        select_all: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.prepare_find_input(window, cx);
+        if let Some(input) = self.find_input.clone() {
+            let handle = input.read(cx).focus_handle(cx);
+            if !handle.is_focused(window) {
+                window.focus(&handle, cx);
+            }
+            if select_all && !input.read(cx).value().is_empty() {
+                input.update(cx, |state, cx| state.select_all(window, cx));
+            }
+        }
+    }
+
+    /// Whether the Explore inline name-filter input currently owns focus.
+    #[must_use]
+    pub fn is_find_focused(&self, window: &Window, cx: &App) -> bool {
+        self.find_input.as_ref().is_some_and(|input| {
+            input.read(cx).focus_handle(cx).is_focused(window)
+        })
+    }
+
+    /// Open the Explore inline filter box and immediately move focus into it.
+    pub fn open_find_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.find_open = true;
+        self.focus_find_input(true, window, cx);
+        cx.notify();
+    }
+
+    /// Clear the Explore inline filter query and return focus to the treemap.
+    pub fn clear_find_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.clear_filter();
+        if let Some(input) = self.find_input.clone() {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// Whether any text input currently owns keyboard focus.
     pub fn is_editing(&self, window: &Window, cx: &App) -> bool {
         let inputs = [
+            &self.find_input,
             &self.picker_path,
             &self.ssh_input_alias,
             &self.ssh_input_host,
@@ -5420,6 +5620,32 @@ impl Ruum {
         }
     }
 
+    /// Switch and persist the UI theme mode (`System` / `Light` / `Dark`)
+    /// immediately without restarting.
+    pub fn set_theme_mode(
+        &mut self,
+        mode: ThemeMode,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.watchdog_draft.theme_mode = mode;
+        self.watchdog_draft.follow_system_appearance =
+            mode == ThemeMode::System;
+        self.app_settings.theme_mode = mode;
+        self.app_settings.follow_system_appearance = mode == ThemeMode::System;
+        self.app_settings.updated_at_secs =
+            u64::try_from(now_seconds()).unwrap_or(0);
+        if self.db_path.is_some()
+            && let Ok(db) = self.open_db()
+        {
+            let _ = db.save_app_settings(&self.app_settings);
+        }
+        crate::appearance::apply_theme_mode(mode, window.appearance(), cx);
+        crate::sync_runtime_app_settings(&self.app_settings, cx);
+        crate::refresh_tray_status(cx);
+        cx.notify();
+    }
+
     /// Save all Settings sections (General, Watchdog, Webhook, AI) to `ruum.db`,
     /// echo normalized values, update runtime cache, and sync OS service.
     pub fn save_watchdog_settings(
@@ -5531,15 +5757,22 @@ impl Ruum {
                 )
             };
 
+        let theme_mode = if self.watchdog_draft.theme_mode == ThemeMode::System
+            && !self.watchdog_draft.follow_system_appearance
+        {
+            ThemeMode::Dark
+        } else {
+            self.watchdog_draft.theme_mode
+        };
+
         let next_app = AppSettings {
             power_preset: self.watchdog_draft.power_preset.key().to_owned(),
             default_depth: u32::try_from(default_depth_raw)
                 .unwrap_or(ruum_core::storage::MAX_DEPTH),
             apparent_size: self.watchdog_draft.apparent_size,
             include_hidden: self.watchdog_draft.include_hidden,
-            follow_system_appearance: self
-                .watchdog_draft
-                .follow_system_appearance,
+            follow_system_appearance: theme_mode == ThemeMode::System,
+            theme_mode,
             ssh_session_duration_minutes: ssh_duration_mins,
             close_to_background: self.watchdog_draft.close_to_background,
             launch_at_login: self.watchdog_draft.launch_at_login,
@@ -5664,6 +5897,11 @@ impl Ruum {
 
         let reset_poll = threshold_changed
             || prev_cfg.poll_interval_secs != next_cfg.poll_interval_secs;
+        crate::appearance::apply_theme_mode(
+            next_app.theme_mode,
+            window.appearance(),
+            cx,
+        );
         crate::sync_runtime_app_settings(&next_app, cx);
         crate::notify_watchdog_config_saved(&next_cfg, reset_poll, cx);
 
@@ -7105,12 +7343,20 @@ impl Ruum {
             .map(|h| (h, None, self.watchdog_home_space))
     }
 
+    /// Whether a local AI cleanup analysis is currently in flight in either
+    /// this window or the shared [`AppRuntime`] (e.g. triggered from tray or
+    /// background watchdog).
+    #[must_use]
+    pub fn is_local_ai_analyzing(&self, cx: &App) -> bool {
+        self.watchdog_analyzing || crate::is_local_ai_job_active(cx)
+    }
+
     /// Trigger manual AI analysis off the UI thread and open confirmation modal.
     ///
     /// Re-triggering while a local analysis is active supersedes and cancels
     /// the prior in-flight request (Option B event-keyed auto-cancel).
     pub fn run_ai_analysis_now(&mut self, cx: &mut Context<'_, Self>) {
-        if self.watchdog_analyzing {
+        if self.is_local_ai_analyzing(cx) {
             return;
         }
         if !self.ai_config.setup_completed {
@@ -7215,6 +7461,8 @@ impl Ruum {
                 (cached_docker, None)
             };
             let resolved_tree = if let Some(tree) = existing_tree {
+                ai_ctx.report_stage(ruum_core::AiProgressStage::Connecting);
+                stage_signal.notify();
                 Some(tree)
             } else if allow_fallback_scan
                 && let Some(coord) = local_coord.as_ref()
@@ -8111,6 +8359,7 @@ impl Ruum {
         self.matches = None;
         self.filter_applied = false;
         self.finding = false;
+        self.find_debounce_pending = false;
         self.apply_pending = false;
         self.crumb_menu = None;
         self.awaiting_root = false;
@@ -11047,6 +11296,19 @@ impl Ruum {
         self.screen = Screen::Review;
     }
 
+    /// Open the review screen if anything is marked, or show a reminder notice.
+    pub fn open_review_or_notice(&mut self, cx: &mut Context<'_, Self>) {
+        if self.marks.is_empty() {
+            self.notice = Some((
+                crate::i18n::messages::mark_something_first(self.locale).into(),
+                Status::Warning,
+            ));
+        } else {
+            self.open_review();
+        }
+        cx.notify();
+    }
+
     /// The plan the review screen shows and the removal runs.
     pub fn plan(&self) -> Plan {
         if self.remote.is_some() {
@@ -11453,6 +11715,9 @@ impl Ruum {
     ) {
         match self.focus_request.take() {
             Some(FocusTarget::Root) => window.focus(&self.focus, cx),
+            Some(FocusTarget::FindInput) => {
+                self.focus_find_input(true, window, cx);
+            }
             Some(FocusTarget::Dialog) => window.focus(&self.confirm_focus, cx),
             Some(FocusTarget::RemoteConnectDialog) => {
                 window.focus(&self.remote_connect_focus, cx);
@@ -12393,7 +12658,35 @@ impl Ruum {
     /// Off the UI thread: a whole disk is millions of names, a few hundred
     /// milliseconds to search, and typing must not wait for it. Each
     /// keystroke supersedes the search before it.
+    /// Debounce tree filtering while typing (120 ms) so rapid keystrokes only
+    /// run a single background tree walk, matching Zed/VSCode search bars.
+    pub fn schedule_refresh_matches(&mut self, cx: &Context<'_, Self>) {
+        if cfg!(test) || self.find.trim().is_empty() {
+            self.find_debounce_pending = false;
+            self.refresh_matches(cx);
+            return;
+        }
+        self.find_epoch += 1;
+        let epoch = self.find_epoch;
+        self.find_debounce_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_epoch != epoch {
+                    return;
+                }
+                this.find_debounce_pending = false;
+                this.refresh_matches(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn refresh_matches(&mut self, cx: &Context<'_, Self>) {
+        self.find_debounce_pending = false;
         self.find_epoch += 1;
         let epoch = self.find_epoch;
         let needle = self.find.clone();
@@ -12434,6 +12727,13 @@ impl Ruum {
     /// selected so Space marks it.
     pub fn apply_filter(&mut self, cx: &mut Context<'_, Self>) {
         self.find_open = false;
+        if self.find_debounce_pending {
+            self.find_debounce_pending = false;
+            self.apply_pending = true;
+            self.refresh_matches(cx);
+            cx.notify();
+            return;
+        }
         if self.finding {
             self.apply_pending = true;
             return;
@@ -12477,6 +12777,7 @@ impl Ruum {
     pub fn clear_filter(&mut self) {
         self.find_epoch += 1;
         self.finding = false;
+        self.find_debounce_pending = false;
         self.apply_pending = false;
         self.find.clear();
         self.find_open = false;
@@ -12699,6 +13000,25 @@ impl Ruum {
     }
 
     /// Show the tile a key acts on in Finder (or the file manager), selected.
+    /// Reveal an explicit local `path` in the OS file manager, warning if it
+    /// disappeared from disk.
+    pub fn reveal_path(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
+        if self.remote.is_some() {
+            return;
+        }
+        // GPUI's reveal cannot report failure, so check what it can't.
+        if std::fs::symlink_metadata(path).is_err() {
+            let disp = crate::marks::display_path(path, self.home.as_deref());
+            self.notice = Some((
+                crate::i18n::messages::no_longer_on_disk(&disp, self.locale),
+                Status::Warning,
+            ));
+            cx.notify();
+            return;
+        }
+        cx.reveal_path(path);
+    }
+
     pub fn reveal_target(&mut self, cx: &mut Context<'_, Self>) {
         if self.remote.is_some() {
             return;
@@ -12708,17 +13028,7 @@ impl Ruum {
         let Some(path) = self.path_at(&crumbs) else {
             return;
         };
-        // GPUI's reveal cannot report failure, so check what it can't.
-        if std::fs::symlink_metadata(&path).is_err() {
-            let disp = crate::marks::display_path(&path, self.home.as_deref());
-            self.notice = Some((
-                crate::i18n::messages::no_longer_on_disk(&disp, self.locale),
-                Status::Warning,
-            ));
-            cx.notify();
-            return;
-        }
-        cx.reveal_path(&path);
+        self.reveal_path(&path, cx);
     }
 
     /// Every binding, in reading order of the hint bar, so the keys and the
@@ -12842,32 +13152,17 @@ impl Ruum {
             return;
         }
 
-        // The search field takes the keyboard while it is open. It is a field
-        // of three keys on purpose: no editor state to keep in sync with the
-        // tree, and Escape always means "give the keyboard back".
-        if self.screen == Screen::Explore && self.find_open {
-            match key {
-                "escape" => self.clear_filter(),
-                "enter" => self.apply_filter(cx),
-                "backspace" => {
-                    self.find.pop();
-                    self.refresh_matches(cx);
-                }
-                _ => {
-                    // Some platforms report only `key` for a character and
-                    // leave `key_char` empty; a one-character key is a
-                    // character either way.
-                    let typed = event
-                        .keystroke
-                        .key_char
-                        .as_deref()
-                        .unwrap_or(event.keystroke.key.as_str());
-                    if !control && typed.chars().count() == 1 {
-                        self.find.push_str(typed);
-                        self.refresh_matches(cx);
-                    }
-                }
-            }
+        // `Escape` clears/closes the Explore name filter once any IME
+        // composition has finished; character input, backspace, and Enter
+        // flow through `find_input` (`InputState`) so CJK IME works natively.
+        if self.screen == Screen::Explore
+            && (self.find_open
+                || !self.find.is_empty()
+                || self.matches.is_some())
+            && key == "escape"
+        {
+            self.clear_filter();
+            self.focus_request = Some(FocusTarget::Root);
             cx.notify();
             return;
         }
@@ -12940,6 +13235,7 @@ impl Ruum {
         match key {
             "/" | "s" if !control => {
                 self.find_open = true;
+                self.focus_request = Some(FocusTarget::FindInput);
                 cx.notify();
             }
             "enter" => self.descend(cx),
@@ -12970,20 +13266,7 @@ impl Ruum {
             "space" => self.toggle_mark_selected(cx),
             "x" if !control => self.toggle_mark_selected(cx),
             "tab" => self.cycle_sibling(if shift { -1 } else { 1 }, cx),
-            "c" if !control => {
-                if self.marks.is_empty() {
-                    self.notice = Some((
-                        crate::i18n::messages::mark_something_first(
-                            self.locale,
-                        )
-                        .into(),
-                        Status::Warning,
-                    ));
-                } else {
-                    self.open_review();
-                }
-                cx.notify();
-            }
+            "c" if !control => self.open_review_or_notice(cx),
             "[" => self.adjust_depth(-1, cx),
             "]" => self.adjust_depth(1, cx),
             "-" => {
@@ -13426,6 +13709,8 @@ pub enum Filtered {
 pub enum FocusTarget {
     /// The treemap and screens, which own every key binding.
     Root,
+    /// The Explore inline name-filter input.
+    FindInput,
     /// The permanent-deletion alert dialog.
     Dialog,
     /// The remote SSH connect confirmation dialog.

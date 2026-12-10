@@ -205,6 +205,15 @@ mod tests {
         };
         for locale in ALL_LOCALES {
             assert!(!explore::idle_title(locale).is_empty());
+            assert!(!explore::rescan_tooltip(locale).is_empty());
+            assert!(!explore::filter_tooltip(locale).is_empty());
+            assert!(!explore::toggle_panel_tooltip(true, locale).is_empty());
+            assert!(!explore::toggle_panel_tooltip(false, locale).is_empty());
+            assert!(!explore::reveal_tooltip(locale).is_empty());
+            assert!(!explore::find_apply_button(locale).is_empty());
+            assert!(!explore::find_clear_tooltip(locale).is_empty());
+            assert!(!explore::reset_zoom_tooltip(locale).is_empty());
+            assert!(!explore::close_help_tooltip(locale).is_empty());
             assert!(!explore::panel::selection_eyebrow(locale).is_empty());
             assert!(!explore::help::help_title(locale).is_empty());
             assert_eq!(explore::help::help_rows(locale).len(), 28);
@@ -298,6 +307,10 @@ mod tests {
             assert!(!pages::remote_connect_approve(locale).is_empty());
             assert!(!pages::remote_connect_deny(locale).is_empty());
             assert!(!pages::general_settings_title(locale).is_empty());
+            assert!(!pages::general_theme_mode(locale).is_empty());
+            assert!(!pages::theme_mode_system(locale).is_empty());
+            assert!(!pages::theme_mode_light(locale).is_empty());
+            assert!(!pages::theme_mode_dark(locale).is_empty());
             assert!(!pages::general_close_to_background(locale).is_empty());
             assert!(!pages::general_launch_at_login(locale).is_empty());
             assert!(!pages::general_tray_show_disk_space(locale).is_empty());

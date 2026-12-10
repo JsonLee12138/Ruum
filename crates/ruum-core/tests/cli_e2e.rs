@@ -628,7 +628,16 @@ fn cli_config_full_sqlite_crud_and_zero_keychain_reads() {
     assert_eq!(saved_app["apparent_size"], true);
     assert_eq!(saved_app["include_hidden"], false);
     assert_eq!(saved_app["follow_system_appearance"], false);
+    assert_eq!(saved_app["theme_mode"], "dark");
     assert_eq!(saved_app["ssh_session_duration_minutes"], 30);
+
+    let theme_set =
+        sb.run(&["config", "app", "set", "--theme-mode", "light", "--json"]);
+    assert!(theme_set.status.success(), "{}", stderr_str(&theme_set));
+    let theme_json: Value =
+        serde_json::from_str(&stdout_str(&theme_set)).unwrap();
+    assert_eq!(theme_json["theme_mode"], "light");
+    assert_eq!(theme_json["follow_system_appearance"], false);
 
     // Watchdog config CRUD via WatchdogConfigService (zero keychain).
     let wd_set = sb.run(&[

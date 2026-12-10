@@ -40,7 +40,7 @@ use ruum_core::ssh_session::{
 };
 use ruum_core::storage::{
     AiState, AuthMode, DEFAULT_SSH_PORT, DEFAULT_SSH_SESSION_DURATION_MINUTES,
-    SshProfile, StorageDb, UpdateChannel, WebhookEndpoint,
+    SshProfile, StorageDb, ThemeMode, UpdateChannel, WebhookEndpoint,
 };
 use ruum_core::tree::{Metric, Node};
 use ruum_core::updater::{
@@ -779,6 +779,7 @@ fn cmd_config_app(args: &[OsString]) -> Result<()> {
                     "follow_system_appearance = {}",
                     settings.follow_system_appearance
                 );
+                println!("theme_mode = {}", settings.theme_mode.as_str());
                 println!(
                     "ssh_session_duration_minutes = {}",
                     settings.ssh_session_duration_minutes
@@ -829,8 +830,26 @@ fn cmd_config_app(args: &[OsString]) -> Result<()> {
                     Some("--follow-system-appearance") => {
                         let raw =
                             next_str(&mut iter, "--follow-system-appearance")?;
-                        settings.follow_system_appearance =
+                        let follow =
                             parse_bool(&raw, "--follow-system-appearance")?;
+                        settings.follow_system_appearance = follow;
+                        settings.theme_mode = if follow {
+                            ThemeMode::System
+                        } else {
+                            ThemeMode::Dark
+                        };
+                    }
+                    Some("--theme-mode") => {
+                        let raw = next_str(&mut iter, "--theme-mode")?;
+                        let mode = ThemeMode::parse(&raw).ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "unknown theme mode `{raw}` (expected \
+                                 system|light|dark)"
+                            )
+                        })?;
+                        settings.theme_mode = mode;
+                        settings.follow_system_appearance =
+                            mode == ThemeMode::System;
                     }
                     Some("--ssh-session-duration-minutes") => {
                         let raw = next_str(

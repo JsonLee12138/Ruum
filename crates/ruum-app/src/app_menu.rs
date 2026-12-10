@@ -30,6 +30,8 @@ mod menu_actions {
             ShowAll,
             /// Close the focused window.
             CloseWindow,
+            /// Focus the Explore inline name filter.
+            Find,
             /// Scan the current root again.
             Rescan,
             /// Choose a directory to scan.
@@ -154,6 +156,7 @@ pub fn should_quit_on_all_windows_closed(cx: &App) -> bool {
 
 /// Install the menus, shortcuts and tray-aware quit-on-close rule for `locale`.
 pub fn install_for(locale: Locale, cx: &mut App) {
+    cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     if cx.try_global::<AppLifecycle>().is_none() {
         cx.set_global(AppLifecycle::default());
     }
@@ -161,7 +164,8 @@ pub fn install_for(locale: Locale, cx: &mut App) {
     // Stay resident in the background when the tray icon is active and
     // `close_to_background` is enabled unless an explicit quit was requested
     // or we are in `--confirm-cleanup` mode.
-    cx.on_window_closed(|cx, _| {
+    cx.on_window_closed(|cx, closed_id| {
+        crate::clear_closed_window_handle(closed_id, cx);
         if cx.windows().is_empty() {
             if should_quit_on_all_windows_closed(cx) {
                 request_quit(cx);
@@ -207,6 +211,7 @@ pub fn install_for(locale: Locale, cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-w", CloseWindow, None),
+            KeyBinding::new("ctrl-f", Find, Some("Ruum")),
             KeyBinding::new("ctrl-o", OpenFolder, None),
             KeyBinding::new("ctrl-r", Rescan, None),
             KeyBinding::new("f5", Rescan, None),
@@ -224,6 +229,7 @@ pub fn install_for(locale: Locale, cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-f", Find, Some("Ruum")),
         KeyBinding::new("cmd-r", Rescan, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
         // ⌘R is taken by Rescan, as in a browser; Xcode uses ⌘⇧R-like

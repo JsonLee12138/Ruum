@@ -193,6 +193,16 @@ pub const fn tray_run_ai_analysis(locale: Locale) -> &'static str {
     )
 }
 
+pub const fn tray_run_ai_analysis_running(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "AI Analysis Running\u{2026}",
+        "AI 分析中\u{2026}",
+        "AI 分析中\u{2026}",
+        "AI 분석 중\u{2026}",
+    )
+}
+
 pub const fn tray_review_latest_proposal(locale: Locale) -> &'static str {
     pick(
         locale,

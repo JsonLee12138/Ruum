@@ -26,7 +26,7 @@ use ruum_core::docker_adapter::{
 };
 use ruum_core::removal::RemovalMode;
 use ruum_core::size::human_bytes;
-use ruum_core::storage::AuthMode;
+use ruum_core::storage::{AuthMode, ThemeMode};
 use ruum_core::updater::{Manifest, UpdateCheckResult};
 use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol};
 
@@ -1405,7 +1405,7 @@ pub fn watchdog_page(
                                 )),
                         ),
                 )
-                .when(app.watchdog_analyzing, |col| {
+                .when(app.is_local_ai_analyzing(cx), |col| {
                     let stage = crate::ai_stage_for_key(
                         &crate::AiEventKey::DiskCleanupLocal,
                         cx,
@@ -1696,7 +1696,7 @@ fn general_settings_section(
 
     let is_apparent = app.watchdog_draft.apparent_size;
     let is_hidden = app.watchdog_draft.include_hidden;
-    let is_follow_appearance = app.watchdog_draft.follow_system_appearance;
+    let current_theme_mode = app.watchdog_draft.theme_mode;
     let is_close_to_background = app.watchdog_draft.close_to_background;
     let is_launch_at_login = app.watchdog_draft.launch_at_login;
     let is_tray_show_disk_space = app.watchdog_draft.tray_show_disk_space;
@@ -1704,10 +1704,42 @@ fn general_settings_section(
 
     let entity_apparent = cx.entity().downgrade();
     let entity_hidden = entity_apparent.clone();
-    let entity_appearance = entity_apparent.clone();
     let entity_close_bg = entity_apparent.clone();
     let entity_autostart = entity_apparent.clone();
     let entity_tray_space = entity_apparent.clone();
+
+    let mut theme_buttons = div().flex().flex_row().flex_wrap().gap(space::SM);
+    for mode in ThemeMode::ALL {
+        let is_selected = mode == current_theme_mode;
+        let label = match mode {
+            ThemeMode::System => crate::i18n::pages::theme_mode_system(locale),
+            ThemeMode::Light => crate::i18n::pages::theme_mode_light(locale),
+            ThemeMode::Dark => crate::i18n::pages::theme_mode_dark(locale),
+        };
+        let id = ElementId::Name(
+            format!("setting-theme-mode-{}", mode.as_str()).into(),
+        );
+        let sel_id = format!("setting-theme-mode-{}", mode.as_str());
+        theme_buttons = theme_buttons.child(
+            div().debug_selector(move || sel_id).child(
+                button(
+                    id,
+                    label,
+                    if is_selected {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.set_theme_mode(mode, window, cx);
+                    },
+                )),
+            ),
+        );
+    }
 
     let mut preset_buttons = div().flex().flex_row().flex_wrap().gap(space::SM);
     for preset in PowerEfficiency::ALL {
@@ -1845,37 +1877,18 @@ fn general_settings_section(
                 )
                 .child(
                     div()
-                        .debug_selector(|| "setting-follow-appearance".into())
+                        .flex()
+                        .flex_col()
+                        .gap(space::XS)
+                        .debug_selector(|| "setting-theme-mode".into())
                         .child(
-                            checkbox(
-                                "setting-follow-appearance",
-                                crate::i18n::pages::general_follow_appearance(
+                            div()
+                                .text_color(theme.secondary)
+                                .child(crate::i18n::pages::general_theme_mode(
                                     locale,
-                                ),
-                                if is_follow_appearance {
-                                    CheckboxState::Checked
-                                } else {
-                                    CheckboxState::Unchecked
-                                },
-                                cx,
-                            )
-                            .tab_stop(false)
-                            .on_change(
-                                move |_, _, _, cx| {
-                                    let _ = entity_appearance.update(
-                                        cx,
-                                        |this, cx| {
-                                            this.watchdog_draft
-                                                .follow_system_appearance =
-                                                !this
-                                                    .watchdog_draft
-                                                    .follow_system_appearance;
-                                            cx.notify();
-                                        },
-                                    );
-                                },
-                            ),
-                        ),
+                                )),
+                        )
+                        .child(theme_buttons),
                 )
                 .child(
                     div()

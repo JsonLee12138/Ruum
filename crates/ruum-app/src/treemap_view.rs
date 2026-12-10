@@ -176,9 +176,16 @@ fn mosaic_inner(
         // the three the platform names: buttons 8 and 9 arrive as
         // `MouseButton::Navigate`, and a per-button registration would have
         // to be repeated for each.
-        .on_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-            if interactive { this.on_mouse_down(event, cx); }
-        }))
+        .on_any_mouse_down(cx.listener(
+            move |this, event: &MouseDownEvent, window, cx| {
+                if this.is_editing(window, cx) {
+                    window.focus(&this.focus, cx);
+                }
+                if interactive {
+                    this.on_mouse_down(event, cx);
+                }
+            },
+        ))
         .on_scroll_wheel(cx.listener(
             move |this, event: &ScrollWheelEvent, _, cx| {
                 if interactive { this.on_scroll_wheel(event, cx); }

@@ -7,10 +7,10 @@
 use gpui_kit::base::CheckboxState;
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Div, DragMoveEvent, ElementId,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseDownEvent, ParentElement, Rems, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Window, anchored, deferred, div,
-    pattern_slash, px, relative, svg,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Rems,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window,
+    anchored, deferred, div, pattern_slash, px, relative, svg,
 };
 use gpui_omarchy::{
     ActiveTheme, ButtonVariant, ChoiceItem, IconName, Status, Theme,
@@ -20,7 +20,7 @@ use gpui_omarchy::{
 use ruum_core::classify::Category;
 use ruum_core::insights::{Candidate, Finding, STALE_DAYS};
 use ruum_core::removal::{Plan, RemovalMode, Target};
-use ruum_core::size::human_bytes;
+use ruum_core::size::{human_bytes, human_count};
 use ruum_core::tree::Metric;
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -46,6 +46,15 @@ pub fn root(
 ) -> impl IntoElement {
     if app.volumes_open {
         app.prepare_picker_inputs(window, cx);
+    }
+    if app.screen == Screen::Explore && (app.find_open || !app.find.is_empty())
+    {
+        app.prepare_find_input(window, cx);
+    } else if app.find.is_empty()
+        && let Some(input) = app.find_input.clone()
+        && !input.read(cx).value().is_empty()
+    {
+        input.update(cx, |state, cx| state.set_value("", window, cx));
     }
     if app.screen == Screen::Remote {
         app.ensure_ssh_form_inputs(window, cx);
@@ -113,59 +122,94 @@ pub fn root(
         .debug_selector(|| "ruum-root".into())
         .track_focus(&app.focus)
         .key_context("Ruum")
-        .on_action(cx.listener(|this, _: &crate::app_menu::OpenExplore, _, cx| {
-            this.navigate_rail(Screen::Explore, cx);
-        }))
-        .on_action(cx.listener(|this, _: &crate::app_menu::OpenDocker, _, cx| {
-            this.navigate_rail(Screen::Docker, cx);
-        }))
-        .on_action(cx.listener(|this, _: &crate::app_menu::OpenRemote, _, cx| {
-            this.navigate_rail(Screen::Remote, cx);
-        }))
-        .on_action(cx.listener(
-            |this, _: &crate::app_menu::OpenWatchdog, _, cx| {
-                this.navigate_rail(Screen::Watchdog, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &crate::app_menu::OpenSettings, _, cx| {
-                this.navigate_rail(Screen::Settings, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &crate::app_menu::InstallCliCommand, _, cx| {
-                this.navigate_rail(Screen::Settings, cx);
-                this.install_or_update_cli(cx);
-            },
-        ))
-        .on_action(cx.listener(|this, _: &crate::app_menu::Rescan, _, cx| {
-            // Where `r` would: not behind the confirmation, and not under
-            // the review list or a removal that is still running.
-            if this.can_start_over() {
-                this.start_scan(cx);
+        .on_action(cx.listener(|this, _: &crate::app_menu::Find, window, cx| {
+            if this.screen == Screen::Explore
+                && !this.volumes_open
+                && !this.confirm_open
+            {
+                this.open_find_input(window, cx);
             }
         }))
         .on_action(cx.listener(
-            |this, _: &crate::app_menu::OpenFolder, _, cx| {
-                if this.can_start_over() {
+            |this, _: &crate::app_menu::OpenExplore, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Explore, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::OpenDocker, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Docker, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::OpenRemote, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Remote, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::OpenWatchdog, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Watchdog, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::OpenSettings, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Settings, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::InstallCliCommand, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.navigate_rail(Screen::Settings, cx);
+                    this.install_or_update_cli(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::Rescan, window, cx| {
+                // Where `r` would: not behind the confirmation, and not under
+                // the review list or a removal that is still running, and never
+                // while editing an input.
+                if !this.is_editing(window, cx) && this.can_start_over() {
+                    this.start_scan(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::OpenFolder, window, cx| {
+                if !this.is_editing(window, cx) && this.can_start_over() {
                     this.open_folder(cx);
                 }
             },
         ))
         .on_action(cx.listener(
-            |this, _: &crate::app_menu::ShowInFinder, _, cx| {
-                this.reveal_target(cx);
+            |this, _: &crate::app_menu::ShowInFinder, window, cx| {
+                if !this.is_editing(window, cx) {
+                    this.reveal_target(cx);
+                }
             },
         ))
         // Only where the history buttons are: the review screen has none.
-        .on_action(cx.listener(|this, _: &crate::app_menu::GoBack, _, cx| {
-            if this.screen == Screen::Explore {
-                this.go_back(cx);
-            }
-        }))
         .on_action(cx.listener(
-            |this, _: &crate::app_menu::GoForward, _, cx| {
-                if this.screen == Screen::Explore {
+            |this, _: &crate::app_menu::GoBack, window, cx| {
+                if !this.is_editing(window, cx) && this.screen == Screen::Explore
+                {
+                    this.go_back(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::app_menu::GoForward, window, cx| {
+                if !this.is_editing(window, cx) && this.screen == Screen::Explore
+                {
                     this.go_forward(cx);
                 }
             },
@@ -176,11 +220,19 @@ pub fn root(
             },
         ))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if this.zoom_interface(event, window) {
-                cx.notify();
+            if event.keystroke.key == "escape"
+                && std::mem::take(&mut this.find_escape_cancelled_composition)
+            {
                 return;
             }
             if this.is_editing(window, cx) && event.keystroke.key != "escape" {
+                if event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            if this.zoom_interface(event, window) {
+                cx.notify();
                 return;
             }
             this.on_key_down(event, cx);
@@ -1624,7 +1676,7 @@ fn explore(
                 )
                 .children(panel.then(|| side_panel(app, &theme, cx))),
         )
-        .child(key_bar(app, &theme, cx))
+        .child(key_bar(app, &theme, window, cx))
 }
 
 /// The selection, when it is a checkout git can say something about.
@@ -1694,6 +1746,7 @@ fn top_bar(
         // Where you are is navigation, and it belongs to the whole window.
         .child(trail(app, theme, cx))
         .child(switch_root_button(app, cx))
+        .child(rescan_button(app, cx))
         .child(explore_ai_button(app, cx))
         .when(
             app.remote.is_some()
@@ -1702,7 +1755,8 @@ fn top_bar(
                     ruum_core::docker_adapter::DockerProbeStatus::Available(_)
                 ),
             |bar| bar.child(remote_docker_button(app, cx)),
-        );
+        )
+        .child(inline_filter(app, theme, window, cx));
 
     div()
         .flex()
@@ -2390,6 +2444,39 @@ fn view_settings(
         crate::i18n::explore::depth_tooltip(locale),
     );
 
+    let panel_toggle = {
+        let icon_name = if app.show_selection {
+            IconName::PanelRightClose
+        } else {
+            IconName::PanelRightOpen
+        };
+        let tip = crate::i18n::explore::toggle_panel_tooltip(
+            app.show_selection,
+            locale,
+        );
+        div()
+            .flex_shrink_0()
+            .debug_selector(|| "toggle-side-panel".into())
+            .child(with_tooltip(
+                gpui_omarchy::icon_button(
+                    "toggle-side-panel",
+                    icon_name,
+                    tip,
+                    ButtonVariant::Secondary,
+                    cx,
+                )
+                .tab_stop(false)
+                .on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.show_selection = !this.show_selection;
+                        cx.notify();
+                        window.focus(&this.focus, cx);
+                    },
+                )),
+                tip,
+            ))
+    };
+
     div()
         .flex()
         .flex_row()
@@ -2402,6 +2489,7 @@ fn view_settings(
         .child(apparent)
         .child(depth_control)
         .child(power_efficiency(app, cx))
+        .child(panel_toggle)
 }
 
 /// How hard a scan may work, as a signal gauge framed like Depth; the
@@ -2605,18 +2693,16 @@ fn power_efficiency(app: &Ruum, cx: &Context<'_, Ruum>) -> Div {
 /// Where you are, as a clickable trail, and what the colours mean, on one
 /// row over the mosaic.
 fn trail_and_legend(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
-    let mut row = div()
+    div()
         .flex()
         .flex_row()
         .items_center()
         .gap(space::LG)
         .px(space::LG)
         .py(space::SM)
-        .child(scan_totals(app, theme));
-    if app.find_open || !app.find.is_empty() {
-        row = row.child(find_field(app, theme));
-    }
-    row.child(div().flex_1()).child(legend(app, theme, cx))
+        .child(scan_totals(app, theme))
+        .child(div().flex_1())
+        .child(legend(app, theme, cx))
 }
 
 /// What the whole scan found, as one quiet line; unreadable paths are
@@ -3033,13 +3119,42 @@ fn selection_section(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
             mark
         });
     }
+    let has_reveal = app.remote.is_none() && path.is_some();
+    if app.remote.is_none()
+        && let Some(reveal_path) = path
+    {
+        let tip = crate::i18n::explore::reveal_tooltip(locale);
+        actions = actions.child(
+            div()
+                .flex_shrink_0()
+                .debug_selector(|| "selection-reveal".into())
+                .child(with_tooltip(
+                    gpui_omarchy::icon_button(
+                        "selection-reveal",
+                        IconName::ExternalLink,
+                        tip,
+                        ButtonVariant::Secondary,
+                        cx,
+                    )
+                    .tab_stop(false)
+                    .on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.reveal_path(&reveal_path, cx);
+                            window.focus(&this.focus, cx);
+                        },
+                    )),
+                    tip,
+                )),
+        );
+    }
 
+    let has_actions = !is_current_root || has_reveal;
     section
         .child(identity)
         .child(measure)
         .child(grid)
         .children(badges)
-        .child(actions)
+        .when(has_actions, |this| this.child(actions))
 }
 
 /// The biggest things that could plausibly go, with their total.
@@ -3832,42 +3947,129 @@ fn review_button(
 
 // ── key bar ─────────────────────────────────────────────────────────────
 
-/// The keys, quietly: outlines and light labels, there when needed. The key
-/// to every other key and the scan's own numbers hold the trailing edge.
-fn key_bar(app: &Ruum, theme: &Theme, cx: &App) -> Div {
+/// The keys, quietly: outlines and light labels, there when needed. Every
+/// hint is also clickable so mouse users can trigger the same Explore actions.
+fn key_bar(
+    app: &Ruum,
+    theme: &Theme,
+    window: &Window,
+    cx: &Context<'_, Ruum>,
+) -> Div {
+    type HintClickFn = fn(&mut Ruum, &mut Window, &mut Context<'_, Ruum>);
+    type HintHandler = (&'static str, HintClickFn);
+
     let locale = app.locale;
+    let find_focused = app.is_find_focused(window, cx);
     // Most useful first, so a narrow window clips the least useful.
     let hints = crate::i18n::explore::key_hints(locale);
+    let hint_btn = |id: &'static str,
+                    keys: &'static str,
+                    label: &'static str,
+                    on_click: HintClickFn| {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_shrink_0()
+            .cursor_pointer()
+            .px(space::XS)
+            .py(space::XXS)
+            .hover(|s| s.bg(theme.hover_fill()))
+            .active(|s| s.bg(theme.pressed_fill()))
+            .child(widgets::hint(keys, label, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                on_click(this, window, cx);
+                this.apply_focus(window, cx);
+                if !this.is_editing(window, cx) {
+                    window.focus(&this.focus, cx);
+                }
+            }))
+    };
+    let handlers: [HintHandler; 11] = [
+        ("keybar-mark", |this, _, cx| {
+            this.toggle_mark_selected(cx);
+        }),
+        ("keybar-open", |this, _, cx| {
+            this.descend(cx);
+        }),
+        ("keybar-up", |this, _, cx| {
+            this.ascend(cx);
+        }),
+        ("keybar-review", |this, _, cx| {
+            this.open_review_or_notice(cx);
+        }),
+        ("keybar-move", |this, _, cx| {
+            this.cycle_sibling(1, cx);
+        }),
+        ("keybar-filter", |this, window, cx| {
+            if this.find_open && this.find.is_empty() {
+                this.clear_find_input(window, cx);
+            } else {
+                this.open_find_input(window, cx);
+            }
+        }),
+        ("keybar-depth", |this, _, cx| {
+            if this.layout_options.max_depth >= 6 {
+                this.adjust_depth(-5, cx);
+            } else {
+                this.adjust_depth(1, cx);
+            }
+        }),
+        ("keybar-mode", |this, _, cx| {
+            this.set_mode((this.mode_index() + 1) % 3, cx);
+        }),
+        ("keybar-reset", |this, _, cx| {
+            this.reset_view(cx);
+        }),
+        ("keybar-volumes", |this, _, cx| {
+            this.open_volumes(cx);
+        }),
+        ("keybar-rescan", |this, _, cx| {
+            this.start_scan(cx);
+        }),
+    ];
+
     let mut lane = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(space::LG)
+        .gap(space::SM)
         .flex_1()
         .min_w_0()
-        .overflow_hidden();
-    for (keys, label) in hints {
-        lane = lane.child(widgets::hint(keys, label, cx).flex_shrink_0());
+        .overflow_hidden()
+        .when(find_focused, |this| this.opacity(0.45));
+    for ((keys, label), (id, handler)) in hints.into_iter().zip(handlers) {
+        lane = lane.child(hint_btn(id, keys, label, handler));
     }
 
     let mut row = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(space::LG)
+        .gap(space::MD)
         .px(space::LG)
         .py(space::XS)
         .border_t_1()
         .border_color(theme.divider())
         .child(lane);
     if (app.view.scale - 1.0).abs() > 0.01 {
-        row = row.child(
+        row = row.child(with_tooltip(
             div()
+                .id("keybar-zoom-reset")
+                .debug_selector(|| "keybar-zoom-reset".into())
                 .flex_shrink_0()
+                .cursor_pointer()
+                .px(space::XS)
+                .py(space::XXS)
                 .text_size(text::CAPTION)
                 .text_color(theme.secondary)
-                .child(format!("{:.1}\u{00d7}", app.view.scale)),
-        );
+                .hover(|s| s.bg(theme.hover_fill()).text_color(theme.bright))
+                .child(format!("{:.1}\u{00d7}", app.view.scale))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.reset_view(cx);
+                    window.focus(&this.focus, cx);
+                })),
+            crate::i18n::explore::reset_zoom_tooltip(locale),
+        ));
     }
     let scan = if app.is_indexing() {
         crate::i18n::explore::scan_status_scanning(
@@ -3884,10 +4086,15 @@ fn key_bar(app: &Ruum, theme: &Theme, cx: &App) -> Div {
             locale,
         )
     };
-    row.child(
-        widgets::hint("?", crate::i18n::explore::all_keys_hint(locale), cx)
-            .flex_shrink_0(),
-    )
+    row.child(hint_btn(
+        "keybar-help",
+        "?",
+        crate::i18n::explore::all_keys_hint(locale),
+        |this, _, cx| {
+            this.show_help = !this.show_help;
+            cx.notify();
+        },
+    ))
     .child(
         div()
             .flex_shrink_0()
@@ -3943,11 +4150,23 @@ fn scanning_panel(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
                         locale,
                     ))
             }))
-            .child(widgets::hint(
-                "r",
-                crate::i18n::explore::scanning::retry_scan(locale),
-                cx,
-            ));
+            .child(
+                div().debug_selector(|| "scan-retry".into()).child(
+                    button(
+                        "scan-retry",
+                        crate::i18n::explore::scanning::retry_scan(locale),
+                        ButtonVariant::Outline,
+                        cx,
+                    )
+                    .tab_stop(false)
+                    .on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.start_scan(cx);
+                            window.focus(&this.focus, cx);
+                        },
+                    )),
+                ),
+            );
     }
     let progress = &app.progress;
     let cancelled = !app.is_scanning_any() && progress.cancelled;
@@ -4097,91 +4316,258 @@ fn progress_estimate(files: u64) -> f32 {
     }
 }
 
-fn find_field(app: &Ruum, theme: &Theme) -> Div {
+fn inline_filter(
+    app: &Ruum,
+    theme: &Theme,
+    window: &Window,
+    cx: &mut Context<'_, Ruum>,
+) -> Div {
     let locale = app.locale;
-    // What the text matches, said beside it as it is typed, and what Enter
-    // and Escape will do with it.
-    let (summary, hint) = match app.matches.as_deref() {
-        _ if app.finding && app.matches.is_none() => (
-            crate::i18n::explore::scanning::find_searching(locale).to_string(),
-            "",
-        ),
-        None => (
-            String::new(),
-            crate::i18n::explore::scanning::find_type_to_filter(locale),
-        ),
-        Some(matches) if matches.count == 0 => (
-            crate::i18n::explore::scanning::find_no_matches(locale).to_string(),
-            crate::i18n::explore::scanning::find_esc_clears(locale),
-        ),
-        Some(matches) => (
-            crate::i18n::explore::scanning::find_matches(
-                matches.count,
-                &human_bytes(matches.bytes),
-                locale,
-            ),
-            if app.filter_applied {
-                crate::i18n::explore::scanning::find_esc_clears(locale)
-            } else {
-                crate::i18n::explore::scanning::find_enter_shows_only(locale)
-            },
-        ),
+    let tip = crate::i18n::explore::filter_tooltip(locale);
+    if !app.find_open && app.find.is_empty() {
+        return div()
+            .flex_shrink_0()
+            .debug_selector(|| "trail-filter".into())
+            .child(with_tooltip(
+                gpui_omarchy::icon_button(
+                    "trail-filter",
+                    IconName::Search,
+                    tip,
+                    ButtonVariant::Secondary,
+                    cx,
+                )
+                .tab_stop(false)
+                .on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.open_find_input(window, cx);
+                    },
+                )),
+                tip,
+            ));
+    }
+
+    let input_state = app
+        .find_input
+        .clone()
+        .expect("find_input prepared before rendering");
+    let is_focused = input_state.read(cx).focus_handle(cx).is_focused(window);
+    let mut editor_style = theme.input_style();
+    editor_style.foreground = theme.bright;
+    editor_style.muted_foreground = theme.secondary.opacity(0.7);
+    editor_style.background = if is_focused {
+        theme.hover_fill()
+    } else {
+        theme.normal_fill()
     };
+    editor_style.selection = theme.accent.opacity(0.32);
+    editor_style.caret = theme.accent;
+    input_state.update(cx, |state, _| state.set_editor_style(editor_style));
+
+    // Compact Zed/VSCode-style match counter inside the bar; full count, byte
+    // total, and key hints surface in tooltips so the input width stays steady.
+    let badge: Option<(String, String, bool)> = match app.matches.as_deref() {
+        _ if !app.find.trim().is_empty()
+            && app.finding
+            && app.matches.is_none() =>
+        {
+            Some((
+                "\u{2026}".to_owned(),
+                crate::i18n::explore::scanning::find_searching(locale)
+                    .to_owned(),
+                false,
+            ))
+        }
+        None => None,
+        Some(matches) if matches.count == 0 => Some((
+            "0".to_owned(),
+            crate::i18n::explore::scanning::find_no_matches(locale).to_owned(),
+            true,
+        )),
+        Some(matches) => Some((
+            human_count(matches.count as u64),
+            format!(
+                "{} \u{00b7} {}",
+                crate::i18n::explore::scanning::find_matches(
+                    matches.count,
+                    &human_bytes(matches.bytes),
+                    locale,
+                ),
+                if app.filter_applied {
+                    crate::i18n::explore::scanning::find_esc_clears(locale)
+                } else {
+                    crate::i18n::explore::scanning::find_enter_shows_only(
+                        locale,
+                    )
+                },
+            ),
+            false,
+        )),
+    };
+    let can_apply = !app.find.is_empty() && !app.filter_applied;
     let highlight = palette::highlight(theme);
+    let icon_tip = if app.find.is_empty() {
+        crate::i18n::explore::scanning::find_type_to_filter(locale)
+    } else {
+        tip
+    };
+
+    let search_icon = with_tooltip(
+        div()
+            .id("trail-filter")
+            .debug_selector(|| "trail-filter".into())
+            .flex_shrink_0()
+            .cursor_pointer()
+            .p(space::XXS)
+            .hover(|s| s.bg(theme.hover_fill()))
+            .active(|s| s.bg(theme.pressed_fill()))
+            .child(
+                gpui_omarchy::icon(IconName::Search)
+                    .size(icon::SM)
+                    .text_color(if is_focused {
+                        theme.accent
+                    } else if app.filter_applied {
+                        highlight
+                    } else {
+                        theme.secondary
+                    }),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.find.is_empty() {
+                    this.clear_find_input(window, cx);
+                } else if this.is_editing(window, cx) {
+                    window.focus(&this.focus, cx);
+                } else {
+                    this.open_find_input(window, cx);
+                }
+            })),
+        icon_tip,
+    );
+
+    // No outer `overflow_hidden()` or tooltip wrapper over the editor so the
+    // 1.5/2 px caret at offset 0 is never clipped and pointer hits land directly
+    // inside `InputState`.
+    let query_lane = div()
+        .id("inline-filter-input")
+        .flex()
+        .items_center()
+        .flex_1()
+        .min_w(Rems(5.0))
+        .px(space::XXS)
+        .cursor_text()
+        .child(gpui_kit::base::Input::new(&input_state));
+
+    let clear_tip = if app.filter_applied {
+        crate::i18n::explore::scanning::find_esc_clears(locale)
+    } else {
+        crate::i18n::explore::find_clear_tooltip(locale)
+    };
+    let clear_btn = with_tooltip(
+        div()
+            .id("find-clear")
+            .debug_selector(|| "find-clear".into())
+            .flex_shrink_0()
+            .cursor_pointer()
+            .p(space::XXS)
+            .hover(|s| s.bg(theme.hover_fill()))
+            .active(|s| s.bg(theme.pressed_fill()))
+            .child(
+                gpui_omarchy::icon(IconName::Close)
+                    .size(icon::SM)
+                    .text_color(theme.secondary),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.clear_find_input(window, cx);
+            })),
+        clear_tip,
+    );
+
+    let focus_target = input_state;
     div()
+        .debug_selector(|| "inline-filter".into())
         .flex()
         .flex_row()
         .items_center()
-        .gap(space::SM)
-        .px(space::SM)
+        .gap(space::XS)
+        .px(space::XS)
         .py(space::XS)
-        .min_w_0()
+        .w(size::INLINE_FIND)
+        .min_w(size::INLINE_FIND_MIN)
+        .flex_shrink(1.0)
+        .overflow_hidden()
         .border_1()
-        .border_color(if app.find_open {
+        .border_color(if is_focused {
             theme.accent
         } else if app.filter_applied {
             highlight
         } else {
             theme.control_border()
         })
-        .bg(theme.normal_fill())
-        .text_size(text::BODY)
-        .child(
-            gpui_omarchy::icon(gpui_omarchy::IconName::Search)
-                .size(icon::SM)
-                .text_color(if app.filter_applied {
-                    highlight
-                } else {
-                    theme.secondary
-                }),
-        )
-        .child(if app.find.is_empty() {
-            div()
-                .text_color(theme.secondary.opacity(0.7))
-                .child(crate::i18n::explore::scanning::find_placeholder(locale))
+        .bg(if is_focused {
+            theme.hover_fill()
         } else {
-            div().text_color(theme.bright).child(app.find.clone())
+            theme.normal_fill()
         })
-        .when(!summary.is_empty(), |this| {
-            this.child(
+        .text_size(text::BODY)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            let handle = focus_target.read(cx).focus_handle(cx);
+            if !handle.is_focused(window) {
+                window.focus(&handle, cx);
+            }
+        })
+        .child(search_icon)
+        .child(query_lane)
+        .when_some(badge, |this, (label, badge_tip, is_empty_matches)| {
+            this.child(with_tooltip(
                 div()
+                    .id("inline-filter-count")
+                    .flex_shrink_0()
+                    .px(space::XXS)
                     .text_size(text::CAPTION)
-                    .text_color(if app.filter_applied {
+                    .text_color(if is_empty_matches {
+                        theme.danger
+                    } else if app.filter_applied {
                         highlight
                     } else {
                         theme.secondary
                     })
                     .whitespace_nowrap()
-                    .child(summary),
-            )
+                    .child(label),
+                badge_tip,
+            ))
         })
-        .child(
-            div()
-                .text_size(text::CAPTION)
-                .text_color(theme.secondary.opacity(0.6))
-                .whitespace_nowrap()
-                .child(hint),
-        )
+        .when(can_apply, |this| {
+            let apply_tip = format!(
+                "{} \u{00b7} {}",
+                crate::i18n::explore::find_apply_button(locale),
+                crate::i18n::explore::scanning::find_enter_shows_only(locale),
+            );
+            this.child(with_tooltip(
+                div()
+                    .id("find-apply")
+                    .debug_selector(|| "find-apply".into())
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .p(space::XXS)
+                    .hover(|s| s.bg(theme.hover_fill()))
+                    .active(|s| s.bg(theme.pressed_fill()))
+                    .child(
+                        gpui_omarchy::icon(IconName::Check)
+                            .size(icon::SM)
+                            .text_color(theme.accent),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_filter(cx);
+                        window.focus(&this.focus, cx);
+                    })),
+                apply_tip,
+            ))
+        })
+        .child(clear_btn)
 }
 
 fn short_name(path: &std::path::Path) -> String {
@@ -5366,7 +5752,7 @@ fn node_card(
     Some(tip)
 }
 
-fn help_overlay(app: &Ruum, cx: &gpui_kit::App) -> Div {
+fn help_overlay(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
     let theme = cx.omarchy();
     let rows = crate::i18n::explore::help::help_rows(app.locale);
 
@@ -5398,23 +5784,23 @@ fn help_overlay(app: &Ruum, cx: &gpui_kit::App) -> Div {
         );
     }
 
-    div()
-        .absolute()
-        .inset_0()
+    let close_tip = crate::i18n::explore::close_help_tooltip(app.locale);
+    let card = div()
         .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.background.opacity(0.86))
+        .flex_col()
+        .gap(space::MD)
+        .w(size::HELP)
+        .p(space::XL)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface)
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(space::MD)
-                .w(size::HELP)
-                .p(space::XL)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface)
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(space::SM)
                 .child(
                     div()
                         .flex()
@@ -5438,18 +5824,51 @@ fn help_overlay(app: &Ruum, cx: &gpui_kit::App) -> Div {
                                 )),
                         ),
                 )
-                .child(keys)
                 .child(
-                    div()
-                        .text_size(text::CAPTION)
-                        .text_color(theme.secondary)
-                        .child(crate::i18n::explore::help::help_footer(
-                            &app.root_path.display().to_string(),
-                            app.options.metric.label_in(app.locale),
-                            app.locale,
-                        )),
+                    div().debug_selector(|| "help-close".into()).child(
+                        with_tooltip(
+                            gpui_omarchy::icon_button(
+                                "help-close",
+                                IconName::Close,
+                                close_tip,
+                                ButtonVariant::Secondary,
+                                cx,
+                            )
+                            .tab_stop(false)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.show_help = false;
+                                    cx.notify();
+                                    window.focus(&this.focus, cx);
+                                },
+                            )),
+                            close_tip,
+                        ),
+                    ),
                 ),
         )
+        .child(keys)
+        .child(
+            div()
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(crate::i18n::explore::help::help_footer(
+                    &app.root_path.display().to_string(),
+                    app.options.metric.label_in(app.locale),
+                    app.locale,
+                )),
+        );
+
+    let entity = cx.entity().downgrade();
+    let focus = app.focus.clone();
+    centred_popup(card, move |_, window, cx| {
+        let _ = entity.update(cx, |this, cx| {
+            this.show_help = false;
+            cx.notify();
+        });
+        window.focus(&focus, cx);
+    })
+    .bg(theme.background.opacity(0.86))
 }
 
 fn switch_root_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
@@ -5472,11 +5891,34 @@ fn switch_root_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
         ))
 }
 
+fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
+    let tip = crate::i18n::explore::rescan_tooltip(app.locale);
+    div()
+        .flex_shrink_0()
+        .debug_selector(|| "trail-rescan".into())
+        .child(with_tooltip(
+            gpui_omarchy::icon_button(
+                "trail-rescan",
+                IconName::RefreshCw,
+                tip,
+                ButtonVariant::Secondary,
+                cx,
+            )
+            .tab_stop(false)
+            .disabled(app.is_scanning_any())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.start_scan(cx);
+                this.apply_focus(window, cx);
+            })),
+            tip,
+        ))
+}
+
 fn explore_ai_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
     let (analyzing, stage, ssh_disconnected, target_ssh_id, tooltip) =
         match &app.active_host_tab {
             HostTabKey::Local => {
-                let analyzing = app.watchdog_analyzing;
+                let analyzing = app.is_local_ai_analyzing(cx);
                 let stage = if analyzing {
                     crate::ai_stage_for_key(
                         &crate::AiEventKey::DiskCleanupLocal,

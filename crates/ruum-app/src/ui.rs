@@ -127,6 +127,10 @@ pub mod size {
     /// Minimum width reserved for the Explore top bar's navigation group
     /// before the right-hand view controls wrap onto a second row.
     pub const TOP_BAR_NAV_MIN: Rems = Rems(18.0);
+    /// Expanded inline name-filter box width in the Explore top bar.
+    pub const INLINE_FIND: Rems = Rems(22.0);
+    /// Minimum width of the expanded inline name-filter box on narrow windows.
+    pub const INLINE_FIND_MIN: Rems = Rems(13.0);
     /// Left category sidebar width on the Zed-style Settings page.
     pub const SETTINGS_NAV: Rems = Rems(12.5);
     /// Height (and square button width) of the Linux CSD titlebar.

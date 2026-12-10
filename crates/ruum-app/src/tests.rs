@@ -5136,6 +5136,7 @@ fn settings_general_watchdog_webhook_and_ai_round_trip_in_sqlite(
             apparent_size: true,
             include_hidden: true,
             follow_system_appearance: false,
+            theme_mode: ruum_core::storage::ThemeMode::Dark,
             ssh_session_duration_minutes: 30,
             updated_at_secs: saved_app.updated_at_secs,
             ..AppSettings::default()
@@ -18319,5 +18320,632 @@ fn set_root_during_active_widen_discards_stale_child_tree_and_keeps_scan(
         assert!(!app.is_scanning_local());
         assert_eq!(app.root_path, parent_dir.path());
         assert_eq!(app.tree().map(|t| t.bytes), Some(expected_bytes));
+    });
+}
+
+#[gpui_kit::test]
+fn closing_last_window_stays_in_background_when_tray_and_close_to_background_enabled(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_theme);
+    cx.update(|cx| {
+        crate::app_menu::install_for(crate::i18n::Locale::En, cx);
+        crate::app_menu::set_tray_active(cx, true);
+        crate::app_menu::set_close_to_background(cx, true);
+    });
+
+    let temp = fixture();
+    let (_view, win_cx) = view_over(temp.path(), cx);
+    win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+    });
+    win_cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+
+    assert!(
+        !cx.read(crate::app_menu::is_quitting),
+        "tray-active close_to_background must keep process resident"
+    );
+    assert!(
+        cx.read(|cx| cx.global::<crate::AppRuntime>().main_window.is_none()),
+        "closed main_window handle must be cleared immediately"
+    );
+
+    // Turning close_to_background off quits once the last window closes.
+    let (_view2, win_cx2) = view_over(temp.path(), cx);
+    win_cx2.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle 2");
+        crate::with_runtime_mut(app_cx, |rt| rt.main_window = Some(handle));
+        crate::app_menu::set_close_to_background(app_cx, false);
+    });
+    win_cx2.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+
+    assert!(
+        cx.read(crate::app_menu::is_quitting),
+        "close_to_background=false must quit when last window closes"
+    );
+    assert!(
+        cx.read(|cx| cx.global::<crate::AppRuntime>().main_window.is_none())
+    );
+}
+
+#[gpui_kit::test]
+fn opening_main_window_mid_background_ai_job_displays_live_stage_updates(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering;
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    cx.update(|cx| {
+        crate::install_test_runtime(temp.path().to_path_buf(), false, None, cx);
+    });
+
+    let (seq, _token) = cx
+        .update(|cx| {
+            crate::begin_ai_job(
+                crate::AiEventKey::DiskCleanupLocal,
+                crate::AiAnalysisOrigin::Manual,
+                cx,
+            )
+        })
+        .expect("begin local ai job");
+    cx.update(|cx| {
+        crate::set_ai_stage_for_test(
+            &crate::AiEventKey::DiskCleanupLocal,
+            Some(ruum_core::AiProgressStage::Thinking),
+            cx,
+        );
+    });
+
+    let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::with_runtime_mut(app_cx, |rt| rt.main_window = Some(handle));
+        crate::ensure_ai_stage_watcher(app_cx);
+    });
+
+    draw(win_cx);
+    assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_some());
+    assert!(win_cx.read(|cx| view.read(cx).is_local_ai_analyzing(cx)));
+
+    update(&view, win_cx, |app, cx| {
+        app.screen = Screen::Watchdog;
+        cx.notify();
+    });
+    draw(win_cx);
+    assert!(win_cx.debug_bounds("watchdog-ai-stage").is_some());
+
+    win_cx.update(|_, app_cx| {
+        let (slot, signal) = crate::ai_stage_slot_and_signal(
+            &crate::AiEventKey::DiskCleanupLocal,
+            app_cx,
+        );
+        slot.store(
+            ruum_core::AiProgressStage::Generating.as_raw(),
+            Ordering::Release,
+        );
+        signal.notify();
+    });
+    win_cx.run_until_parked();
+    draw(win_cx);
+    assert_eq!(
+        win_cx.read(|app_cx| {
+            crate::ai_stage_for_key(
+                &crate::AiEventKey::DiskCleanupLocal,
+                app_cx,
+            )
+        }),
+        Some(ruum_core::AiProgressStage::Generating)
+    );
+
+    update(&view, win_cx, |app, cx| {
+        app.screen = Screen::Explore;
+        cx.notify();
+    });
+    win_cx.update(|_, app_cx| {
+        crate::finish_ai_job(&crate::AiEventKey::DiskCleanupLocal, seq, app_cx);
+    });
+    win_cx.run_until_parked();
+    draw(win_cx);
+    assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_none());
+}
+
+#[gpui_kit::test]
+fn settings_theme_mode_buttons_hot_switch_live_and_persist(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::Modifiers;
+    use gpui_kit::base::ThemeAppearance;
+    use gpui_omarchy::ActiveTheme as _;
+    use ruum_core::storage::{StorageDb, ThemeMode};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let cfg_dir = tempfile::tempdir().expect("cfg dir");
+    let db_path = cfg_dir.path().join("ruum-theme.db");
+
+    let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.simulate_resize(gpui_kit::size(px(1100.), px(1400.)));
+    update(&view, win_cx, |app, cx| {
+        app.db_path = Some(db_path.clone());
+        app.reload_watchdog_config_and_prepare_settings();
+        app.navigate_rail(Screen::Settings, cx);
+    });
+    draw(win_cx);
+
+    let light_btn = win_cx
+        .debug_bounds("setting-theme-mode-light")
+        .expect("theme mode light button");
+    win_cx.simulate_click(light_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert_eq!(
+        win_cx.read(|cx| cx.omarchy().appearance),
+        ThemeAppearance::Light
+    );
+    assert_eq!(
+        win_cx.read(crate::appearance::current_theme_mode),
+        ThemeMode::Light
+    );
+    let saved_light = StorageDb::open(&db_path)
+        .expect("open db")
+        .load_app_settings()
+        .expect("load settings");
+    assert_eq!(saved_light.theme_mode, ThemeMode::Light);
+    assert!(!saved_light.follow_system_appearance);
+
+    let dark_btn = win_cx
+        .debug_bounds("setting-theme-mode-dark")
+        .expect("theme mode dark button");
+    win_cx.simulate_click(dark_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert_eq!(
+        win_cx.read(|cx| cx.omarchy().appearance),
+        ThemeAppearance::Dark
+    );
+    assert_eq!(
+        win_cx.read(crate::appearance::current_theme_mode),
+        ThemeMode::Dark
+    );
+    let saved_dark = StorageDb::open(&db_path)
+        .expect("open db")
+        .load_app_settings()
+        .expect("load settings");
+    assert_eq!(saved_dark.theme_mode, ThemeMode::Dark);
+    assert!(!saved_dark.follow_system_appearance);
+
+    let sys_btn = win_cx
+        .debug_bounds("setting-theme-mode-system")
+        .expect("theme mode system button");
+    win_cx.simulate_click(sys_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert_eq!(
+        win_cx.read(crate::appearance::current_theme_mode),
+        ThemeMode::System
+    );
+    let saved_sys = StorageDb::open(&db_path)
+        .expect("open db")
+        .load_app_settings()
+        .expect("load settings");
+    assert_eq!(saved_sys.theme_mode, ThemeMode::System);
+    assert!(saved_sys.follow_system_appearance);
+}
+
+#[gpui_kit::test]
+fn explore_mouse_controls_trigger_shortcut_actions(cx: &mut TestAppContext) {
+    use gpui_kit::{Focusable as _, Modifiers};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.simulate_resize(gpui_kit::size(px(1280.), px(800.)));
+    draw(win_cx);
+
+    let ai_btn = win_cx
+        .debug_bounds("trail-ai-analyze")
+        .expect("trail-ai-analyze button");
+    let filter_btn = win_cx
+        .debug_bounds("trail-filter")
+        .expect("trail-filter button");
+    assert!(
+        filter_btn.left() >= ai_btn.right(),
+        "search button should sit at the trailing end after AI button: \
+         ai={ai_btn:?}, filter={filter_btn:?}"
+    );
+    assert!(
+        (filter_btn.center().y - ai_btn.center().y).abs() < px(10.),
+        "search button must sit on the same top bar row as AI button"
+    );
+
+    win_cx.simulate_click(filter_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| app.find_open));
+    assert!(
+        win_cx.update(|window, cx| {
+            view.read(cx).find_input.as_ref().is_some_and(|input| {
+                input.read(cx).focus_handle(cx).is_focused(window)
+            })
+        }),
+        "clicking trail-filter should focus the inline find_input"
+    );
+    win_cx.simulate_input("blob");
+    win_cx.run_until_parked();
+    draw(win_cx);
+    assert_eq!(
+        read(&view, win_cx, |app| {
+            (app.find_open, app.find.clone(), app.filter_applied)
+        }),
+        (true, "blob".into(), false),
+        "typing while inline filter is open should update find query"
+    );
+    let assert_inside_box =
+        |name: &str, child: Bounds<Pixels>, container: Bounds<Pixels>| {
+            assert!(
+                child.origin.x >= container.origin.x
+                    && child.right() <= container.right()
+                    && child.origin.y >= container.origin.y
+                    && child.bottom() <= container.bottom(),
+                "{name} overflows container: child={child:?}, container={container:?}"
+            );
+        };
+    let ai_btn_open = win_cx
+        .debug_bounds("trail-ai-analyze")
+        .expect("trail-ai-analyze when expanded");
+    let inline_box = win_cx
+        .debug_bounds("inline-filter")
+        .expect("inline-filter box");
+    assert!(
+        (inline_box.center().y - ai_btn_open.center().y).abs() < px(10.),
+        "expanded inline filter must stay on top bar row"
+    );
+    let find_apply = win_cx
+        .debug_bounds("find-apply")
+        .expect("find-apply button");
+    let find_clear_preview = win_cx
+        .debug_bounds("find-clear")
+        .expect("find-clear button preview");
+    assert_inside_box("find-apply", find_apply, inline_box);
+    assert_inside_box("find-clear", find_clear_preview, inline_box);
+
+    win_cx.simulate_click(find_apply.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| app.filter_applied));
+    let find_clear = win_cx
+        .debug_bounds("find-clear")
+        .expect("find-clear button");
+    win_cx.simulate_click(find_clear.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(!read(&view, win_cx, |app| {
+        app.find_open || app.filter_applied
+    }));
+
+    // Verify expanded inline search stays within 900x600 bounds even with a
+    // long filter string in Zh and En locales.
+    win_cx.simulate_resize(gpui_kit::size(px(900.), px(600.)));
+    for locale in [crate::i18n::Locale::Zh, crate::i18n::Locale::En] {
+        update(&view, win_cx, |app, cx| {
+            app.set_locale(locale);
+            app.find_open = true;
+            app.filter_applied = false;
+            app.find = "very_long_filter_query_name_for_overflow_check".into();
+            cx.notify();
+        });
+        draw(win_cx);
+        let narrow_box = win_cx
+            .debug_bounds("inline-filter")
+            .expect("narrow inline-filter box");
+        assert!(
+            narrow_box.right() <= px(900.),
+            "inline-filter exceeds 900px in {locale:?}: {narrow_box:?}"
+        );
+        let narrow_apply = win_cx
+            .debug_bounds("find-apply")
+            .expect("narrow find-apply");
+        let narrow_clear = win_cx
+            .debug_bounds("find-clear")
+            .expect("narrow find-clear");
+        assert_inside_box("narrow find-apply", narrow_apply, narrow_box);
+        assert_inside_box("narrow find-clear", narrow_clear, narrow_box);
+    }
+    update(&view, win_cx, |app, cx| {
+        app.set_locale(crate::i18n::Locale::En);
+        app.clear_filter();
+        cx.notify();
+    });
+    win_cx.simulate_resize(gpui_kit::size(px(1280.), px(800.)));
+    draw(win_cx);
+
+    assert!(read(&view, win_cx, |app| app.show_selection));
+    let toggle_panel = win_cx
+        .debug_bounds("toggle-side-panel")
+        .expect("toggle-side-panel button");
+    win_cx.simulate_click(toggle_panel.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(!read(&view, win_cx, |app| app.show_selection));
+    let toggle_panel2 = win_cx
+        .debug_bounds("toggle-side-panel")
+        .expect("toggle-side-panel button 2");
+    win_cx.simulate_click(toggle_panel2.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| app.show_selection));
+
+    if read(&view, win_cx, |app| app.selected.is_none()) {
+        let move_btn = win_cx
+            .debug_bounds("keybar-move")
+            .expect("keybar-move button");
+        win_cx.simulate_click(move_btn.center(), Modifiers::none());
+        draw(win_cx);
+    }
+    assert!(win_cx.debug_bounds("selection-reveal").is_some());
+
+    let initial_mode = read(&view, win_cx, Ruum::mode_index);
+    let mode_btn = win_cx
+        .debug_bounds("keybar-mode")
+        .expect("keybar-mode button");
+    win_cx.simulate_click(mode_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert_ne!(read(&view, win_cx, Ruum::mode_index), initial_mode);
+
+    let help_btn = win_cx
+        .debug_bounds("keybar-help")
+        .expect("keybar-help button");
+    win_cx.simulate_click(help_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| app.show_help));
+    let help_close = win_cx
+        .debug_bounds("help-close")
+        .expect("help-close button");
+    win_cx.simulate_click(help_close.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(!read(&view, win_cx, |app| app.show_help));
+
+    update(&view, win_cx, |app, cx| {
+        app.view.scale = 2.0;
+        cx.notify();
+    });
+    draw(win_cx);
+    let zoom_reset = win_cx
+        .debug_bounds("keybar-zoom-reset")
+        .expect("keybar-zoom-reset button");
+    win_cx.simulate_click(zoom_reset.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| (app.view.scale - 1.0).abs() < 0.01));
+
+    let rescan_btn = win_cx
+        .debug_bounds("trail-rescan")
+        .expect("trail-rescan button");
+    win_cx.simulate_click(rescan_btn.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| {
+        app.is_scanning_local() || app.scan_elapsed.is_some()
+    }));
+    finish_scan(&view, win_cx);
+}
+
+#[gpui_kit::test]
+fn inline_filter_supports_focus_and_chinese_ime_composition(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{EntityInputHandler as _, Focusable as _, Modifiers};
+
+    cx.update(init_test_theme);
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let root = temp.path();
+    let zh_file = root.join("中文目录/文档.txt");
+    std::fs::create_dir_all(zh_file.parent().expect("parent"))
+        .expect("mkdir zh");
+    std::fs::write(&zh_file, vec![b'z'; 200_000]).expect("write zh");
+    let other_file = root.join("other/notes.txt");
+    std::fs::create_dir_all(other_file.parent().expect("parent"))
+        .expect("mkdir other");
+    std::fs::write(&other_file, vec![b'o'; 1_000]).expect("write other");
+
+    let (view, win_cx) = view_over(root, cx);
+    win_cx.simulate_resize(gpui_kit::size(px(1280.), px(800.)));
+    draw(win_cx);
+
+    let filter_btn = win_cx
+        .debug_bounds("trail-filter")
+        .expect("trail-filter button");
+    win_cx.simulate_click(filter_btn.center(), Modifiers::none());
+    draw(win_cx);
+
+    let input = read(&view, win_cx, |app| {
+        assert!(app.find_open);
+        app.find_input.clone().expect("find_input initialized")
+    });
+    assert!(win_cx.update(|window, cx| {
+        input.read(cx).focus_handle(cx).is_focused(window)
+    }));
+
+    // Start Chinese IME composition (`zhongwen`): must keep preedit marked,
+    // not filter prematurely, and ignore Enter while composing.
+    win_cx.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(
+                None, "zhongwen", None, window, cx,
+            );
+        });
+    });
+    draw(win_cx);
+    assert!(win_cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.is_find_composing(window, cx))
+    }));
+    assert!(read(&view, win_cx, |app| app.find.is_empty()));
+
+    press(win_cx, "enter");
+    assert!(read(&view, win_cx, |app| app.find_open && !app.filter_applied));
+
+    // Pressing Escape while composing cancels the composition without closing
+    // the search box or losing focus.
+    press(win_cx, "escape");
+    assert!(!win_cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.is_find_composing(window, cx))
+    }));
+    assert!(read(&view, win_cx, |app| app.find_open));
+
+    // Compose and commit Chinese text (`文档`) via IME.
+    win_cx.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(
+                None, "wendang", None, window, cx,
+            );
+            state.replace_text_in_range(None, "文档", window, cx);
+        });
+    });
+    win_cx.run_until_parked();
+    draw(win_cx);
+
+    assert!(!win_cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.is_find_composing(window, cx))
+    }));
+    assert_eq!(
+        read(&view, win_cx, |app| {
+            (app.find.clone(), app.matches.as_deref().map(|m| m.count))
+        }),
+        ("文档".into(), Some(1))
+    );
+
+    // Pressing Enter once composition has committed applies the filter and
+    // returns keyboard focus back to the root treemap.
+    press(win_cx, "enter");
+    win_cx.run_until_parked();
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| {
+        app.filter_applied && !app.find_open
+    }));
+    assert!(win_cx.update(|window, cx| {
+        let root_focused = view.read(cx).focus.is_focused(window);
+        let input_focused = input.read(cx).focus_handle(cx).is_focused(window);
+        root_focused && !input_focused
+    }));
+
+    // Pressing Escape now clears the applied filter and collapses inline-filter.
+    press(win_cx, "escape");
+    draw(win_cx);
+    assert!(read(&view, win_cx, |app| {
+        !app.filter_applied && app.find.is_empty() && !app.find_open
+    }));
+    assert!(win_cx.debug_bounds("inline-filter").is_none());
+    assert!(win_cx.debug_bounds("trail-filter").is_some());
+}
+
+#[gpui_kit::test]
+fn inline_filter_blocks_shortcuts_shows_caret_and_selects_all_on_reopen(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{Focusable as _, Modifiers};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.simulate_resize(gpui_kit::size(px(1280.), px(800.)));
+    draw(win_cx);
+
+    let filter_btn = win_cx
+        .debug_bounds("trail-filter")
+        .expect("trail-filter button");
+    win_cx.simulate_click(filter_btn.center(), Modifiers::none());
+    draw(win_cx);
+
+    let input = read(&view, win_cx, |app| {
+        assert!(app.find_open);
+        app.find_input.clone().expect("find_input initialized")
+    });
+    win_cx.update(|window, cx| {
+        assert!(input.read(cx).focus_handle(cx).is_focused(window));
+        let (caret_bounds, line_h) = input
+            .read(cx)
+            .cursor_layout()
+            .expect("focused inline filter must lay out a visible caret");
+        assert!(caret_bounds.size.width > px(0.));
+        assert!(caret_bounds.size.height > px(0.));
+        assert!(line_h > px(0.));
+    });
+
+    // Clicking an already-focused box must not steal or double-toggle focus.
+    let inline_box = win_cx
+        .debug_bounds("inline-filter")
+        .expect("inline-filter bounds");
+    win_cx.simulate_click(inline_box.center(), Modifiers::none());
+    draw(win_cx);
+    assert!(win_cx.update(|window, cx| {
+        input.read(cx).focus_handle(cx).is_focused(window)
+    }));
+
+    // Single-key Explore shortcuts (`?`, `m`, `r`, `c`) must type into the
+    // filter box instead of toggling help, changing mode, rescanning, or
+    // opening Review while `find_input` is focused.
+    let initial_mode = read(&view, win_cx, Ruum::mode_index);
+    let initial_rem = win_cx.update(|window, _| window.rem_size());
+    win_cx.simulate_input("?mrc");
+    win_cx.run_until_parked();
+    draw(win_cx);
+    assert_eq!(
+        read(&view, win_cx, |app| {
+            (
+                app.find.clone(),
+                app.show_help,
+                app.mode_index(),
+                app.is_scanning_local(),
+                app.screen,
+            )
+        }),
+        ("?mrc".into(), false, initial_mode, false, Screen::Explore)
+    );
+
+    // Window actions and interface zoom (`cmd-=` / `ctrl-=`) must also be
+    // ignored while editing `find_input`.
+    win_cx.dispatch_action(crate::app_menu::Rescan);
+    win_cx.dispatch_action(crate::app_menu::OpenSettings);
+    win_cx.dispatch_action(crate::app_menu::OpenDocker);
+    win_cx.dispatch_action(crate::app_menu::GoBack);
+    press(
+        win_cx,
+        if cfg!(target_os = "macos") {
+            "cmd-="
+        } else {
+            "ctrl-="
+        },
+    );
+    assert_eq!(
+        read(&view, win_cx, |app| (app.screen, app.is_scanning_local())),
+        (Screen::Explore, false)
+    );
+    assert_eq!(win_cx.update(|window, _| window.rem_size()), initial_rem);
+
+    // Clicking outside onto the treemap blurs `find_input` and returns focus
+    // to `Ruum::focus`.
+    let treemap_pt = gpui_kit::point(px(400.), px(400.));
+    win_cx.simulate_click(treemap_pt, Modifiers::none());
+    draw(win_cx);
+    assert!(win_cx.update(|window, cx| {
+        view.read(cx).focus.is_focused(window)
+            && !input.read(cx).focus_handle(cx).is_focused(window)
+    }));
+
+    // Re-opening via `Find` (`cmd-f` / `ctrl-f`) selects the existing query so
+    // the user can replace it in one keystroke (Zed/VSCode behavior).
+    win_cx.dispatch_action(crate::app_menu::Find);
+    draw(win_cx);
+    win_cx.update(|window, cx| {
+        assert!(input.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(input.read(cx).selected_range(), 0..4);
     });
 }

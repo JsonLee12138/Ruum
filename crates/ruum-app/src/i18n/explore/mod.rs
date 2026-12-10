@@ -97,6 +97,111 @@ pub const fn switch_directory_tooltip(locale: Locale) -> &'static str {
     )
 }
 
+pub const fn rescan_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Scan again from this root \u{00b7} r",
+        "从当前根目录重新扫描 \u{00b7} r",
+        "このルートから再スキャン \u{00b7} r",
+        "이 루트에서 다시 스캔 \u{00b7} r",
+    )
+}
+
+pub const fn filter_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Filter by name \u{00b7} /",
+        "按名称过滤 \u{00b7} /",
+        "名前で絞り込み \u{00b7} /",
+        "이름으로 필터링 \u{00b7} /",
+    )
+}
+
+pub const fn toggle_panel_tooltip(
+    visible: bool,
+    locale: Locale,
+) -> &'static str {
+    if visible {
+        pick(
+            locale,
+            "Hide details panel \u{00b7} p",
+            "隐藏侧边详情栏 \u{00b7} p",
+            "詳細パネルを隠す \u{00b7} p",
+            "세부 정보 패널 숨기기 \u{00b7} p",
+        )
+    } else {
+        pick(
+            locale,
+            "Show details panel \u{00b7} p",
+            "显示侧边详情栏 \u{00b7} p",
+            "詳細パネルを表示 \u{00b7} p",
+            "세부 정보 패널 표시 \u{00b7} p",
+        )
+    }
+}
+
+pub const fn reveal_tooltip(locale: Locale) -> &'static str {
+    if cfg!(target_os = "macos") {
+        pick(
+            locale,
+            "Show in Finder \u{00b7} o",
+            "在访达中显示 \u{00b7} o",
+            "Finder で表示 \u{00b7} o",
+            "Finder에서 보기 \u{00b7} o",
+        )
+    } else if cfg!(windows) {
+        pick(
+            locale,
+            "Show in File Explorer \u{00b7} o",
+            "在文件资源管理器中显示 \u{00b7} o",
+            "エクスプローラーで表示 \u{00b7} o",
+            "파일 탐색기에서 보기 \u{00b7} o",
+        )
+    } else {
+        pick(
+            locale,
+            "Show in file manager \u{00b7} o",
+            "在文件管理器中显示 \u{00b7} o",
+            "ファイルマネージャーで表示 \u{00b7} o",
+            "파일 관리자에서 보기 \u{00b7} o",
+        )
+    }
+}
+
+pub const fn find_apply_button(locale: Locale) -> &'static str {
+    pick(locale, "Apply", "应用", "適用", "적용")
+}
+
+pub const fn find_clear_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Clear filter \u{00b7} esc",
+        "清除过滤 \u{00b7} esc",
+        "フィルターを解除 \u{00b7} esc",
+        "필터 지우기 \u{00b7} esc",
+    )
+}
+
+pub const fn reset_zoom_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Reset view zoom \u{00b7} 0",
+        "重置视图缩放 \u{00b7} 0",
+        "表示倍率をリセット \u{00b7} 0",
+        "보기 배율 초기화 \u{00b7} 0",
+    )
+}
+
+pub const fn close_help_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Close \u{00b7} ? or esc",
+        "关闭 \u{00b7} ? 或 esc",
+        "閉じる \u{00b7} ? / esc",
+        "닫기 \u{00b7} ? / esc",
+    )
+}
+
 pub const fn remote_docker_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,

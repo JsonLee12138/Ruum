@@ -38,6 +38,7 @@ pub struct ReclaimCandidateSummary {
     pub category: &'static str,
     pub finding: String,
     pub git_summary: Option<String>,
+    pub from_worth_a_look: bool,
 }
 
 /// One high-usage or reclaimable candidate collected purely from an in-memory
@@ -51,6 +52,7 @@ pub struct TreeCandidate {
     pub modified_secs: Option<i64>,
     pub category: &'static str,
     pub finding: String,
+    pub from_worth_a_look: bool,
 }
 
 /// Combined memory-tree candidates and Docker snapshot summary for AI prompts.
@@ -65,6 +67,7 @@ const MAX_DOCKER_IMAGES_IN_PROMPT: usize = 8;
 const MAX_DOCKER_CONTAINERS_IN_PROMPT: usize = 8;
 pub(super) const DAY_SECS: i64 = 86_400;
 const MAX_AI_CANDIDATES: usize = 18;
+const WORTH_A_LOOK_SOFT_FLOOR: usize = 6;
 const MAX_STANDALONE_LARGE_FILES: usize = 6;
 const MAX_UMBRELLA_SUB_ENTRIES: usize = 5;
 const LARGE_TREE_THRESHOLD_BYTES: u64 = 128 * 1024 * 1024;
@@ -719,6 +722,7 @@ fn collect_standalone_large_file_candidates(
                 category: node.category.label(),
                 finding: "Large file".to_owned(),
                 git_summary,
+                from_worth_a_look: false,
             });
         }
     }
@@ -751,6 +755,7 @@ struct LocalCandidateMeta {
     category: &'static str,
     finding: String,
     rel_segments: Vec<String>,
+    from_worth_a_look: bool,
 }
 
 /// Collect top reclaimable candidates under `target_root` from a single
@@ -823,6 +828,7 @@ pub(crate) fn collect_candidates_from_tree(
             category: node.category.label(),
             finding: format_finding_label(&candidate.finding),
             rel_segments,
+            from_worth_a_look: true,
         });
     }
 
@@ -857,6 +863,7 @@ pub(crate) fn collect_candidates_from_tree(
                 category: dl_node.category.label(),
                 finding: "Downloads umbrella".to_owned(),
                 rel_segments: vec![dl_node.name.to_string()],
+                from_worth_a_look: false,
             });
         }
     }
@@ -895,6 +902,7 @@ pub(crate) fn collect_candidates_from_tree(
                 category: meta.category,
                 finding: meta.finding.clone(),
                 git_summary,
+                from_worth_a_look: meta.from_worth_a_look,
             });
         }
     }
@@ -1094,6 +1102,7 @@ fn supplement_local_tree_candidates(
             category: node.category.label(),
             finding,
             git_summary,
+            from_worth_a_look: false,
         });
     }
 
@@ -1150,6 +1159,7 @@ fn collect_bounded_tree_nodes(
                             .then_some(child.modified),
                         category: child.category.label(),
                         finding: reclaim.label().to_owned(),
+                        from_worth_a_look: false,
                     });
                 }
                 continue;
@@ -1177,6 +1187,7 @@ fn collect_bounded_tree_nodes(
                         .then_some(child.modified),
                     category: child.category.label(),
                     finding: kind_label.to_owned(),
+                    from_worth_a_look: false,
                 });
             }
             if child.is_dir() && current.depth < 5 {
@@ -1255,6 +1266,7 @@ pub fn collect_tree_candidates_for_os(
                 modified_secs: (node.modified > 0).then_some(node.modified),
                 category: node.category.label(),
                 finding: format_finding_label(&candidate.finding),
+                from_worth_a_look: true,
             });
         }
     }
@@ -1280,6 +1292,7 @@ pub fn collect_tree_candidates_for_os(
                     .then_some(dl_node.modified),
                 category: dl_node.category.label(),
                 finding: "Downloads umbrella".to_owned(),
+                from_worth_a_look: false,
             });
         }
     }
@@ -1321,7 +1334,7 @@ pub fn collect_tree_candidates_for_os(
         &synthetic_header,
         target_os,
     );
-    let (mut dir_items, mut file_items): (Vec<_>, Vec<_>) = raw_items
+    let (dir_items, mut file_items): (Vec<_>, Vec<_>) = raw_items
         .into_iter()
         .filter(|item| {
             let item_s = item.path.to_string_lossy();
@@ -1335,8 +1348,19 @@ pub fn collect_tree_candidates_for_os(
             })
         })
         .partition(|item| item.is_dir);
-    dir_items.sort_by_key(|item| std::cmp::Reverse(item.bytes));
-    dir_items.truncate(MAX_AI_CANDIDATES);
+    let (mut worth_dirs, mut other_dirs): (Vec<_>, Vec<_>) = dir_items
+        .into_iter()
+        .partition(|item| item.from_worth_a_look);
+    worth_dirs.sort_by_key(|item| std::cmp::Reverse(item.bytes));
+    other_dirs.sort_by_key(|item| std::cmp::Reverse(item.bytes));
+    let split_at = WORTH_A_LOOK_SOFT_FLOOR.min(worth_dirs.len());
+    let mut remaining = worth_dirs.split_off(split_at);
+    remaining.extend(other_dirs);
+    remaining.sort_by_key(|item| std::cmp::Reverse(item.bytes));
+    let slots_left = MAX_AI_CANDIDATES.saturating_sub(worth_dirs.len());
+    worth_dirs.extend(remaining.into_iter().take(slots_left));
+    worth_dirs.sort_by_key(|item| std::cmp::Reverse(item.bytes));
+    let dir_items = worth_dirs;
     file_items.sort_by_key(|item| std::cmp::Reverse(item.bytes));
     file_items.truncate(MAX_STANDALONE_LARGE_FILES);
 
@@ -1920,6 +1944,11 @@ pub(super) fn format_candidates_block_with_tree(
             } else {
                 ""
             };
+            let source_tag = if item.from_worth_a_look {
+                ", source: worth_a_look"
+            } else {
+                ""
+            };
             let git_note = item
                 .git_summary
                 .as_deref()
@@ -1929,8 +1958,9 @@ pub(super) fn format_candidates_block_with_tree(
             let finding = sanitize_prompt_text(&item.finding);
             let line = format!(
                 "{}. {} ({}, dir{files_note}, category: {}, signal: \
-                 {finding}{umbrella_tag}, modified: {modified_note}, \
-                 accessed: {accessed_note}{active_note}{git_note})\n",
+                 {finding}{umbrella_tag}{source_tag}, modified: \
+                 {modified_note}, accessed: \
+                 {accessed_note}{active_note}{git_note})\n",
                 idx + 1,
                 item.path.display(),
                 human_bytes(item.bytes),
@@ -2225,7 +2255,12 @@ pub(crate) fn build_v2_prompt_parts_scoped(
          `reinstallable`, `sandbox layers`, `snapshots`), sidebar \
          `worktrees`/`stale experiments`, and `Large file`/`Large directory`.\n\
          - `[UMBRELLA]` rows expand safe children as `->` lines; \
-         `project_active_modified` shows when nearby source code was edited.\n\n\
+         `project_active_modified` shows when nearby source code was edited.\n\
+         - `source: worth_a_look` marks deterministically safe \
+         reclaimable/scratch findings from Ruum's scanner; treat them as \
+         slightly higher-priority reference signals than generic `Large \
+         directory` entries, while still applying activity recency, umbrella \
+         sub-entry rules, and git safety independently (never mandatory).\n\n\
          {tool_capability_block}\n\n\
          HARD SAFETY BOUNDARIES (STRICT READ-ONLY):\n\
          1. Strict read-only diagnosis: never delete/modify/move files.\n\
@@ -2351,6 +2386,7 @@ fn format_tree_candidates_block(
             category: item.category,
             finding: item.finding.clone(),
             git_summary: None,
+            from_worth_a_look: item.from_worth_a_look,
         })
         .collect();
     let cand_block =

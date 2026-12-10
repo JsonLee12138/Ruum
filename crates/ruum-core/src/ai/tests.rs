@@ -2412,6 +2412,7 @@ fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
         category: "Code",
         finding: "build output".to_owned(),
         git_summary: Some("clean, no stash".to_owned()),
+        from_worth_a_look: true,
     }];
     let mut docker = build_sample_docker_summary();
     docker.removable_images[0].created_since = "3 months ago".to_owned();
@@ -2634,6 +2635,7 @@ fn docker_snapshot_capping_and_sanitization_preserve_tail_schema() {
             modified_secs: None,
             category: "Cache",
             finding: "regenerable".to_owned(),
+            from_worth_a_look: true,
         }],
         docker: Some(summary),
     };
@@ -4383,4 +4385,86 @@ fn pass2_repaired_json_with_all_malformed_items_reports_invalid_proposal_items()
         err.contains("invalid proposal items"),
         "expected invalid_proposal_items after Pass 2 repair, got: {err}"
     );
+}
+
+#[test]
+fn worth_a_look_candidates_keep_soft_floor_and_reference_tag_without_mandatory_rule()
+ {
+    use crate::classify::classify;
+    use crate::tree::{Metric, Node, NodeKind, aggregate};
+
+    let now_secs = 1_800_000_000_u64;
+    let now_i64 = i64::try_from(now_secs).unwrap();
+    let old_mtime = now_i64 - 60 * DAY_SECS;
+    let gib = 1024_u64 * 1024 * 1024;
+
+    let mut children = Vec::new();
+    // 20 huge generic directories (10-29 GiB each) that would otherwise evict
+    // smaller `worth_a_look` findings under a pure byte-rank truncation.
+    for i in 0..20_u64 {
+        let mut f = Node::entry("blob.bin", NodeKind::File, (10 + i) * gib);
+        f.modified = old_mtime;
+        let mut d = Node::directory(format!("big_misc_{i:02}"));
+        d.modified = old_mtime;
+        d.children.push(f);
+        children.push(d);
+    }
+    // 7 `worth_a_look` reclaimable directories (100-700 MiB each).
+    for i in 0..7_u64 {
+        let mut f =
+            Node::entry("cache.dat", NodeKind::File, (100 + i * 100) << 20);
+        f.modified = old_mtime;
+        let mut cache_dir = Node::directory(".cache");
+        cache_dir.modified = old_mtime;
+        cache_dir.children.push(f);
+        let mut proj = Node::directory(format!("proj_{i:02}"));
+        proj.modified = old_mtime;
+        proj.children.push(cache_dir);
+        children.push(proj);
+    }
+
+    let mut root = Node::directory("work");
+    root.children = children;
+    aggregate(&mut root, Metric::Bytes);
+    classify(&mut root);
+
+    let tree_cands = collect_tree_candidates_for_os(
+        Path::new("/srv/work"),
+        None,
+        &root,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+    );
+    let worth_count = tree_cands
+        .items
+        .iter()
+        .filter(|c| c.is_dir && c.from_worth_a_look)
+        .count();
+    let generic_count = tree_cands
+        .items
+        .iter()
+        .filter(|c| c.is_dir && !c.from_worth_a_look)
+        .count();
+    assert_eq!(
+        worth_count, 6,
+        "soft floor must preserve top 6 worth_a_look findings"
+    );
+    assert_eq!(
+        generic_count, 12,
+        "remaining 12 slots stay available for largest generic dirs"
+    );
+
+    let prompt = build_tree_analysis_prompt(
+        Path::new("/srv/work"),
+        TrashOs::Linux,
+        &tree_cands,
+    );
+    assert!(prompt.contains(", source: worth_a_look"));
+    assert!(prompt.contains("never mandatory"));
+    // Generic `big_misc_19` row must NOT carry `source: worth_a_look`.
+    let big_line = prompt
+        .lines()
+        .find(|line| line.contains("/srv/work/big_misc_19"))
+        .expect("largest generic directory present in prompt");
+    assert!(!big_line.contains("source: worth_a_look"));
 }

@@ -199,11 +199,10 @@ fn run() -> Result<()> {
     let start_background_flag = args.background;
     let depth = args.depth;
     let title_root = args.root.clone();
-    let home_at_boot = std::env::home_dir();
-    let native_look = if db_opt.is_some() {
-        app_settings.follow_system_appearance
+    let theme_mode = if db_opt.is_some() {
+        app_settings.theme_mode
     } else {
-        appearance::follows_system(home_at_boot.as_deref())
+        ruum_core::storage::ThemeMode::System
     };
     let close_to_background = app_settings.close_to_background;
     let tray_show_disk_space = app_settings.tray_show_disk_space;
@@ -215,11 +214,13 @@ fn run() -> Result<()> {
         remote_disk: false,
         choose_root: false,
         power: args.power,
-        native_look,
+        theme_mode,
         initial_screen: args.initial_screen,
     };
 
-    let app = gpui_kit::application().with_assets(RuumAssets);
+    let app = gpui_kit::application()
+        .with_assets(RuumAssets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit);
     app.on_reopen(|cx| {
         enter_foreground_mode(cx);
         open_or_navigate_main_window(None, cx);
@@ -229,9 +230,7 @@ fn run() -> Result<()> {
         install_notification_handler(cx);
         app_menu::install_for(i18n::Locale::current(), cx);
         app_menu::set_close_to_background(cx, close_to_background);
-        if native_look {
-            appearance::apply(cx.window_appearance(), cx);
-        }
+        appearance::apply_theme_mode(theme_mode, cx.window_appearance(), cx);
 
         let (ipc_server, ipc_rx) =
             match watchdog_runtime::WatchdogIpcServer::start() {
@@ -338,6 +337,7 @@ fn run() -> Result<()> {
         } else {
             let window = open_main_window(cx, Some(title_root));
             with_runtime_mut(cx, |rt| rt.main_window = Some(window));
+            ensure_ai_stage_watcher(cx);
             bg_adapter.enter_foreground(cx);
             Some(window)
         };
@@ -1193,14 +1193,6 @@ fn open_confirm_window_with_mode(
 
     let (request, responder, response_file) = pending.borrow_mut().take()?;
 
-    let native_look = cx.try_global::<AppRuntime>().map_or_else(
-        || {
-            let home = std::env::home_dir();
-            appearance::follows_system(home.as_deref())
-        },
-        |rt| rt.launch.native_look,
-    );
-
     let window = cx
         .open_window(
             WindowOptions {
@@ -1222,9 +1214,7 @@ fn open_confirm_window_with_mode(
                 ..Default::default()
             },
             move |window, cx| {
-                if native_look {
-                    appearance::follow(window);
-                }
+                appearance::follow(window);
                 window_chrome::observe_window_chrome(window);
                 let entity = cx.new(|cx| {
                     CleanupConfirmWindow::new(
@@ -1658,14 +1648,10 @@ fn open_cleanup_progress_window_with_locale(
         }
     }
 
-    let (cancel, progress, native_look) = {
+    let (cancel, progress) = {
         let rt = cx.try_global::<AppRuntime>()?;
         let task = rt.active_cleanup.as_ref()?;
-        (
-            Arc::clone(&task.cancel),
-            Arc::clone(&task.progress),
-            rt.launch.native_look,
-        )
+        (Arc::clone(&task.cancel), Arc::clone(&task.progress))
     };
     let initial_locale = locale_override.unwrap_or_else(i18n::Locale::current);
 
@@ -1688,9 +1674,7 @@ fn open_cleanup_progress_window_with_locale(
                 ..Default::default()
             },
             move |window, cx| {
-                if native_look {
-                    appearance::follow(window);
-                }
+                appearance::follow(window);
                 window_chrome::observe_window_chrome(window);
                 let entity = cx.new(|cx| {
                     let mut win =
@@ -1877,14 +1861,6 @@ pub(crate) fn open_remote_connect_confirm_window_with_mode(
 
     let (request, responder, response_file) = pending.borrow_mut().take()?;
 
-    let native_look = cx.try_global::<AppRuntime>().map_or_else(
-        || {
-            let home = std::env::home_dir();
-            appearance::follows_system(home.as_deref())
-        },
-        |rt| rt.launch.native_look,
-    );
-
     let window = cx
         .open_window(
             WindowOptions {
@@ -1906,9 +1882,7 @@ pub(crate) fn open_remote_connect_confirm_window_with_mode(
                 ..Default::default()
             },
             move |window, cx| {
-                if native_look {
-                    appearance::follow(window);
-                }
+                appearance::follow(window);
                 window_chrome::observe_window_chrome(window);
                 let entity = cx.new(|cx| {
                     RemoteConnectConfirmWindow::new(
@@ -1985,6 +1959,7 @@ pub(crate) fn sync_runtime_app_settings(
 ) {
     with_runtime_mut(cx, |rt| {
         rt.tray_show_disk_space = settings.tray_show_disk_space;
+        rt.launch.theme_mode = settings.theme_mode;
     });
 }
 
@@ -2038,6 +2013,40 @@ pub(crate) fn refresh_tray_cleanup_status(cx: &App) {
     {
         tray.set_cleanup_progress(cleanup_status);
     }
+}
+
+/// Clear any cached `AppRuntime` window handle matching `closed_id` so closing
+/// a window leaves no stale handle behind.
+pub(crate) fn clear_closed_window_handle(
+    closed_id: gpui_kit::WindowId,
+    cx: &mut App,
+) {
+    with_runtime_mut(cx, |rt| {
+        if rt
+            .main_window
+            .is_some_and(|handle| handle.window_id() == closed_id)
+        {
+            rt.main_window = None;
+        }
+        if rt
+            .confirm_window
+            .is_some_and(|handle| handle.window_id() == closed_id)
+        {
+            rt.confirm_window = None;
+        }
+        if rt
+            .cleanup_progress_window
+            .is_some_and(|handle| handle.window_id() == closed_id)
+        {
+            rt.cleanup_progress_window = None;
+        }
+        if rt
+            .remote_connect_window
+            .is_some_and(|handle| handle.window_id() == closed_id)
+        {
+            rt.remote_connect_window = None;
+        }
+    });
 }
 
 /// Transition the process into tray-resident background presentation mode.
@@ -2125,7 +2134,7 @@ pub(crate) struct LaunchConfig {
     remote_disk: bool,
     choose_root: bool,
     power: Option<power::PowerEfficiency>,
-    native_look: bool,
+    theme_mode: ruum_core::storage::ThemeMode,
     initial_screen: Option<Screen>,
 }
 
@@ -2185,6 +2194,63 @@ struct ActiveAiJob {
     seq: u64,
 }
 
+/// Return whether a local AI analysis job (manual or watchdog) is currently
+/// active in [`AppRuntime`].
+#[must_use]
+pub(crate) fn is_local_ai_job_active(cx: &App) -> bool {
+    cx.try_global::<AppRuntime>().is_some_and(|rt| {
+        rt.active_ai_jobs
+            .contains_key(&AiEventKey::DiskCleanupLocal)
+    })
+}
+
+/// Ensure a live stage-watcher task is running whenever both a main window and
+/// at least one active AI job exist (covers jobs started in background before
+/// the main window opened).
+pub(crate) fn ensure_ai_stage_watcher(cx: &mut App) {
+    let signal = {
+        let Some(rt) = cx.try_global::<AppRuntime>() else {
+            return;
+        };
+        if rt.ai_stage_watcher_active
+            || rt.main_window.is_none()
+            || rt.active_ai_jobs.is_empty()
+        {
+            return;
+        }
+        Arc::clone(&rt.ai_stage_signal)
+    };
+    with_runtime_mut(cx, |rt| {
+        rt.ai_stage_watcher_active = true;
+    });
+    cx.spawn(async move |cx| {
+        loop {
+            signal.wait().await;
+            let keep_going = cx.update(|cx| {
+                let (maybe_win, has_jobs) = {
+                    let Some(rt) = cx.try_global::<AppRuntime>() else {
+                        return false;
+                    };
+                    (rt.main_window, !rt.active_ai_jobs.is_empty())
+                };
+                if let Some(window) = maybe_win {
+                    let _ = window.update(cx, |_, _, cx| cx.notify());
+                }
+                if !has_jobs {
+                    with_runtime_mut(cx, |rt| {
+                        rt.ai_stage_watcher_active = false;
+                    });
+                }
+                has_jobs
+            });
+            if !keep_going {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 /// Registers an active AI job under per-key anti-reentry semantics:
 /// - `Watchdog` silently yields if any job is already active for `key`.
 /// - `Manual` rejects duplicate `Manual` runs for `key`, and supersedes an
@@ -2198,7 +2264,7 @@ pub(crate) fn begin_ai_job(
     if !cx.has_global::<AppRuntime>() {
         return Some((1, token));
     }
-    let stage_watcher_needed = {
+    let (seq, maybe_win) = {
         let rt = cx.global_mut::<AppRuntime>();
         if let Some(existing) = rt.active_ai_jobs.get(&key) {
             let allow_supersede = origin == AiAnalysisOrigin::Manual
@@ -2227,51 +2293,22 @@ pub(crate) fn begin_ai_job(
         if let Some(tray) = &rt.tray {
             tray.set_ai_analysis_running(rt.background_analysis_in_flight);
         }
-        let spawn_watcher =
-            !rt.ai_stage_watcher_active && rt.main_window.is_some();
-        if spawn_watcher {
-            rt.ai_stage_watcher_active = true;
-        }
-        let sig = Arc::clone(&rt.ai_stage_signal);
-        sig.notify();
-        (seq, spawn_watcher.then_some(sig))
+        rt.ai_stage_signal.notify();
+        (seq, rt.main_window)
     };
 
-    if let Some(signal) = stage_watcher_needed.1 {
-        cx.spawn(async move |cx| {
-            loop {
-                signal.wait().await;
-                let keep_going = cx.update(|cx| {
-                    let (maybe_win, has_jobs) = {
-                        let Some(rt) = cx.try_global::<AppRuntime>() else {
-                            return false;
-                        };
-                        (rt.main_window, !rt.active_ai_jobs.is_empty())
-                    };
-                    if let Some(window) = maybe_win {
-                        let _ = window.update(cx, |_, _, cx| cx.notify());
-                    }
-                    if !has_jobs {
-                        with_runtime_mut(cx, |rt| {
-                            rt.ai_stage_watcher_active = false;
-                        });
-                    }
-                    has_jobs
-                });
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
+    if let Some(window) = maybe_win {
+        let _ = window.update(cx, |_, _, cx| cx.notify());
     }
+    ensure_ai_stage_watcher(cx);
 
-    Some((stage_watcher_needed.0, token))
+    Some((seq, token))
 }
 
 /// Clears an active AI job only if its sequence matches `seq` (stale superseded
 /// jobs must not clear newer runs).
 pub(crate) fn finish_ai_job(key: &AiEventKey, seq: u64, cx: &mut App) {
+    let mut maybe_win = None;
     with_runtime_mut(cx, |rt| {
         if rt.active_ai_jobs.get(key).is_some_and(|job| job.seq == seq) {
             rt.active_ai_jobs.remove(key);
@@ -2284,7 +2321,11 @@ pub(crate) fn finish_ai_job(key: &AiEventKey, seq: u64, cx: &mut App) {
             tray.set_ai_analysis_running(rt.background_analysis_in_flight);
         }
         rt.ai_stage_signal.notify();
+        maybe_win = rt.main_window;
     });
+    if let Some(window) = maybe_win {
+        let _ = window.update(cx, |_, _, cx| cx.notify());
+    }
 }
 
 pub(crate) fn ai_stage_slot_and_signal(
@@ -2407,7 +2448,7 @@ pub(crate) fn install_test_runtime(
             remote_disk: false,
             choose_root,
             power: None,
-            native_look: false,
+            theme_mode: ruum_core::storage::ThemeMode::System,
             initial_screen: None,
         },
         cred_store: None,
@@ -2624,7 +2665,6 @@ fn open_main_window(
     };
     let home = std::env::home_dir();
     let title_root = title_root_override.unwrap_or_else(|| launch.root.clone());
-    let native_look = launch.native_look;
     let win_size =
         initial_main_window_size(cx.primary_display().map(|d| d.bounds().size));
 
@@ -2662,9 +2702,7 @@ fn open_main_window(
                 ..Default::default()
             },
             move |window, cx| {
-                if native_look {
-                    appearance::follow(window);
-                }
+                appearance::follow(window);
                 window_chrome::observe_window_chrome(window);
                 cx.new(|cx| {
                     let mut app = if launch.choose_root {
@@ -2833,6 +2871,7 @@ pub(crate) fn open_or_navigate_main_window(
         });
     }
     with_runtime_mut(cx, |rt| rt.main_window = Some(window));
+    ensure_ai_stage_watcher(cx);
     enter_foreground_mode(cx);
 }
 
@@ -3270,6 +3309,7 @@ fn maybe_run_in_app_watchdog_tick(cx: &mut App) {
 }
 
 fn trigger_background_ai_analysis(cx: &mut App) {
+    open_or_navigate_main_window(None, cx);
     let windows = cx.windows();
     let main_open = cx
         .try_global::<AppRuntime>()
@@ -3305,6 +3345,14 @@ pub(crate) fn trigger_background_ai_analysis_with(
     let cancel_for_bg = cancel_token.clone();
     let cancel_flag = cancel_token.flag();
     let (stage_slot, stage_signal) = ai_stage_slot_and_signal(&event_key, cx);
+    let initial_stage = if !cfg!(test) || home_override.is_some() {
+        ruum_core::AiProgressStage::Scanning
+    } else {
+        ruum_core::AiProgressStage::Connecting
+    };
+    stage_slot.store(initial_stage.as_raw(), Ordering::Release);
+    stage_signal.notify();
+    ensure_ai_stage_watcher(cx);
     let stage_signal_cb = Arc::clone(&stage_signal);
     let on_stage: Arc<dyn Fn(ruum_core::AiProgressStage) + Send + Sync> =
         Arc::new(move |_| {
@@ -3663,17 +3711,11 @@ where
     Ok(None)
 }
 
-fn resolve_native_look_from_db() -> bool {
+fn resolve_theme_mode_from_db() -> ruum_core::storage::ThemeMode {
     StorageDb::open_default()
         .ok()
         .and_then(|db| db.load_app_settings().ok())
-        .map_or_else(
-            || {
-                let home = std::env::home_dir();
-                appearance::follows_system(home.as_deref())
-            },
-            |s| s.follow_system_appearance,
-        )
+        .map_or(ruum_core::storage::ThemeMode::System, |s| s.theme_mode)
 }
 
 fn run_confirm_dialog(args: ConfirmDialogArgs) -> Result<()> {
@@ -3684,14 +3726,17 @@ fn run_confirm_dialog(args: ConfirmDialogArgs) -> Result<()> {
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit)
         .run(move |cx| {
             gpui_omarchy::init(cx);
             install_notification_handler(cx);
             app_menu::install_for(i18n::Locale::current(), cx);
             app_menu::set_confirm_only(cx, true);
-            if resolve_native_look_from_db() {
-                appearance::apply(cx.window_appearance(), cx);
-            }
+            appearance::apply_theme_mode(
+                resolve_theme_mode_from_db(),
+                cx.window_appearance(),
+                cx,
+            );
             let _ = open_confirm_window_with_mode(
                 request,
                 None,
@@ -3712,13 +3757,16 @@ fn run_remote_connect_confirm_dialog(args: ConfirmDialogArgs) -> Result<()> {
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
+        .with_quit_mode(gpui_kit::QuitMode::Explicit)
         .run(move |cx| {
             gpui_omarchy::init(cx);
             app_menu::install_for(i18n::Locale::current(), cx);
             app_menu::set_confirm_only(cx, true);
-            if resolve_native_look_from_db() {
-                appearance::apply(cx.window_appearance(), cx);
-            }
+            appearance::apply_theme_mode(
+                resolve_theme_mode_from_db(),
+                cx.window_appearance(),
+                cx,
+            );
             let _ = open_remote_connect_confirm_window_with_mode(
                 request,
                 None,

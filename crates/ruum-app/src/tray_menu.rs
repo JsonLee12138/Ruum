@@ -320,8 +320,11 @@ impl TrayMenu {
         self.cleanup_progress_item.set_enabled(cleanup.is_some());
     }
 
-    /// Enable or disable the tray AI-analysis action while an analysis is active.
+    /// Enable or disable the tray AI-analysis action and update its label
+    /// while an analysis is active.
     pub fn set_ai_analysis_running(&self, running: bool) {
+        self.run_ai_item
+            .set_text(format_run_ai_label(running, self.locale));
         self.run_ai_item.set_enabled(!running);
     }
 
@@ -447,6 +450,16 @@ pub fn format_check_updates_label(
     match version.map(str::trim).filter(|v| !v.is_empty()) {
         Some(ver) => common::tray_update_available(ver, locale),
         None => common::tray_check_updates(locale).to_owned(),
+    }
+}
+
+/// Format the localized tray menu item label for AI analysis idle vs. running.
+#[must_use]
+pub fn format_run_ai_label(running: bool, locale: Locale) -> String {
+    if running {
+        common::tray_run_ai_analysis_running(locale).to_owned()
+    } else {
+        common::tray_run_ai_analysis(locale).to_owned()
     }
 }
 
@@ -695,6 +708,21 @@ mod tests {
             let tip_off = format_tray_tooltip(Some(space), false, locale);
             assert!(tip_off.contains("42 GiB"));
             assert!(tip_off.starts_with("ruum \u{2014} "));
+        }
+    }
+
+    #[test]
+    fn run_ai_label_distinguishes_idle_and_running_across_locales() {
+        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
+            let idle = format_run_ai_label(false, locale);
+            let running = format_run_ai_label(true, locale);
+            assert!(!idle.is_empty());
+            assert!(!running.is_empty());
+            assert_ne!(idle, running);
+            if locale != Locale::En {
+                assert_ne!(idle, format_run_ai_label(false, Locale::En));
+                assert_ne!(running, format_run_ai_label(true, Locale::En));
+            }
         }
     }
 }

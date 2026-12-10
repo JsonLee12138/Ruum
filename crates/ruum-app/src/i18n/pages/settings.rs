@@ -557,13 +557,43 @@ pub const fn general_include_hidden(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_follow_appearance(locale: Locale) -> &'static str {
+pub const fn general_theme_mode(locale: Locale) -> &'static str {
     pick(
         locale,
-        "Follow System Light/Dark Appearance",
-        "\u{8ddf}\u{968f}\u{7cfb}\u{7edf}\u{6d45}\u{8272}/\u{6df1}\u{8272}\u{5916}\u{89c2}",
-        "\u{30b7}\u{30b9}\u{30c6}\u{30e0}\u{306e}\u{30e9}\u{30a4}\u{30c8}/\u{30c0}\u{30fc}\u{30af}\u{5916}\u{89b3}\u{306b}\u{5f93}\u{3046}",
-        "\u{c2dc}\u{c2a4}\u{d15c} \u{b77c}\u{c774}\u{d2b8}/\u{b2e4}\u{d06c} \u{baa8}\u{c591} \u{b530}\u{b974}\u{ae30}",
+        "Theme Appearance",
+        "\u{4e3b}\u{9898}\u{5916}\u{89c2}",
+        "\u{30c6}\u{30fc}\u{30de}\u{5916}\u{89b3}",
+        "\u{d14c}\u{b9c8} \u{baa8}\u{c591}",
+    )
+}
+
+pub const fn theme_mode_system(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "System",
+        "\u{8ddf}\u{968f}\u{7cfb}\u{7edf}",
+        "\u{30b7}\u{30b9}\u{30c6}\u{30e0}",
+        "\u{c2dc}\u{c2a4}\u{d15c}",
+    )
+}
+
+pub const fn theme_mode_light(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Light",
+        "\u{6d45}\u{8272}",
+        "\u{30e9}\u{30a4}\u{30c8}",
+        "\u{b77c}\u{c774}\u{d2b8}",
+    )
+}
+
+pub const fn theme_mode_dark(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Dark",
+        "\u{6df1}\u{8272}",
+        "\u{30c0}\u{30fc}\u{30af}",
+        "\u{b2e4}\u{d06c}",
     )
 }
 

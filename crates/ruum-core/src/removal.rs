@@ -1529,14 +1529,6 @@ fn execute_target_with_tool_or_fallback(
     tool_runner: &dyn ToolCommandRunner,
     cancel: &AtomicBool,
 ) -> (io::Result<()>, u64, bool) {
-    if cancel.load(Ordering::Acquire) {
-        return (
-            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled")),
-            0,
-            true,
-        );
-    }
-
     if let Some(spec) = tool_adapter.match_path(&target.path, tool_env) {
         let sys_path = host_syscall_path(&target.path);
         // Never pass a symlink or junction to an external CLI: external CLIs

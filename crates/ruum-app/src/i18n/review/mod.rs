@@ -82,6 +82,105 @@ pub const fn delete_confirm(locale: Locale) -> &'static str {
     )
 }
 
+pub fn native_confirm_title(count: usize, locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            if count == 1 {
+                "Run native cache cleanup?".to_owned()
+            } else {
+                format!("Run {count} native cache cleanups?")
+            }
+        }
+        Locale::Zh => {
+            if count == 1 {
+                "执行工具原生缓存清理？".to_owned()
+            } else {
+                format!("执行 {count} 项工具原生缓存清理？")
+            }
+        }
+        Locale::Ja => {
+            if count == 1 {
+                "ツールのネイティブキャッシュ削除を実行しますか？".to_owned()
+            } else {
+                format!("{count} 件のネイティブキャッシュ削除を実行しますか？")
+            }
+        }
+        Locale::Ko => {
+            if count == 1 {
+                "도구 기본 캐시 정리를 실행할까요?".to_owned()
+            } else {
+                format!("도구 기본 캐시 정리 {count}건을 실행할까요?")
+            }
+        }
+    }
+}
+
+pub fn native_confirm_body(
+    bytes: &str,
+    native_count: usize,
+    has_other_trash: bool,
+    locale: Locale,
+) -> String {
+    match (locale, has_other_trash) {
+        (Locale::En, true) => format!(
+            "Up to {bytes} affected. {native_count} marked tool cache(s) \
+             will run their native CLI directly without moving to the trash \
+             (falling back to trash if unavailable); remaining items will \
+             move to the trash."
+        ),
+        (Locale::En, false) => format!(
+            "Up to {bytes} affected. {native_count} marked tool cache(s) \
+             will run their native CLI directly without moving to the trash \
+             (falling back to trash if the CLI is missing or fails)."
+        ),
+        (Locale::Zh, true) => format!(
+            "最多涉及 {bytes}。其中 {native_count} 项工具缓存将优先直接调用原生命令清理（不经过废纸篓，若不可用则自动回退）；其余项目将移至废纸篓。"
+        ),
+        (Locale::Zh, false) => format!(
+            "最多涉及 {bytes}。选中的 {native_count} 项工具缓存将优先直接调用原生命令清理（不经过废纸篓，若 CLI 缺失或失败将自动回退）。"
+        ),
+        (Locale::Ja, true) => format!(
+            "最大 {bytes} が対象です。{native_count} 件のツールキャッシュはゴミ箱を経由せずネイティブコマンドを直接実行します（利用不可時は通常処理へフォールバック）。残りの項目はゴミ箱へ移動します。"
+        ),
+        (Locale::Ja, false) => format!(
+            "最大 {bytes} が対象です。{native_count} 件のツールキャッシュはゴミ箱を経由せずネイティブコマンドを直接実行します（利用不可・失敗時はフォールバックします）。"
+        ),
+        (Locale::Ko, true) => format!(
+            "최대 {bytes}가 대상입니다. {native_count}개 도구 캐시는 휴지통을 거치지 않고 기본 명령을 직접 실행하며(사용 불가 시 자동 대체), 나머지 항목은 휴지통으로 이동합니다."
+        ),
+        (Locale::Ko, false) => format!(
+            "최대 {bytes}가 대상입니다. 선택한 {native_count}개 도구 캐시는 휴지통을 거치지 않고 기본 명령을 직접 실행합니다(CLI 미설치 또는 실패 시 자동 대체)."
+        ),
+    }
+}
+
+pub const fn native_confirm_action(locale: Locale) -> &'static str {
+    pick(locale, "Clean now", "立即清理", "今すぐ実行", "지금 정리")
+}
+
+pub const fn native_tool_summary_note(
+    has_prune: bool,
+    locale: Locale,
+) -> &'static str {
+    if has_prune {
+        pick(
+            locale,
+            "Tagged caches run their native CLI first (without Trash; falling back on error). Prune commands only remove unreferenced entries.",
+            "带命令标签的缓存将优先调用工具原生命令清理（不经废纸篓，失败自动回退）。prune 仅清理未被项目引用的条目。",
+            "コマンドバッジ付きキャッシュはネイティブコマンドを優先実行します（ゴミ箱経由なし・失敗時フォールバック）。prune は未参照項目のみ削除します。",
+            "명령 배지가 표시된 캐시는 도구 기본 명령을 우선 실행합니다(휴지통 미경유, 실패 시 자동 대체). prune은 미참조 항목만 정리합니다.",
+        )
+    } else {
+        pick(
+            locale,
+            "Tagged caches run their native CLI first (without Trash; falling back on error).",
+            "带命令标签的缓存将优先调用工具原生命令清理（不经废纸篓，失败自动回退）。",
+            "コマンドバッジ付きキャッシュはネイティブコマンドを優先実行します（ゴミ箱経由なし・失敗時フォールバック）。",
+            "명령 배지가 표시된 캐시는 도구 기본 명령을 우선 실행합니다(휴지통 미경유, 실패 시 자동 대체).",
+        )
+    }
+}
+
 // ── review screen ───────────────────────────────────────────────────────
 
 pub const fn review_title(locale: Locale) -> &'static str {

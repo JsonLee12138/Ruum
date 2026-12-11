@@ -61,6 +61,12 @@ use ruum_core::storage::{
 use ruum_core::terminal_launcher::{TerminalEnv, TerminalFactory};
 #[cfg(test)]
 use ruum_core::terminal_launcher::{TerminalLaunchPlan, TerminalOs};
+#[cfg(test)]
+use ruum_core::tool_cleaner::StdToolCommandRunner;
+use ruum_core::tool_cleaner::{
+    ToolCleanSpec, ToolCleanerAdapter, ToolCleanerEnv, ToolCleanerFactory,
+    ToolCleanerOs,
+};
 use ruum_core::tree::{Metric, Node, path_of};
 use ruum_core::treemap::{
     LayoutOptions, Rect, Tile, TileKind, hit, layout_filtered,
@@ -11309,6 +11315,75 @@ impl Ruum {
         cx.notify();
     }
 
+    /// Resolve the [`ToolCleanerAdapter`] and [`ToolCleanerEnv`] for the active
+    /// local or remote session without touching the filesystem.
+    #[must_use]
+    pub fn tool_cleaner_context(
+        &self,
+    ) -> (Box<dyn ToolCleanerAdapter>, ToolCleanerEnv) {
+        if self.remote.is_some() {
+            let os = if self.remote_platform.eq_ignore_ascii_case("macos") {
+                ToolCleanerOs::MacOs
+            } else {
+                ToolCleanerOs::Linux
+            };
+            return (
+                ToolCleanerFactory::create_for(os),
+                ToolCleanerEnv::with_home(self.home.as_deref()),
+            );
+        }
+        #[cfg(test)]
+        if let Some(env) = &self.trash_env {
+            let os = match self.trash_os.unwrap_or_else(
+                ruum_core::trash_adapter::TrashAdapterFactory::current_os,
+            ) {
+                ruum_core::trash_adapter::TrashOs::MacOs => {
+                    ToolCleanerOs::MacOs
+                }
+                ruum_core::trash_adapter::TrashOs::Linux => {
+                    ToolCleanerOs::Linux
+                }
+                ruum_core::trash_adapter::TrashOs::Windows => {
+                    ToolCleanerOs::Windows
+                }
+            };
+            return (
+                ToolCleanerFactory::create_for(os),
+                ToolCleanerEnv::with_home(env.home.as_deref()),
+            );
+        }
+        let mut env = ToolCleanerEnv::current();
+        if let Some(home) = &self.home {
+            env.home = Some(home.clone());
+        }
+        (ToolCleanerFactory::create(), env)
+    }
+
+    /// Match a single path against supported native cache cleanup commands.
+    #[must_use]
+    pub fn match_tool_cleaner(&self, path: &Path) -> Option<ToolCleanSpec> {
+        let (adapter, env) = self.tool_cleaner_context();
+        adapter.match_path(path, &env)
+    }
+
+    /// Count how many planned targets match a native cleanup command (and whether
+    /// any of them use `prune` semantics).
+    #[must_use]
+    pub fn native_tool_stats(&self, plan: &Plan) -> (usize, bool) {
+        let (adapter, env) = self.tool_cleaner_context();
+        let mut count = 0_usize;
+        let mut has_prune = false;
+        for target in &plan.targets {
+            if let Some(spec) = adapter.match_path(&target.path, &env) {
+                count += 1;
+                if spec.is_prune() {
+                    has_prune = true;
+                }
+            }
+        }
+        (count, has_prune)
+    }
+
     /// The plan the review screen shows and the removal runs.
     pub fn plan(&self) -> Plan {
         if self.remote.is_some() {
@@ -11683,7 +11758,8 @@ impl Ruum {
         if plan.is_empty() {
             return;
         }
-        if self.removal_mode == RemovalMode::Permanent {
+        let (native_count, _) = self.native_tool_stats(&plan);
+        if self.removal_mode == RemovalMode::Permanent || native_count > 0 {
             self.confirm_open = true;
             self.focus_request = Some(FocusTarget::Dialog);
             cx.notify();
@@ -11772,11 +11848,15 @@ impl Ruum {
             );
             let adapter =
                 ruum_core::trash_adapter::TrashAdapterFactory::create_for(os);
-            return ruum_core::removal::spawn_with_trash_adapter(
+            let (tool_adapter, tool_env) = self.tool_cleaner_context();
+            return ruum_core::removal::spawn_with_adapters(
                 plan,
                 self.removal_mode,
                 adapter,
                 env.clone(),
+                tool_adapter,
+                tool_env,
+                std::sync::Arc::new(StdToolCommandRunner),
             );
         }
         ruum_core::removal::spawn(plan, self.removal_mode)

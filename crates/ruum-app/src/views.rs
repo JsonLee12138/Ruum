@@ -340,7 +340,12 @@ fn delete_dialog(app: &Ruum, cx: &mut Context<'_, Ruum>) -> impl IntoElement {
     let plan = app.plan();
     let total_count = plan.targets.len();
     let total_bytes = plan.bytes();
-    let title = if total_count == 1 {
+    let (native_count, _) = app.native_tool_stats(&plan);
+    let is_native_trash_confirm =
+        app.removal_mode == RemovalMode::Trash && native_count > 0;
+    let title = if is_native_trash_confirm {
+        crate::i18n::review::native_confirm_title(native_count, locale)
+    } else if total_count == 1 {
         crate::i18n::review::delete_title_single(
             &short_name(&plan.targets[0].path),
             locale,
@@ -348,8 +353,21 @@ fn delete_dialog(app: &Ruum, cx: &mut Context<'_, Ruum>) -> impl IntoElement {
     } else {
         crate::i18n::review::delete_title_many(total_count, locale)
     };
-    let body =
-        crate::i18n::review::delete_body(&human_bytes(total_bytes), locale);
+    let body = if is_native_trash_confirm {
+        crate::i18n::review::native_confirm_body(
+            &human_bytes(total_bytes),
+            native_count,
+            total_count > native_count,
+            locale,
+        )
+    } else {
+        crate::i18n::review::delete_body(&human_bytes(total_bytes), locale)
+    };
+    let confirm_label = if is_native_trash_confirm {
+        crate::i18n::review::native_confirm_action(locale)
+    } else {
+        crate::i18n::review::delete_confirm(locale)
+    };
     let confirm = cx.entity().downgrade();
     let cancel = confirm.clone();
     let actions = div()
@@ -372,7 +390,7 @@ fn delete_dialog(app: &Ruum, cx: &mut Context<'_, Ruum>) -> impl IntoElement {
         .child(
             dialog_button(
                 "delete-confirm",
-                crate::i18n::review::delete_confirm(locale),
+                confirm_label,
                 ButtonVariant::Danger,
                 cx,
             )
@@ -4696,6 +4714,10 @@ fn mark_row(
 ) -> Div {
     let locale = app.locale;
     let root_value = app.tree().map_or(0, |tree| tree.bytes);
+    let native_command = (!covered && blocked.is_none())
+        .then(|| app.match_tool_cleaner(&item.path))
+        .flatten()
+        .map(|spec| spec.display_command());
     let path_text = crate::marks::display_path(&item.path, app.home.as_deref());
     let color = if blocked.is_some() || covered {
         theme.secondary
@@ -4755,6 +4777,9 @@ fn mark_row(
                 cx,
             )
         }))
+        .children(
+            native_command.map(|cmd| widgets::chip(cmd, theme.accent, cx)),
+        )
         .child(div().w(size::SHARE_LANE).flex_shrink_0().child(
             widgets::glyph_bar(
                 item.bytes,
@@ -4851,6 +4876,16 @@ fn review_summary(
         }
     };
 
+    let (native_count, has_prune) = app.native_tool_stats(plan);
+    let native_note = (native_count > 0 && app.remote.is_none()).then(|| {
+        div()
+            .text_size(text::CAPTION)
+            .text_color(theme.accent)
+            .child(crate::i18n::review::native_tool_summary_note(
+                has_prune, locale,
+            ))
+    });
+
     let mut panel = div()
         .flex()
         .flex_col()
@@ -4876,7 +4911,8 @@ fn review_summary(
                         .text_size(text::CAPTION)
                         .text_color(theme.secondary)
                         .child(explanation),
-                ),
+                )
+                .children(native_note),
         )
         .child(
             div()

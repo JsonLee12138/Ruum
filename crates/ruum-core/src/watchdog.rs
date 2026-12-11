@@ -3269,4 +3269,58 @@ mod tests {
         );
         drop(tagged);
     }
+
+    #[test]
+    fn execute_confirmed_cleanup_records_prune_target_even_when_dir_remains() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let store = home.join(".pnpm-store");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("blob.bin"), vec![b'z'; 4096]).unwrap();
+
+        let items = vec![ProposalItem::new(
+            store.clone(),
+            4096,
+            RemovalMode::Permanent,
+            Some("pnpm store prune".to_owned()),
+            None,
+        )];
+        let mut spawn_prune_mock =
+            |plan: crate::removal::Plan, _mode: RemovalMode| {
+                let (sender, events) = std::sync::mpsc::channel();
+                let cancel = std::sync::Arc::new(AtomicBool::new(false));
+                let target_path = plan.targets[0].path.clone();
+                let _ = sender
+                    .send(crate::removal::RemovalEvent::Start { total: 1 });
+                // Simulate `prune`: directory remains on disk, partial bytes freed.
+                let _ = sender.send(crate::removal::RemovalEvent::Item {
+                    path: target_path,
+                    bytes: 2048,
+                    outcome: Ok(()),
+                });
+                let _ = sender.send(crate::removal::RemovalEvent::Done {
+                    removed: 1,
+                    bytes: 2048,
+                    failed: 0,
+                });
+                crate::removal::RemovalHandle::from_parts(events, cancel)
+            };
+        let mut events = Vec::new();
+        let mut hooks = CleanupRunnerHooks {
+            log_error: &mut |_, _| {},
+            on_event: &mut |ev| events.push(ev),
+            spawn_plan: &mut spawn_prune_mock,
+            on_worker_cancelled: &mut || {},
+        };
+        let (bytes, count, cleaned, cancelled) =
+            execute_confirmed_cleanup_with_hooks(
+                &items, home, None, &mut hooks,
+            );
+        assert!(!cancelled);
+        assert_eq!(count, 1);
+        assert_eq!(bytes, 2048);
+        assert!(store.exists(), "prune keeps the store directory");
+        assert_eq!(cleaned, vec![store]);
+        assert!(!events.is_empty());
+    }
 }

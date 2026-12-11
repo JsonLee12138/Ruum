@@ -66,6 +66,7 @@ pub mod storage;
 pub mod telemetry;
 #[cfg(feature = "service")]
 pub mod terminal_launcher;
+pub mod tool_cleaner;
 pub mod trash_adapter;
 pub mod tree;
 pub mod treemap;

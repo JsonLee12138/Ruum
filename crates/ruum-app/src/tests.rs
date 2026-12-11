@@ -18949,3 +18949,61 @@ fn inline_filter_blocks_shortcuts_shows_caret_and_selects_all_on_reopen(
         assert_eq!(input.read(cx).selected_range(), 0..4);
     });
 }
+
+#[gpui_kit::test]
+fn review_shows_native_tool_chip_and_requires_confirmation_in_trash_mode(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let store = temp.path().join(".pnpm-store");
+    std::fs::create_dir_all(&store).expect("mkdir store");
+    std::fs::write(store.join("pkg.bin"), vec![b'x'; 8192]).expect("write");
+
+    let (view, cx) = view_over(temp.path(), cx);
+    let store_for_update = store.clone();
+    let home_for_update = temp.path().to_path_buf();
+    update(&view, cx, |app, cx| {
+        app.trash_env = Some(ruum_core::trash_adapter::TrashEnv {
+            home: Some(home_for_update),
+            ..Default::default()
+        });
+        app.removal_mode = RemovalMode::Trash;
+        app.marks.toggle(ruum_core::removal::Target {
+            path: store_for_update,
+            bytes: 8192,
+            is_dir: true,
+            hidden: true,
+        });
+        app.screen = Screen::Review;
+        cx.notify();
+    });
+    draw(cx);
+
+    let (matched, stats) = read(&view, cx, |app| {
+        let plan = app.plan();
+        (
+            app.match_tool_cleaner(&store).map(|s| s.display_command()),
+            app.native_tool_stats(&plan),
+        )
+    });
+    assert_eq!(matched, Some("pnpm store prune"));
+    assert_eq!(stats, (1, true));
+
+    // Pressing Enter in default Trash mode MUST open the confirmation dialog
+    // rather than silently invoking irreversible native CLI cleanup.
+    press(cx, "enter");
+    draw(cx);
+    assert!(
+        read(&view, cx, |app| app.confirm_open),
+        "native-command target must require confirmation even in Trash mode"
+    );
+    assert!(
+        store.exists(),
+        "store must remain untouched before confirming"
+    );
+
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.confirm_open));
+    assert!(store.exists());
+}

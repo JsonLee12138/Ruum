@@ -22,6 +22,7 @@ use crate::remote::Header;
 use crate::removal::{Target, normalize, plan_remote_for_os, validate_header};
 use crate::size::human_bytes;
 use crate::space::SpaceInfo;
+use crate::tool_cleaner::{ToolCleanerOs, remote_tool_command_for_os};
 use crate::trash_adapter::{
     TrashAdapter, TrashAdapterFactory, TrashDisposition, TrashEnv, TrashOs,
 };
@@ -254,6 +255,35 @@ pub fn delete_script_for(
     delete_script_for_platform(targets, root, host, "linux", identity)
 }
 
+const fn tool_os_for_trash_os(os: TrashOs) -> ToolCleanerOs {
+    match os {
+        TrashOs::MacOs => ToolCleanerOs::MacOs,
+        TrashOs::Linux => ToolCleanerOs::Linux,
+        TrashOs::Windows => ToolCleanerOs::Windows,
+    }
+}
+
+fn infer_home_from_root(root: &Path, target_os: TrashOs) -> Option<PathBuf> {
+    let raw = root.to_str()?;
+    let trimmed = raw.trim_end_matches('/');
+    match target_os {
+        TrashOs::MacOs => {
+            let rest = trimmed.strip_prefix("/Users/")?;
+            let user = rest.split('/').next()?;
+            (!user.is_empty()).then(|| PathBuf::from(format!("/Users/{user}")))
+        }
+        TrashOs::Linux => {
+            if trimmed == "/root" || trimmed.starts_with("/root/") {
+                return Some(PathBuf::from("/root"));
+            }
+            let rest = trimmed.strip_prefix("/home/")?;
+            let user = rest.split('/').next()?;
+            (!user.is_empty()).then(|| PathBuf::from(format!("/home/{user}")))
+        }
+        TrashOs::Windows => None,
+    }
+}
+
 /// Same as [`delete_script_for`], choosing the trash adapter and shell guards
 /// for the scanned machine's `platform` (`"macos"` vs Linux).
 pub fn delete_script_for_platform(
@@ -264,10 +294,11 @@ pub fn delete_script_for_platform(
     identity: Option<&HostIdentity>,
 ) -> String {
     let target_os = script_trash_os_for_platform(platform);
+    let inferred_home = infer_home_from_root(root, target_os);
     let body = build_payload_body(
         targets,
         root,
-        None,
+        inferred_home.as_deref(),
         identity,
         target_os,
         &[],
@@ -397,6 +428,22 @@ pub fn build_remote_cleanup_script(
         }
     }
 
+    let tool_os = tool_os_for_trash_os(target_os);
+    let mut native_cmds = Vec::new();
+    for t in &plan.targets {
+        if let Some(tool_spec) = remote_tool_command_for_os(
+            &t.path,
+            spec.header.home.as_deref(),
+            tool_os,
+        ) {
+            native_cmds.push(format!(
+                "{} ({})",
+                tool_spec.display_command,
+                t.path.display()
+            ));
+        }
+    }
+
     let docker_notice = match &spec.header.docker {
         DockerProbeStatus::PermissionDenied { socket_hint } => Some(format!(
             "Docker cleanup skipped: permission denied on {} (read-only).",
@@ -423,6 +470,13 @@ pub fn build_remote_cleanup_script(
         human_bytes(reclaim_bytes),
         docker_cmds.len()
     );
+    for cmd in &native_cmds {
+        let _ = writeln!(
+            script,
+            "# Native tool cleanup: {}",
+            cmd.replace(['\r', '\n'], " ")
+        );
+    }
     for cmd in &docker_cmds {
         let _ = writeln!(script, "# Docker command: {cmd}");
     }
@@ -454,6 +508,9 @@ pub fn build_remote_cleanup_script(
         plan.targets.len(),
         human_bytes(reclaim_bytes)
     );
+    for cmd in &native_cmds {
+        let _ = writeln!(summary_lines, "Native tool: {cmd}");
+    }
     for cmd in &docker_cmds {
         let _ = writeln!(summary_lines, "Docker: {cmd}");
     }
@@ -562,18 +619,31 @@ fn build_payload_body(
         xdg_data_home: None,
         uid: None,
     };
-    let classified: Vec<(String, bool)> = targets
+    let tool_os = tool_os_for_trash_os(target_os);
+    let classified: Vec<(
+        String,
+        bool,
+        Option<crate::tool_cleaner::RemoteToolShellSpec>,
+    )> = targets
         .iter()
         .filter_map(|target| match line(&target.path) {
             Line::Plain(path) => {
                 let container =
                     is_trash_container(&target.path, adapter.as_ref(), &env);
-                Some((path, container))
+                let tool_spec = (!container)
+                    .then(|| {
+                        remote_tool_command_for_os(&target.path, home, tool_os)
+                    })
+                    .flatten();
+                Some((path, container, tool_spec))
             }
             Line::Escaped(_) => None,
         })
         .collect();
-    let has_containers = classified.iter().any(|(_, container)| *container);
+    let has_containers = classified.iter().any(|(_, container, _)| *container);
+    let has_native_tools = classified
+        .iter()
+        .any(|(_, _, tool_spec)| tool_spec.is_some());
 
     match target_os {
         TrashOs::MacOs => {
@@ -589,6 +659,9 @@ fn build_payload_body(
             }
         }
     }
+    if has_native_tools {
+        body.push_str(POSIX_TOOL_FINDER_FN);
+    }
 
     if include_df {
         body.push_str(
@@ -597,13 +670,44 @@ fn build_payload_body(
         );
     }
 
-    for (path, container) in classified {
-        let cmd = if container {
-            "empty_container"
+    for (path, container, tool_spec) in classified {
+        let quoted_path = shell_quote(&path);
+        if container {
+            let _ = writeln!(body, "empty_container {quoted_path}");
+        } else if let Some(spec) = tool_spec {
+            // Run `guard_target` FIRST under `set -eu` so a guard failure
+            // aborts immediately and never falls through to `remove`.
+            let _ = writeln!(body, "guard_target {quoted_path}");
+            let bins: Vec<String> =
+                spec.bin_names.iter().map(|b| shell_quote(b)).collect();
+            let mut env_parts = vec![
+                "PATH=$(build_tool_path)".to_owned(),
+                "CI=1".to_owned(),
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT=0".to_owned(),
+                "GOTOOLCHAIN=local".to_owned(),
+            ];
+            for (k, v) in &spec.env_overrides {
+                env_parts.push(format!("{k}={}", shell_quote(v)));
+            }
+            let args_quoted: Vec<String> =
+                spec.args.iter().map(|a| shell_quote(a)).collect();
+            let _ = writeln!(
+                body,
+                "if ! (\n\
+                 \x20 [ ! -L {quoted_path} ] && [ -d {quoted_path} ] &&\n\
+                 \x20 TOOL_BIN=$(find_tool {}) &&\n\
+                 \x20 cd / &&\n\
+                 \x20 {} \"$TOOL_BIN\" {}\n\
+                 ); then\n\
+                 \x20 remove {quoted_path}\n\
+                 fi",
+                bins.join(" "),
+                env_parts.join(" "),
+                args_quoted.join(" "),
+            );
         } else {
-            "remove"
-        };
-        let _ = writeln!(body, "{cmd} {}", shell_quote(&path));
+            let _ = writeln!(body, "remove {quoted_path}");
+        }
     }
 
     for dt in docker_targets {
@@ -650,6 +754,16 @@ guard_target() {
       case "$p/" in "$croot/"*) echo "Container storage: $p" >&2; return 1;; esac
       case "$croot/" in "$p/"*) echo "Contains container storage: $p" >&2; return 1;; esac
     done
+    for troot in "$h/.cargo" "$h/.bun" "$h/.local/share/pnpm"; do
+      tclean=${troot%/}
+      [ -n "$tclean" ] || continue
+      case "$tclean/" in "$p/"*) echo "Tool home root: $p" >&2; return 1;; esac
+    done
+  done
+  for troot in "${PNPM_HOME:-}" "${CARGO_HOME:-}" "${BUN_INSTALL:-}"; do
+    tclean=${troot%/}
+    [ -n "$tclean" ] || continue
+    case "$tclean/" in "$p/"*) echo "Tool home root: $p" >&2; return 1;; esac
   done
   for croot in /var/lib/docker /var/lib/containerd; do
     case "$p/" in "$croot/"*) echo "Container storage: $p" >&2; return 1;; esac
@@ -721,6 +835,21 @@ const MACOS_GUARD_PREAMBLE: &str = r#"guard_target() {
       case "$p_lower/" in "$croot/"*) echo "Container storage: $p" >&2; return 1;; esac
       case "$croot/" in "$p_lower/"*) echo "Contains container storage: $p" >&2; return 1;; esac
     done
+    for troot in \
+      "$h_lower/.cargo" \
+      "$h_lower/.bun" \
+      "$h_lower/library/pnpm" \
+      "$h_lower/.local/share/pnpm"; do
+      tclean=${troot%/}
+      [ -n "$tclean" ] || continue
+      case "$tclean/" in "$p_lower/"*) echo "Tool home root: $p" >&2; return 1;; esac
+    done
+  done
+  for troot in "${PNPM_HOME:-}" "${CARGO_HOME:-}" "${BUN_INSTALL:-}"; do
+    tclean=${troot%/}
+    [ -n "$tclean" ] || continue
+    tlower=$(printf '%s' "$tclean" | tr '[:upper:]' '[:lower:]')
+    case "$tlower/" in "$p_lower/"*) echo "Tool home root: $p" >&2; return 1;; esac
   done
   for system in /System /Library /Applications /bin /sbin /usr /etc /var /private/etc /private/var /dev /Cores; do
     if [ "$in_home" -eq 0 ]; then
@@ -748,6 +877,54 @@ const MACOS_EMPTY_CONTAINER_FN: &str = r#"empty_container() {
   p=$1
   [ -d "$p" ] || return 1
   find "$p" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+}
+"#;
+
+const POSIX_TOOL_FINDER_FN: &str = r#"build_tool_path() {
+  tp=${PATH:-/usr/bin:/bin}
+  for d in /opt/homebrew/bin /usr/local/bin /usr/bin /home/linuxbrew/.linuxbrew/bin; do
+    [ -d "$d" ] && tp="$tp:$d"
+  done
+  for h in "${HOME:-}" "$home_dir"; do
+    [ -n "$h" ] || continue
+    for d in \
+      "$h/Library/pnpm" \
+      "$h/.local/share/pnpm" \
+      "$h/.local/bin" \
+      "$h/.cargo/bin" \
+      "$h/.bun/bin" \
+      "$h/.volta/bin" \
+      "$h/.local/share/mise/shims"; do
+      [ -d "$d" ] && tp="$tp:$d"
+    done
+    if [ -d "$h/.nvm/versions/node" ]; then
+      for d in "$h/.nvm/versions/node"/*/bin; do
+        [ -d "$d" ] && tp="$tp:$d"
+      done
+    fi
+  done
+  printf '%s' "$tp"
+}
+find_tool() {
+  tp=$(build_tool_path)
+  for name in "$@"; do
+    OLD_IFS=$IFS
+    IFS=:
+    set -f
+    for d in $tp; do
+      [ -n "$d" ] || continue
+      [ "$d" != "." ] || continue
+      if [ -f "$d/$name" ] && [ -x "$d/$name" ]; then
+        set +f
+        IFS=$OLD_IFS
+        printf '%s/%s' "$d" "$name"
+        return 0
+      fi
+    done
+    set +f
+    IFS=$OLD_IFS
+  done
+  return 1
 }
 "#;
 
@@ -1871,5 +2048,143 @@ mod tests {
             );
             assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ok\n");
         }
+    }
+
+    #[test]
+    fn remote_script_emits_native_tool_commands_with_guard_first_and_valid_sh_syntax()
+     {
+        let identity = HostIdentity {
+            hostname: "prod-box".to_owned(),
+            machine_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
+        };
+        let targets = [
+            Target {
+                path: PathBuf::from("/home/deploy/.local/share/pnpm/store"),
+                bytes: 4096,
+                is_dir: true,
+                hidden: false,
+            },
+            Target {
+                path: PathBuf::from("/home/deploy/.cache/uv"),
+                bytes: 2048,
+                is_dir: true,
+                hidden: true,
+            },
+            Target {
+                path: PathBuf::from("/home/deploy/go/pkg/mod"),
+                bytes: 1024,
+                is_dir: true,
+                hidden: false,
+            },
+        ];
+        let header = Header::new(
+            PathBuf::from("/home/deploy"),
+            Some(PathBuf::from("/home/deploy")),
+            "linux",
+            Some(identity),
+        );
+        let script = build_remote_cleanup_script(&RemoteCleanupScriptSpec {
+            profile_alias: "prod".to_owned(),
+            host: "10.0.0.5".to_owned(),
+            port: 22,
+            username: "deploy".to_owned(),
+            header,
+            targets: targets.to_vec(),
+            docker_targets: Vec::new(),
+        })
+        .expect("remote script");
+
+        assert!(script.contains("# Native tool cleanup: pnpm store prune"));
+        assert!(script.contains("# Native tool cleanup: uv cache prune"));
+        assert!(script.contains("# Native tool cleanup: go clean -modcache"));
+
+        let payload = extract_remote_payload(&script).expect("payload");
+        assert!(
+            payload.contains(
+                "guard_target '/home/deploy/.local/share/pnpm/store'"
+            )
+        );
+        assert!(payload.contains("find_tool 'pnpm'"));
+        assert!(
+            payload.contains(
+                "'--store-dir' '/home/deploy/.local/share/pnpm/store'"
+            )
+        );
+        assert!(payload.contains("GOMODCACHE='/home/deploy/go/pkg/mod'"));
+        assert!(payload.contains("GOTOOLCHAIN=local"));
+        assert!(
+            payload.contains("remove '/home/deploy/.local/share/pnpm/store'")
+        );
+
+        let guard_pos = payload
+            .find("guard_target '/home/deploy/.local/share/pnpm/store'")
+            .expect("guard");
+        let tool_pos = payload.find("find_tool 'pnpm'").expect("tool");
+        assert!(
+            guard_pos < tool_pos,
+            "guard_target must execute before tool"
+        );
+
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let script_path = dir.path().join("check.sh");
+            std::fs::write(&script_path, &script).expect("write");
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-n", script_path.to_str().unwrap()])
+                .output()
+                .expect("sh -n");
+            assert!(
+                out.status.success(),
+                "sh -n failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let payload_path = dir.path().join("payload.sh");
+            std::fs::write(&payload_path, &payload).expect("write");
+            let out_p = std::process::Command::new("/bin/sh")
+                .args(["-n", payload_path.to_str().unwrap()])
+                .output()
+                .expect("sh -n payload");
+            assert!(
+                out_p.status.success(),
+                "payload sh -n failed: {}",
+                String::from_utf8_lossy(&out_p.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn remote_script_rejects_tool_home_roots_at_plan_and_shell_guard_levels() {
+        let identity = HostIdentity {
+            hostname: "mac-box".to_owned(),
+            machine_id: None,
+        };
+        let header = Header::new(
+            PathBuf::from("/Users/dev"),
+            Some(PathBuf::from("/Users/dev")),
+            "macos",
+            Some(identity),
+        );
+        let err = build_remote_cleanup_script(&RemoteCleanupScriptSpec {
+            profile_alias: "mac".to_owned(),
+            host: "10.0.0.6".to_owned(),
+            port: 22,
+            username: "dev".to_owned(),
+            header,
+            targets: vec![Target {
+                path: PathBuf::from("/Users/dev/Library/pnpm"),
+                bytes: 4096,
+                is_dir: true,
+                hidden: false,
+            }],
+            docker_targets: Vec::new(),
+        })
+        .expect_err("PNPM_HOME root must be blocked");
+        assert!(err.contains("blocked target"), "err={err}");
+
+        assert!(MACOS_GUARD_PREAMBLE.contains("$h_lower/library/pnpm"));
+        assert!(MACOS_GUARD_PREAMBLE.contains("$h_lower/.cargo"));
+        assert!(LINUX_GUARD_PREAMBLE.contains("$h/.local/share/pnpm"));
+        assert!(LINUX_GUARD_PREAMBLE.contains("$h/.cargo"));
     }
 }

@@ -27,6 +27,11 @@ use std::thread;
 use crate::i18n::Locale;
 use crate::identity::HostIdentity;
 use crate::remote::Header;
+use crate::scan::{ScanOptions, scan};
+use crate::tool_cleaner::{
+    StdToolCommandRunner, ToolCleanOutcome, ToolCleanerAdapter, ToolCleanerEnv,
+    ToolCleanerFactory, ToolCleanerOs, ToolCommandRunner,
+};
 use crate::trash_adapter::{
     ALREADY_IN_TRASH_REASON, TrashAdapter, TrashAdapterFactory,
     TrashDisposition, TrashEnv, TrashOs,
@@ -34,6 +39,10 @@ use crate::trash_adapter::{
 
 /// Guard reason when a target touches or contains container runtime storage.
 pub const CONTAINER_STORAGE_REASON: &str = "Docker/容器底层存储文件由守护进程管理，直接删除会丢失所有容器与数据卷；请使用 Docker 专项清理";
+
+/// Guard reason when a target is a tool-home root holding binaries, global
+/// packages, or credentials rather than a standalone cache subdirectory.
+pub const TOOL_HOME_ROOT_REASON: &str = "This directory holds installed tool binaries, global packages, or credentials; mark its cache subdirectory (e.g. store, registry/cache, install/cache) instead";
 
 /// One path the user asked to remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -585,6 +594,13 @@ fn refuse(
     {
         return Some(CONTAINER_STORAGE_REASON.to_owned());
     }
+    let tool_roots = local_tool_home_keys(home_key);
+    if tool_roots
+        .iter()
+        .any(|troot| key == *troot || troot.starts_with(&key))
+    {
+        return Some(TOOL_HOME_ROOT_REASON.to_owned());
+    }
     if mounts.contains(&key) || is_mount_point(path) {
         return Some(
             "a mount point: removing it would cross onto another filesystem"
@@ -630,6 +646,58 @@ fn local_container_storage_roots(home_key: Option<&Path>) -> Vec<PathBuf> {
         if let Some(home) = home_key {
             roots.push(home.join(".local/share/docker"));
             roots.push(home.join(".local/share/containers/storage"));
+        }
+    }
+    roots
+}
+
+fn push_abs_guard_key(roots: &mut Vec<PathBuf>, candidate: &Path) {
+    if candidate.is_absolute() {
+        let key = guard_key(candidate);
+        if !roots.contains(&key) {
+            roots.push(key);
+        }
+    }
+}
+
+fn local_tool_home_keys(home_key: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = home_key {
+        for sub in [".cargo", ".bun"] {
+            let key = home.join(sub);
+            if !roots.contains(&key) {
+                roots.push(key);
+            }
+        }
+        let pnpm_default = if cfg!(target_os = "macos") {
+            home.join("library/pnpm")
+        } else if cfg!(windows) {
+            home.join(r"appdata\local\pnpm")
+        } else {
+            home.join(".local/share/pnpm")
+        };
+        if !roots.contains(&pnpm_default) {
+            roots.push(pnpm_default);
+        }
+    }
+    for env_key in ["PNPM_HOME", "CARGO_HOME", "BUN_INSTALL"] {
+        if let Some(val) = std::env::var_os(env_key) {
+            push_abs_guard_key(&mut roots, Path::new(&val));
+        }
+    }
+    if cfg!(windows) {
+        if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
+            let base = PathBuf::from(local_appdata);
+            if base.is_absolute() {
+                push_abs_guard_key(&mut roots, &base.join("pnpm"));
+            }
+        }
+    } else if !cfg!(target_os = "macos")
+        && let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME")
+    {
+        let base = PathBuf::from(xdg_data);
+        if base.is_absolute() {
+            push_abs_guard_key(&mut roots, &base.join("pnpm"));
         }
     }
     roots
@@ -1214,6 +1282,15 @@ pub struct RemovalHandle {
 }
 
 impl RemovalHandle {
+    /// Construct a handle from pre-built channel and cancel parts in tests.
+    #[cfg(test)]
+    pub(crate) const fn from_parts(
+        events: Receiver<RemovalEvent>,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        Self { events, cancel }
+    }
+
     /// Take the next event, if one has arrived.
     pub fn poll(&self) -> Option<RemovalEvent> {
         // Empty and Disconnected mean the same thing to the caller: there is
@@ -1246,6 +1323,28 @@ pub fn spawn_with_trash_adapter(
     trash_adapter: Box<dyn TrashAdapter>,
     trash_env: TrashEnv,
 ) -> RemovalHandle {
+    spawn_with_adapters(
+        plan,
+        mode,
+        trash_adapter,
+        trash_env,
+        ToolCleanerFactory::create(),
+        ToolCleanerEnv::current(),
+        Arc::new(StdToolCommandRunner),
+    )
+}
+
+/// Run the removal worker with explicit Trash and `ToolCleaner` adapters and
+/// command runner, for deterministic cross-OS testing.
+pub fn spawn_with_adapters(
+    plan: Plan,
+    mode: RemovalMode,
+    trash_adapter: Box<dyn TrashAdapter>,
+    trash_env: TrashEnv,
+    tool_adapter: Box<dyn ToolCleanerAdapter>,
+    tool_env: ToolCleanerEnv,
+    tool_runner: Arc<dyn ToolCommandRunner>,
+) -> RemovalHandle {
     let (sender, events) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
@@ -1264,6 +1363,9 @@ pub fn spawn_with_trash_adapter(
                 backend,
                 trash_adapter.as_ref(),
                 &trash_env,
+                tool_adapter.as_ref(),
+                &tool_env,
+                tool_runner.as_ref(),
                 &worker_cancel,
                 &sender,
             );
@@ -1284,7 +1386,7 @@ pub fn spawn_with_trash_adapter(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "worker entrypoint accepts injected trash adapter and env for tests"
+    reason = "worker entrypoint accepts injected trash and tool cleaner adapters for tests"
 )]
 fn run(
     plan: &Plan,
@@ -1292,6 +1394,9 @@ fn run(
     backend: TrashBackend,
     trash_adapter: &dyn TrashAdapter,
     trash_env: &TrashEnv,
+    tool_adapter: &dyn ToolCleanerAdapter,
+    tool_env: &ToolCleanerEnv,
+    tool_runner: &dyn ToolCommandRunner,
     cancel: &AtomicBool,
     sender: &mpsc::Sender<RemovalEvent>,
 ) {
@@ -1312,7 +1417,7 @@ fn run(
     let real_root = fs::canonicalize(host_syscall_path(&plan.root)).ok();
 
     for target in &plan.targets {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Acquire) {
             break;
         }
         // The /run/media exception must still hold when removal starts;
@@ -1339,40 +1444,52 @@ fn run(
                     home.as_ref(),
                 )
             });
-        let outcome = if let Some(reason) = reason {
-            Err(io::Error::other(reason))
+        let (outcome, item_bytes, was_cancelled) = if let Some(reason) = reason
+        {
+            (Err(io::Error::other(reason)), target.bytes, false)
         } else {
             let disposition =
                 trash_adapter.classify(&target.path, trash_env, &mounts.points);
             match disposition {
                 TrashDisposition::BlockedAlways(reason) => {
-                    Err(io::Error::other(reason))
+                    (Err(io::Error::other(reason)), target.bytes, false)
                 }
                 TrashDisposition::Container(_)
                 | TrashDisposition::Entry { .. }
                     if mode == RemovalMode::Trash =>
                 {
-                    Err(io::Error::other(ALREADY_IN_TRASH_REASON))
+                    (
+                        Err(io::Error::other(ALREADY_IN_TRASH_REASON)),
+                        target.bytes,
+                        false,
+                    )
                 }
-                _ => match mode {
-                    RemovalMode::Permanent => trash_adapter.remove_permanent(
-                        &target.path,
-                        &plan.root,
-                        &disposition,
-                    ),
-                    RemovalMode::Trash => move_to_trash(&target.path, backend),
-                },
+                _ => execute_target_with_tool_or_fallback(
+                    target,
+                    &plan.root,
+                    mode,
+                    backend,
+                    trash_adapter,
+                    &disposition,
+                    tool_adapter,
+                    tool_env,
+                    tool_runner,
+                    cancel,
+                ),
             }
         };
+        if was_cancelled {
+            break;
+        }
         if outcome.is_ok() {
             removed += 1;
-            bytes += target.bytes;
+            bytes += item_bytes;
         } else {
             failed += 1;
         }
         let _ = sender.send(RemovalEvent::Item {
             path: target.path.clone(),
-            bytes: target.bytes,
+            bytes: item_bytes,
             outcome: outcome.map_err(|error| error.to_string()),
         });
     }
@@ -1394,6 +1511,97 @@ fn run(
         bytes,
         failed,
     });
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "native tool dispatch requires target, fallback adapters, and cancel flag"
+)]
+fn execute_target_with_tool_or_fallback(
+    target: &Target,
+    root: &Path,
+    mode: RemovalMode,
+    backend: TrashBackend,
+    trash_adapter: &dyn TrashAdapter,
+    disposition: &TrashDisposition,
+    tool_adapter: &dyn ToolCleanerAdapter,
+    tool_env: &ToolCleanerEnv,
+    tool_runner: &dyn ToolCommandRunner,
+    cancel: &AtomicBool,
+) -> (io::Result<()>, u64, bool) {
+    if cancel.load(Ordering::Acquire) {
+        return (
+            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled")),
+            0,
+            true,
+        );
+    }
+
+    if let Some(spec) = tool_adapter.match_path(&target.path, tool_env) {
+        let sys_path = host_syscall_path(&target.path);
+        // Never pass a symlink or junction to an external CLI: external CLIs
+        // follow links and could destroy data outside the scanned root.
+        let is_real_dir = fs::symlink_metadata(&sys_path).is_ok_and(|meta| {
+            !meta.file_type().is_symlink()
+                && !is_dir_link(&meta)
+                && meta.is_dir()
+        });
+        if is_real_dir {
+            let before_bytes = scan(&target.path, ScanOptions::default())
+                .map_or(target.bytes, |node| node.bytes);
+            match tool_adapter.clean_with(
+                &spec,
+                tool_env,
+                tool_runner,
+                Some(cancel),
+            ) {
+                ToolCleanOutcome::Cleaned => {
+                    let after_bytes = if fs::symlink_metadata(&sys_path).is_ok()
+                    {
+                        scan(&target.path, ScanOptions::default())
+                            .map_or(0, |node| node.bytes)
+                    } else {
+                        0
+                    };
+                    return (
+                        Ok(()),
+                        before_bytes.saturating_sub(after_bytes),
+                        false,
+                    );
+                }
+                ToolCleanOutcome::Cancelled => {
+                    return (
+                        Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "cancelled",
+                        )),
+                        0,
+                        true,
+                    );
+                }
+                ToolCleanOutcome::FallbackNeeded(_) => {
+                    if cancel.load(Ordering::Acquire) {
+                        return (
+                            Err(io::Error::new(
+                                io::ErrorKind::Interrupted,
+                                "cancelled",
+                            )),
+                            0,
+                            true,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let res = match mode {
+        RemovalMode::Permanent => {
+            trash_adapter.remove_permanent(&target.path, root, disposition)
+        }
+        RemovalMode::Trash => move_to_trash(&target.path, backend),
+    };
+    (res, target.bytes, false)
 }
 
 /// Why `path` would reach into another filesystem, if it would: the
@@ -1445,8 +1653,32 @@ pub(crate) fn remove_permanently_unix(
     let top = Volume::of(&dir)?;
     remove_contents(&dir, &top, path)?;
     drop(dir);
-    unlinkat(&parent, name, AtFlags::REMOVEDIR)?;
+    unlinkat_chmod_on_acces(&parent, name, AtFlags::REMOVEDIR)?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn unlinkat_chmod_on_acces<P: rustix::path::Arg + Copy>(
+    dir: &std::os::fd::OwnedFd,
+    name: P,
+    flags: rustix::fs::AtFlags,
+) -> io::Result<()> {
+    use rustix::fs::{Mode, fchmod, fstat, unlinkat};
+    use rustix::io::Errno;
+
+    match unlinkat(dir, name, flags) {
+        Ok(()) => Ok(()),
+        Err(Errno::ACCESS | Errno::PERM) => {
+            let stat = fstat(dir)?;
+            let mode = Mode::from_raw_mode(stat.st_mode)
+                | Mode::RUSR
+                | Mode::WUSR
+                | Mode::XUSR;
+            fchmod(dir, mode)?;
+            unlinkat(dir, name, flags).map_err(Into::into)
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// The directory holding `path`, and `path`'s own name in it.
@@ -1625,14 +1857,14 @@ fn remove_contents(
     top: &Volume,
     path: &Path,
 ) -> io::Result<()> {
-    use rustix::fs::{AtFlags, FileType, unlinkat};
+    use rustix::fs::{AtFlags, FileType};
     use rustix::io::Errno;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
 
     for (name, kind) in read_dir_entries(dir)? {
         if !matches!(kind, FileType::Directory | FileType::Unknown) {
-            unlinkat(dir, &name, AtFlags::empty())?;
+            unlinkat_chmod_on_acces(dir, &name, AtFlags::empty())?;
             continue;
         }
         let child = match open_dir(dir, &name) {
@@ -1640,7 +1872,7 @@ fn remove_contents(
             // Not a directory after all: a symlink, or a file on a
             // filesystem that does not report types.
             Err(Errno::NOTDIR | Errno::LOOP) => {
-                unlinkat(dir, &name, AtFlags::empty())?;
+                unlinkat_chmod_on_acces(dir, &name, AtFlags::empty())?;
                 continue;
             }
             Err(error) => return Err(error.into()),
@@ -1656,7 +1888,7 @@ fn remove_contents(
         }
         remove_contents(&child, top, &child_path)?;
         drop(child);
-        unlinkat(dir, &name, AtFlags::REMOVEDIR)?;
+        unlinkat_chmod_on_acces(dir, &name, AtFlags::REMOVEDIR)?;
     }
     Ok(())
 }
@@ -2586,6 +2818,23 @@ fn refuse_remote(
         .any(|base| base != key && within_remote(base, key, os))
     {
         return Some(CONTAINER_STORAGE_REASON.to_owned());
+    }
+    let tool_os = match os {
+        TrashOs::MacOs => ToolCleanerOs::MacOs,
+        TrashOs::Linux => ToolCleanerOs::Linux,
+        TrashOs::Windows => ToolCleanerOs::Windows,
+    };
+    let tool_env = ToolCleanerEnv::with_home(trash_env.home.as_deref());
+    let tool_roots: Vec<String> = ToolCleanerFactory::create_for(tool_os)
+        .tool_home_roots(&tool_env)
+        .into_iter()
+        .map(|p| remote_key(&p.to_string_lossy(), os))
+        .collect();
+    if tool_roots
+        .iter()
+        .any(|troot| key == troot || within_remote(troot, key, os))
+    {
+        return Some(TOOL_HOME_ROOT_REASON.to_owned());
     }
     match trash_adapter.classify(Path::new(norm), trash_env, remote_mounts) {
         TrashDisposition::NotTrash => None,
@@ -4315,5 +4564,393 @@ mod tests {
             ),
             None
         );
+    }
+
+    type StubToolResponder = Box<
+        dyn Fn(
+                &Path,
+                &[&str],
+            )
+                -> io::Result<crate::tool_cleaner::ToolCommandOutput>
+            + Send
+            + Sync,
+    >;
+
+    struct StubToolRunner {
+        calls: std::sync::Mutex<usize>,
+        responder: StubToolResponder,
+    }
+
+    impl StubToolRunner {
+        fn new<F>(f: F) -> Self
+        where
+            F: Fn(
+                    &Path,
+                    &[&str],
+                )
+                    -> io::Result<crate::tool_cleaner::ToolCommandOutput>
+                + Send
+                + Sync
+                + 'static,
+        {
+            Self {
+                calls: std::sync::Mutex::new(0),
+                responder: Box::new(f),
+            }
+        }
+    }
+
+    impl ToolCommandRunner for StubToolRunner {
+        fn run_cancellable(
+            &self,
+            program: &Path,
+            args: &[&str],
+            _envs: &[(&str, std::ffi::OsString)],
+            _current_dir: &Path,
+            _timeouts: crate::tool_cleaner::ToolCommandTimeouts,
+            cancel: Option<&AtomicBool>,
+        ) -> io::Result<crate::tool_cleaner::ToolCommandOutput> {
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "cancelled",
+                ));
+            }
+            *self.calls.lock().expect("lock") += 1;
+            (self.responder)(program, args)
+        }
+    }
+
+    fn make_stub_bin(dir: &Path, name: &str) -> PathBuf {
+        let bin_dir = dir.join("bin");
+        fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        let exe = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_owned()
+        };
+        let path = bin_dir.join(exe);
+        fs::write(&path, b"stub").expect("write bin");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        path
+    }
+
+    #[test]
+    fn remote_and_local_refuse_tool_home_roots_while_allowing_cache_subdirs() {
+        let mac = macos_remote_header("/Users/me", Some("/Users/me"));
+        let mac_plan = plan_remote_for_os(
+            &[
+                remote_target("/Users/me/Library/pnpm", 100, true),
+                remote_target("/Users/me/.cargo", 100, true),
+                remote_target("/Users/me/.bun", 100, true),
+                remote_target("/Users/me/Library/pnpm/store", 100, true),
+                remote_target("/Users/me/.cargo/registry/cache", 100, true),
+                remote_target("/Users/me/.bun/install/cache", 100, true),
+                remote_target("/Users/me/app/node_modules/pnpm", 100, true),
+            ],
+            &mac,
+            TrashOs::MacOs,
+        );
+        assert_eq!(mac_plan.blocked.len(), 3);
+        for b in &mac_plan.blocked {
+            assert_eq!(b.reason, TOOL_HOME_ROOT_REASON);
+        }
+        assert_eq!(mac_plan.targets.len(), 4);
+
+        let linux = linux_remote_header("/home/me", Some("/home/me"));
+        let linux_plan = plan_remote_for_os(
+            &[
+                remote_target("/home/me/.local/share/pnpm", 100, true),
+                remote_target("/home/me/.cargo", 100, true),
+                remote_target("/home/me/.bun", 100, true),
+                remote_target("/home/me/.local/share/pnpm/store", 100, true),
+                remote_target("/home/me/.cargo/git/checkouts", 100, true),
+            ],
+            &linux,
+            TrashOs::Linux,
+        );
+        assert_eq!(linux_plan.blocked.len(), 3);
+        for b in &linux_plan.blocked {
+            assert_eq!(b.reason, TOOL_HOME_ROOT_REASON);
+        }
+        assert_eq!(linux_plan.targets.len(), 2);
+
+        let dir = TempDir::new().expect("tempdir");
+        let home_dir = dir.path();
+        let home = Home::of(home_dir);
+        for blocked in [home_dir.join(".cargo"), home_dir.join(".bun")] {
+            assert_eq!(
+                refuse(&blocked, home_dir, Some(&home), &[], &[]),
+                Some(TOOL_HOME_ROOT_REASON.to_owned())
+            );
+        }
+        assert_eq!(
+            refuse(
+                &home_dir.join(".cargo/registry/cache"),
+                home_dir,
+                Some(&home),
+                &[],
+                &[],
+            ),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_at_tool_cache_target_bypasses_native_cli_and_preserves_target() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().join("home");
+        let external = dir.path().join("outside");
+        fs::create_dir_all(&root).expect("mkdir root");
+        fs::create_dir_all(&external).expect("mkdir external");
+        let kept = external.join("important.txt");
+        fs::write(&kept, b"keep-me").expect("write");
+
+        let link_path = root.join(".pnpm-store");
+        std::os::unix::fs::symlink(&external, &link_path).expect("symlink");
+        let bin = make_stub_bin(dir.path(), "pnpm");
+
+        let tool_env = ToolCleanerEnv {
+            home: Some(root.clone()),
+            path: Some(bin.parent().expect("bin").as_os_str().to_os_string()),
+            ..ToolCleanerEnv::default()
+        };
+        let runner = Arc::new(StubToolRunner::new(|_, _| {
+            panic!("external CLI must never be invoked for a symlink target");
+        }));
+        let plan = Plan {
+            targets: vec![Target {
+                path: link_path.clone(),
+                bytes: 64,
+                is_dir: false,
+                hidden: true,
+            }],
+            root: root.clone(),
+            ..Plan::default()
+        };
+        let trash_env = TrashEnv {
+            home: Some(root),
+            ..TrashEnv::default()
+        };
+        let handle = spawn_with_adapters(
+            plan,
+            RemovalMode::Permanent,
+            TrashAdapterFactory::create(),
+            trash_env,
+            ToolCleanerFactory::create(),
+            tool_env,
+            runner.clone(),
+        );
+        while let Ok(ev) = handle.events.recv() {
+            if let RemovalEvent::Done {
+                removed, failed, ..
+            } = ev
+            {
+                assert_eq!(removed, 1);
+                assert_eq!(failed, 0);
+                break;
+            }
+        }
+        assert_eq!(*runner.calls.lock().expect("lock"), 0);
+        assert!(kept.exists(), "symlink target must remain untouched");
+        assert!(fs::symlink_metadata(&link_path).is_err());
+    }
+
+    #[test]
+    fn cancelled_tool_clean_never_falls_back_to_file_deletion() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().join("home");
+        let store = root.join(".pnpm-store");
+        fs::create_dir_all(&store).expect("mkdir store");
+        let payload = store.join("pkg.bin");
+        fs::write(&payload, vec![b'x'; 4096]).expect("write");
+        let bin = make_stub_bin(dir.path(), "pnpm");
+
+        let tool_env = ToolCleanerEnv {
+            home: Some(root.clone()),
+            path: Some(bin.parent().expect("bin").as_os_str().to_os_string()),
+            ..ToolCleanerEnv::default()
+        };
+        let runner = Arc::new(StubToolRunner::new(|_, _| {
+            Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+        }));
+        let plan = Plan {
+            targets: vec![Target {
+                path: store,
+                bytes: 4096,
+                is_dir: true,
+                hidden: true,
+            }],
+            root: root.clone(),
+            ..Plan::default()
+        };
+        let trash_env = TrashEnv {
+            home: Some(root),
+            ..TrashEnv::default()
+        };
+        let handle = spawn_with_adapters(
+            plan,
+            RemovalMode::Permanent,
+            TrashAdapterFactory::create(),
+            trash_env,
+            ToolCleanerFactory::create(),
+            tool_env,
+            runner,
+        );
+        while let Ok(ev) = handle.events.recv() {
+            if let RemovalEvent::Done {
+                removed, failed, ..
+            } = ev
+            {
+                assert_eq!(removed, 0);
+                assert_eq!(failed, 0);
+                break;
+            }
+        }
+        assert!(
+            payload.exists(),
+            "cancelled tool command must not fall back to deleting files"
+        );
+    }
+
+    #[test]
+    fn prune_command_measures_actual_reclaimed_bytes_and_falls_back_on_error() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().join("home");
+        let store = root.join(".pnpm-store");
+        fs::create_dir_all(&store).expect("mkdir store");
+        let drop_file = store.join("unused.bin");
+        let keep_file = store.join("used.bin");
+        fs::write(&drop_file, vec![b'a'; 8192]).expect("write drop");
+        fs::write(&keep_file, vec![b'b'; 8192]).expect("write keep");
+        let bin = make_stub_bin(dir.path(), "pnpm");
+
+        let tool_env = ToolCleanerEnv {
+            home: Some(root.clone()),
+            path: Some(bin.parent().expect("bin").as_os_str().to_os_string()),
+            ..ToolCleanerEnv::default()
+        };
+        let runner = Arc::new(StubToolRunner::new(move |_, _| {
+            fs::remove_file(&drop_file).expect("prune removes unused file");
+            Ok(crate::tool_cleaner::ToolCommandOutput {
+                status_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        }));
+        let initial_bytes =
+            scan(&store, ScanOptions::default()).expect("scan").bytes;
+        let plan = Plan {
+            targets: vec![Target {
+                path: store.clone(),
+                bytes: initial_bytes,
+                is_dir: true,
+                hidden: true,
+            }],
+            root: root.clone(),
+            ..Plan::default()
+        };
+        let trash_env = TrashEnv {
+            home: Some(root.clone()),
+            ..TrashEnv::default()
+        };
+        let handle = spawn_with_adapters(
+            plan,
+            RemovalMode::Permanent,
+            TrashAdapterFactory::create(),
+            trash_env.clone(),
+            ToolCleanerFactory::create(),
+            tool_env.clone(),
+            runner,
+        );
+        let mut reported_bytes = 0;
+        while let Ok(ev) = handle.events.recv() {
+            match ev {
+                RemovalEvent::Item { bytes, outcome, .. } => {
+                    assert!(outcome.is_ok());
+                    reported_bytes = bytes;
+                }
+                RemovalEvent::Done { removed, .. } => {
+                    assert_eq!(removed, 1);
+                    break;
+                }
+                RemovalEvent::Start { .. } => {}
+            }
+        }
+        let after_bytes = scan(&store, ScanOptions::default())
+            .expect("scan after")
+            .bytes;
+        assert_eq!(
+            reported_bytes,
+            initial_bytes.saturating_sub(after_bytes),
+            "prune must report exact scan delta rather than full dir size"
+        );
+        assert!(keep_file.exists());
+
+        // Now verify automatic fallback when CLI exits non-zero.
+        let failing_runner = Arc::new(StubToolRunner::new(|_, _| {
+            Ok(crate::tool_cleaner::ToolCommandOutput {
+                status_code: 1,
+                stdout: String::new(),
+                stderr: "boom".to_owned(),
+            })
+        }));
+        let fallback_plan = Plan {
+            targets: vec![Target {
+                path: store.clone(),
+                bytes: after_bytes,
+                is_dir: true,
+                hidden: true,
+            }],
+            root,
+            ..Plan::default()
+        };
+        let handle2 = spawn_with_adapters(
+            fallback_plan,
+            RemovalMode::Permanent,
+            TrashAdapterFactory::create(),
+            trash_env,
+            ToolCleanerFactory::create(),
+            tool_env,
+            failing_runner,
+        );
+        while let Ok(ev) = handle2.events.recv() {
+            if let RemovalEvent::Done {
+                removed, failed, ..
+            } = ev
+            {
+                assert_eq!(removed, 1);
+                assert_eq!(failed, 0);
+                break;
+            }
+        }
+        assert!(!store.exists(), "fallback must remove dir when CLI failed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_permanent_removal_clears_readonly_dir_mode_like_go_modcache() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let mod_dir = root.join("go/pkg/mod/example.com");
+        fs::create_dir_all(&mod_dir).expect("mkdir");
+        let mod_file = mod_dir.join("go.mod");
+        fs::write(&mod_file, b"module example.com\n").expect("write");
+        fs::set_permissions(&mod_file, fs::Permissions::from_mode(0o444))
+            .expect("chmod file");
+        fs::set_permissions(&mod_dir, fs::Permissions::from_mode(0o555))
+            .expect("chmod dir");
+
+        let target_root = root.join("go/pkg/mod");
+        remove_permanently_unix(&target_root, &root).expect("remove 0555 tree");
+        assert!(!target_root.exists());
     }
 }

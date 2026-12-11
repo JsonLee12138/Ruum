@@ -1,5 +1,6 @@
 //! Guard-reason translation and review export/action footer strings.
 
+use ruum_core::removal::TOOL_HOME_ROOT_REASON;
 use ruum_core::trash_adapter::{
     ALREADY_IN_TRASH_REASON, OTHER_USER_TRASH_REASON,
     RECYCLE_BIN_METADATA_REASON,
@@ -101,6 +102,13 @@ pub fn blocked_reason(reason: &str, locale: Locale) -> String {
             "属于回收站结构文件；请改用清空回收站",
             "ごみ箱の構成ファイルです。ごみ箱を空にしてください",
             "휴지통 구조의 일부입니다. 대신 휴지통 비우기를 사용하세요",
+        ),
+        TOOL_HOME_ROOT_REASON => pick_reason(
+            reason,
+            locale,
+            "包含工具可执行文件、全局包或凭据；请改标内部缓存子目录（如 store、registry/cache、install/cache）",
+            "ツールの実行ファイルやグローバルパッケージ、認証情報を含むため削除できません。配下のキャッシュディレクトリを指定してください",
+            "도구 실행 파일, 전역 패키지 또는 자격 증명이 포함되어 있어 삭제할 수 없습니다. 내부 캐시 하위 디렉터리를 선택하세요",
         ),
         _ => translate_dynamic_blocked_reason(reason, locale),
     }

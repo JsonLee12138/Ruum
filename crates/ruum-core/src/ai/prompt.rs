@@ -17,6 +17,7 @@ use crate::removal::RemovalMode;
 use crate::scan::ScanOptions;
 use crate::size::human_bytes;
 use crate::space::SpaceInfo;
+use crate::tool_cleaner::{ToolCleanerEnv, ToolCleanerFactory, ToolCleanerOs};
 use crate::trash_adapter::{TrashAdapterFactory, TrashEnv, TrashOs};
 use crate::tree::{Node, NodeKind, path_of};
 
@@ -330,13 +331,21 @@ fn should_prune_candidate_dir(rel_segments: &[&str], node: &Node) -> bool {
         return true;
     }
 
-    // macOS `Library`: only allow `Caches` and `Logs`, excluding Apple/Ruum
-    // system state.
+    // macOS `Library`: allow `Caches`, `Logs` (excluding Apple/Ruum state),
+    // and traverse `pnpm` solely down to `store` (never `global`/`nodejs`).
     if let Some(lib_idx) = rel_segments
         .iter()
         .position(|seg| seg.eq_ignore_ascii_case("Library"))
         && let Some(sub1) = rel_segments.get(lib_idx + 1)
     {
+        if sub1.eq_ignore_ascii_case("pnpm") {
+            if let Some(sub2) = rel_segments.get(lib_idx + 2)
+                && !sub2.eq_ignore_ascii_case("store")
+            {
+                return true;
+            }
+            return false;
+        }
         if !sub1.eq_ignore_ascii_case("Caches")
             && !sub1.eq_ignore_ascii_case("Logs")
         {
@@ -369,18 +378,39 @@ fn should_prune_candidate_dir(rel_segments: &[&str], node: &Node) -> bool {
             return true;
         }
         if let Some(sub2) = rel_segments.get(ad_idx + 2) {
-            const ALLOWED_APPDATA_LOCAL: [&str; 6] =
-                ["Temp", "npm-cache", "pnpm", "Yarn", "pip", "CrashDumps"];
+            const ALLOWED_APPDATA_LOCAL: [&str; 8] = [
+                "Temp",
+                "npm-cache",
+                "pnpm",
+                "uv",
+                "go-build",
+                "Yarn",
+                "pip",
+                "CrashDumps",
+            ];
             if !ALLOWED_APPDATA_LOCAL
                 .iter()
                 .any(|ok| sub2.eq_ignore_ascii_case(ok))
             {
                 return true;
             }
+            if sub2.eq_ignore_ascii_case("pnpm")
+                && let Some(sub3) = rel_segments.get(ad_idx + 3)
+                && !sub3.eq_ignore_ascii_case("store")
+            {
+                return true;
+            }
+            if sub2.eq_ignore_ascii_case("uv")
+                && let Some(sub3) = rel_segments.get(ad_idx + 3)
+                && !sub3.eq_ignore_ascii_case("cache")
+            {
+                return true;
+            }
         }
     }
 
-    // Linux `~/.local/share`: prune everything except `Trash`.
+    // Linux `~/.local/share`: allow `Trash` and traverse `pnpm` solely down to
+    // `store`.
     if let Some(local_idx) = rel_segments
         .iter()
         .position(|seg| seg.eq_ignore_ascii_case(".local"))
@@ -388,9 +418,18 @@ fn should_prune_candidate_dir(rel_segments: &[&str], node: &Node) -> bool {
             .get(local_idx + 1)
             .is_some_and(|seg| seg.eq_ignore_ascii_case("share"))
         && let Some(sub2) = rel_segments.get(local_idx + 2)
-        && !sub2.eq_ignore_ascii_case("Trash")
     {
-        return true;
+        if sub2.eq_ignore_ascii_case("pnpm") {
+            if let Some(sub3) = rel_segments.get(local_idx + 3)
+                && !sub3.eq_ignore_ascii_case("store")
+            {
+                return true;
+            }
+            return false;
+        }
+        if !sub2.eq_ignore_ascii_case("Trash") {
+            return true;
+        }
     }
 
     false
@@ -512,10 +551,12 @@ fn is_shared_umbrella_dir(rel_segments: &[&str]) -> bool {
         return true;
     }
     if len == 1 {
-        const TOP_UMBRELLAS: [&str; 10] = [
+        const TOP_UMBRELLAS: [&str; 12] = [
             "Library",
             "AppData",
             ".local",
+            ".cargo",
+            ".bun",
             "Downloads",
             "Documents",
             "Desktop",
@@ -531,11 +572,21 @@ fn is_shared_umbrella_dir(rel_segments: &[&str]) -> bool {
     let last2 = (rel_segments[len - 2], rel_segments[len - 1]);
     (last2.0.eq_ignore_ascii_case("Library")
         && (last2.1.eq_ignore_ascii_case("Caches")
-            || last2.1.eq_ignore_ascii_case("Logs")))
+            || last2.1.eq_ignore_ascii_case("Logs")
+            || last2.1.eq_ignore_ascii_case("pnpm")))
         || (last2.0.eq_ignore_ascii_case("AppData")
             && last2.1.eq_ignore_ascii_case("Local"))
         || (last2.0.eq_ignore_ascii_case(".local")
             && last2.1.eq_ignore_ascii_case("share"))
+        || (len >= 3
+            && rel_segments[len - 3].eq_ignore_ascii_case("AppData")
+            && rel_segments[len - 2].eq_ignore_ascii_case("Local")
+            && (rel_segments[len - 1].eq_ignore_ascii_case("pnpm")
+                || rel_segments[len - 1].eq_ignore_ascii_case("uv")))
+        || (len >= 3
+            && rel_segments[len - 3].eq_ignore_ascii_case(".local")
+            && rel_segments[len - 2].eq_ignore_ascii_case("share")
+            && rel_segments[len - 1].eq_ignore_ascii_case("pnpm"))
 }
 
 fn is_shared_umbrella_reclaim_parent(rel_segments: &[&str]) -> bool {
@@ -1880,6 +1931,41 @@ fn format_volume_space_line(space: Option<SpaceInfo>) -> String {
     }
 }
 
+const fn tool_os_for_trash_os(os: TrashOs) -> ToolCleanerOs {
+    match os {
+        TrashOs::MacOs => ToolCleanerOs::MacOs,
+        TrashOs::Linux => ToolCleanerOs::Linux,
+        TrashOs::Windows => ToolCleanerOs::Windows,
+    }
+}
+
+fn native_clean_note_for_path(
+    path: &Path,
+    tree_ctx: Option<&PromptTreeContext<'_>>,
+) -> String {
+    let (tool_os, tool_env) = match tree_ctx {
+        Some(ptx) => {
+            let env = if ptx.is_local {
+                let mut e = ToolCleanerEnv::current();
+                if ptx.user_home.is_some() {
+                    e.home = ptx.user_home.map(Path::to_path_buf);
+                }
+                e
+            } else {
+                ToolCleanerEnv::with_home(ptx.user_home)
+            };
+            (tool_os_for_trash_os(ptx.target_os), env)
+        }
+        None => (ToolCleanerFactory::current_os(), ToolCleanerEnv::current()),
+    };
+    let adapter = ToolCleanerFactory::create_for(tool_os);
+    adapter
+        .match_path(path, &tool_env)
+        .map_or_else(String::new, |spec| {
+            format!(", native_clean: {}", spec.display_command())
+        })
+}
+
 pub(super) fn format_candidates_block_with_tree(
     candidates: &[ReclaimCandidateSummary],
     now_secs: u64,
@@ -1956,9 +2042,10 @@ pub(super) fn format_candidates_block_with_tree(
                 .filter(|g| !g.is_empty())
                 .map_or_else(String::new, |g| format!(", git: {g}"));
             let finding = sanitize_prompt_text(&item.finding);
+            let native_note = native_clean_note_for_path(&item.path, tree_ctx);
             let line = format!(
                 "{}. {} ({}, dir{files_note}, category: {}, signal: \
-                 {finding}{umbrella_tag}{source_tag}, modified: \
+                 {finding}{umbrella_tag}{source_tag}{native_note}, modified: \
                  {modified_note}, accessed: \
                  {accessed_note}{active_note}{git_note})\n",
                 idx + 1,
@@ -1993,9 +2080,11 @@ pub(super) fn format_candidates_block_with_tree(
                     .map(sanitize_prompt_text)
                     .filter(|g| !g.is_empty())
                     .map_or_else(String::new, |g| format!(", git: {g}"));
+                let sub_native =
+                    native_clean_note_for_path(Path::new(&sub.path), tree_ctx);
                 let sub_line = format!(
                     "   -> {}.{} {} ({}, {sub_kind}, {} files, category: {}, \
-                     signal: {}, modified: {sub_mod}{sub_git})\n",
+                     signal: {}{sub_native}, modified: {sub_mod}{sub_git})\n",
                     idx + 1,
                     sub_idx + 1,
                     sub.path,
@@ -2268,7 +2357,9 @@ pub(crate) fn build_v2_prompt_parts_scoped(
          `{root_str}` or `{home_str}` itself, OS/system dirs, mount points, \
          symlinks, `partly unreadable` roots, `.ssh`/`.gnupg`/credentials, \
          `Keychains`, `Application Support`, `AppData\\Roaming`, `~/.config`, \
-         `com.apple.*`, Ruum's own data, or dirty/stash/unpushed Git trees).\n\
+         `com.apple.*`, Ruum's own data, tool-home roots such as \
+         `PNPM_HOME`/`~/.cargo`/`~/.bun`, or dirty/stash/unpushed Git \
+         trees).\n\
          3. Never recommend container/VM backing files (`Category: Containers`, \
          `Docker.raw`, `ext4.vhdx`, OrbStack/Colima/Lima/`/var/lib/docker`) or \
          Docker volumes; propose Docker items only via `docker_targets`.\n\

@@ -27,6 +27,7 @@ use ruum_core::docker_adapter::{
 use ruum_core::removal::RemovalMode;
 use ruum_core::size::human_bytes;
 use ruum_core::storage::{AuthMode, ThemeMode};
+use ruum_core::tool_cleaner::{ToolCleanerEnv, ToolCleanerFactory};
 use ruum_core::updater::{Manifest, UpdateCheckResult};
 use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol};
 
@@ -4265,6 +4266,12 @@ pub fn cleanup_confirm_view(
         ));
     }
 
+    let tool_adapter = ToolCleanerFactory::create();
+    let mut tool_env = ToolCleanerEnv::current();
+    if let Some(ref h) = home {
+        tool_env.home = Some(h.clone());
+    }
+
     for (index, item) in modal.request.items.iter().enumerate() {
         let is_checked = modal.is_checked(&item.path);
         let check_state = if is_checked {
@@ -4276,6 +4283,9 @@ pub fn cleanup_confirm_view(
         let path_clone = item.path.clone();
         let display_name =
             crate::marks::display_path(&item.path, home.as_deref());
+        let native_cmd = tool_adapter
+            .match_path(&item.path, &tool_env)
+            .map(|spec| spec.display_command());
 
         let mode_label = match item.mode {
             RemovalMode::Trash => crate::i18n::pages::mode_trash_short(locale),
@@ -4348,6 +4358,9 @@ pub fn cleanup_confirm_view(
                             .flex_row()
                             .items_center()
                             .gap(space::SM)
+                            .children(native_cmd.map(|cmd| {
+                                crate::widgets::chip(cmd, theme.accent, cx)
+                            }))
                             .child(
                                 div()
                                     .text_size(text::CAPTION)

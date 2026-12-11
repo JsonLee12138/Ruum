@@ -276,7 +276,7 @@ pub fn reclaim_of(
         // next time that device is plugged in.
         | "ios devicesupport" | "watchos devicesupport" => Reclaim::Regenerable,
         ".stversions" => Reclaim::SyncHistory,
-        ".pnpm-store" | "pnpm" => Reclaim::PackageStore,
+        ".pnpm-store" => Reclaim::PackageStore,
         "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache"
         | ".next" | ".turbo" | ".parcel-cache"
         // Xcode's build products and indexes, rebuilt on the next build.
@@ -323,7 +323,13 @@ pub fn classify(root: &mut Node) {
         let reclaim = (category != Category::Container && child.is_dir())
             .then(|| reclaim_of(&child.name, Category::Other, has_sibling))
             .flatten();
-        classify_below(&mut root.children[index], category, reclaim, 1);
+        classify_below(
+            &mut root.children[index],
+            category,
+            reclaim,
+            Some(&root.name),
+            1,
+        );
     }
 }
 
@@ -331,6 +337,7 @@ fn classify_below(
     node: &mut Node,
     category: Category,
     reclaim: Option<Reclaim>,
+    parent_name: Option<&str>,
     depth: usize,
 ) {
     node.category = category;
@@ -356,31 +363,98 @@ fn classify_below(
                     category,
                     reclaim,
                     Some(&node.name),
+                    parent_name,
                 )
             })
             .collect();
-        node.children.par_iter_mut().zip(kinds).for_each(
+        let node_name: &str = &node.name;
+        let children = &mut node.children;
+        children.par_iter_mut().zip(kinds).for_each(
             |(child, (category, reclaim))| {
-                classify_below(child, category, reclaim, depth + 1);
+                classify_below(
+                    child,
+                    category,
+                    reclaim,
+                    Some(node_name),
+                    depth + 1,
+                );
             },
         );
     } else {
-        for index in 0..node.children.len() {
+        let node_name: &str = &node.name;
+        let children = &mut node.children;
+        for index in 0..children.len() {
             let (category, reclaim) = kind_of(
-                &node.children,
+                children,
                 index,
                 category,
                 reclaim,
-                Some(&node.name),
+                Some(node_name),
+                parent_name,
             );
             classify_below(
-                &mut node.children[index],
+                &mut children[index],
                 category,
                 reclaim,
+                Some(node_name),
                 depth + 1,
             );
         }
     }
+}
+
+fn reclaim_of_with_ancestors(
+    name: &str,
+    parent: Category,
+    parent_name: Option<&str>,
+    grandparent_name: Option<&str>,
+    has_sibling: impl Fn(&str) -> bool,
+) -> Option<(Option<Category>, Reclaim)> {
+    if parent == Category::Container {
+        return None;
+    }
+    let mut buffer = [0; LOWERED];
+    let lower = lowered(name, &mut buffer);
+    let eq_ci = |opt: Option<&str>, expected: &str| {
+        opt.is_some_and(|val| val.eq_ignore_ascii_case(expected))
+    };
+    let specific = match &*lower {
+        "store" if eq_ci(parent_name, "pnpm") => {
+            Some((Some(Category::Cache), Reclaim::PackageStore))
+        }
+        "cache" | "src"
+            if eq_ci(parent_name, "registry")
+                && eq_ci(grandparent_name, ".cargo") =>
+        {
+            Some((Some(Category::Cache), Reclaim::PackageStore))
+        }
+        "db" | "checkouts"
+            if eq_ci(parent_name, "git")
+                && eq_ci(grandparent_name, ".cargo") =>
+        {
+            Some((Some(Category::Cache), Reclaim::PackageStore))
+        }
+        "cache"
+            if eq_ci(parent_name, "install")
+                && eq_ci(grandparent_name, ".bun") =>
+        {
+            Some((Some(Category::Cache), Reclaim::PackageStore))
+        }
+        "mod" if eq_ci(parent_name, "pkg") && eq_ci(grandparent_name, "go") => {
+            Some((Some(Category::Cache), Reclaim::PackageStore))
+        }
+        "cache" if eq_ci(parent_name, "uv") => {
+            Some((Some(Category::Cache), Reclaim::Regenerable))
+        }
+        "go-build" if eq_ci(parent_name, "local") => {
+            Some((Some(Category::Cache), Reclaim::Regenerable))
+        }
+        _ => None,
+    };
+    if specific.is_some() {
+        return specific;
+    }
+    reclaim_of(name, parent, has_sibling).map(|base| (None, base))
 }
 
 /// What the child at `index` is, given what its parent is: its own name
@@ -391,6 +465,7 @@ fn kind_of(
     category: Category,
     reclaim: Option<Reclaim>,
     parent_name: Option<&str>,
+    grandparent_name: Option<&str>,
 ) -> (Category, Option<Reclaim>) {
     let child = &siblings[index];
     if !child.is_dir() {
@@ -398,7 +473,21 @@ fn kind_of(
     }
     let has_sibling =
         |wanted: &str| siblings.iter().any(|name| &*name.name == wanted);
-    let child_category = category_of_name(&child.name)
+    let ancestor_match = (category != Category::Container).then(|| {
+        reclaim_of_with_ancestors(
+            &child.name,
+            category,
+            parent_name,
+            grandparent_name,
+            has_sibling,
+        )
+    });
+    let (override_cat, matched_reclaim) = match ancestor_match.flatten() {
+        Some((cat, rec)) => (cat, Some(rec)),
+        None => (None, None),
+    };
+    let child_category = override_cat
+        .or_else(|| category_of_name(&child.name))
         .or_else(|| {
             is_container_storage(child, category, parent_name)
                 .then_some(Category::Container)
@@ -408,7 +497,7 @@ fn kind_of(
     let child_reclaim = if child_category == Category::Container {
         None
     } else {
-        reclaim.or_else(|| reclaim_of(&child.name, category, has_sibling))
+        reclaim.or(matched_reclaim)
     };
     (child_category, child_reclaim)
 }
@@ -852,5 +941,99 @@ mod tests {
             assert_ne!(category, Category::Other);
             assert!(!category.label().is_empty());
         }
+    }
+
+    #[test]
+    fn tool_homes_are_not_reclaimable_while_their_cache_subdirs_are() {
+        let mut root = dir(
+            "alice",
+            vec![
+                dir(
+                    "Library",
+                    vec![dir(
+                        "pnpm",
+                        vec![
+                            dir("global", vec![file("cli", 100)]),
+                            dir("store", vec![file("pkg", 500)]),
+                        ],
+                    )],
+                ),
+                dir(
+                    ".cargo",
+                    vec![
+                        dir("bin", vec![file("cargo", 100)]),
+                        dir(
+                            "registry",
+                            vec![
+                                dir("cache", vec![file("c.crate", 300)]),
+                                dir("src", vec![file("lib.rs", 200)]),
+                            ],
+                        ),
+                        dir(
+                            "git",
+                            vec![
+                                dir("db", vec![file("pack", 150)]),
+                                dir("checkouts", vec![file("src.rs", 150)]),
+                            ],
+                        ),
+                    ],
+                ),
+                dir(
+                    ".bun",
+                    vec![
+                        dir("bin", vec![file("bun", 100)]),
+                        dir(
+                            "install",
+                            vec![dir("cache", vec![file("b.tgz", 250)])],
+                        ),
+                    ],
+                ),
+                dir(
+                    "go",
+                    vec![dir("pkg", vec![dir("mod", vec![file("m", 400)])])],
+                ),
+            ],
+        );
+        aggregate(&mut root, Metric::Bytes);
+        classify(&mut root);
+
+        assert_eq!(named(&root, &["Library", "pnpm"]).reclaim, None);
+        assert_eq!(named(&root, &["Library", "pnpm", "global"]).reclaim, None);
+        assert_eq!(
+            named(&root, &["Library", "pnpm", "store"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(named(&root, &[".cargo"]).reclaim, None);
+        assert_eq!(named(&root, &[".cargo", "bin"]).reclaim, None);
+        assert_eq!(
+            named(&root, &[".cargo", "registry", "cache"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(
+            named(&root, &[".cargo", "registry", "src"]).category,
+            Category::Cache
+        );
+        assert_eq!(
+            named(&root, &[".cargo", "registry", "src"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(
+            named(&root, &[".cargo", "git", "db"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(
+            named(&root, &[".cargo", "git", "checkouts"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(named(&root, &[".bun"]).reclaim, None);
+        assert_eq!(named(&root, &[".bun", "bin"]).reclaim, None);
+        assert_eq!(
+            named(&root, &[".bun", "install", "cache"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
+        assert_eq!(
+            named(&root, &["go", "pkg", "mod"]).reclaim,
+            Some(Reclaim::PackageStore)
+        );
     }
 }

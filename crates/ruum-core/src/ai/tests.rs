@@ -4468,3 +4468,143 @@ fn worth_a_look_candidates_keep_soft_floor_and_reference_tag_without_mandatory_r
         .expect("largest generic directory present in prompt");
     assert!(!big_line.contains("source: worth_a_look"));
 }
+
+#[test]
+fn prompt_surfaces_pnpm_store_and_native_clean_notes_across_oses_without_exposing_pnpm_home()
+ {
+    let old_mtime = 1_700_000_000_i64;
+    let file = |name: &str, bytes: u64| {
+        let mut n = Node::entry(name, NodeKind::File, bytes);
+        n.modified = old_mtime;
+        n
+    };
+    let dir = |name: &str, children: Vec<Node>| {
+        let mut n = Node::directory(name);
+        n.children = children;
+        n
+    };
+
+    // macOS: ~/Library/pnpm/store surfaced, ~/Library/pnpm NOT selected.
+    let mut mac_root = dir(
+        "alice",
+        vec![dir(
+            "Library",
+            vec![dir(
+                "pnpm",
+                vec![
+                    dir("global", vec![file("cli.bin", 64 << 20)]),
+                    dir("store", vec![file("pkg.bin", 128 << 20)]),
+                ],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut mac_root, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut mac_root);
+    let mac_cands = collect_tree_candidates_for_os(
+        Path::new("/Users/alice"),
+        Some(Path::new("/Users/alice")),
+        &mac_root,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::MacOs,
+    );
+    assert!(
+        mac_cands
+            .items
+            .iter()
+            .any(|c| c.path == Path::new("/Users/alice/Library/pnpm/store")),
+        "Library/pnpm/store must be surfaced: {:?}",
+        mac_cands.items
+    );
+    assert!(
+        !mac_cands
+            .items
+            .iter()
+            .any(|c| c.path == Path::new("/Users/alice/Library/pnpm")),
+        "Library/pnpm root must never be surfaced: {:?}",
+        mac_cands.items
+    );
+    let mac_ctx = PromptContext {
+        target_os: TrashOs::MacOs,
+        target_root: Path::new("/Users/alice"),
+        user_home: Some(Path::new("/Users/alice")),
+        volume_space: None,
+        locale: Locale::En,
+        now_secs: 1_795_000_000,
+    };
+    let (_, mac_prompt) = build_tree_analysis_prompt_parts(
+        &mac_ctx,
+        PromptToolMode::SnapshotOnly,
+        &mac_cands,
+        Some(&mac_root),
+    );
+    assert!(
+        mac_prompt.contains("native_clean: pnpm store prune"),
+        "expected native_clean annotation in prompt:\n{mac_prompt}"
+    );
+
+    // Linux: ~/.local/share/pnpm/store surfaced.
+    let mut linux_root = dir(
+        "alice",
+        vec![dir(
+            ".local",
+            vec![dir(
+                "share",
+                vec![dir(
+                    "pnpm",
+                    vec![dir("store", vec![file("pkg.bin", 128 << 20)])],
+                )],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut linux_root, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut linux_root);
+    let linux_cands = collect_tree_candidates_for_os(
+        Path::new("/home/alice"),
+        Some(Path::new("/home/alice")),
+        &linux_root,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Linux,
+    );
+    assert!(linux_cands.items.iter().any(|c| {
+        c.path == Path::new("/home/alice/.local/share/pnpm/store")
+    }));
+
+    // Windows: AppData\Local\pnpm\store and AppData\Local\uv\cache surfaced.
+    let mut win_root = dir(
+        "Alice",
+        vec![dir(
+            "AppData",
+            vec![dir(
+                "Local",
+                vec![
+                    dir(
+                        "pnpm",
+                        vec![dir("store", vec![file("pkg.bin", 128 << 20)])],
+                    ),
+                    dir(
+                        "uv",
+                        vec![dir("cache", vec![file("wheel.whl", 96 << 20)])],
+                    ),
+                ],
+            )],
+        )],
+    );
+    crate::tree::aggregate(&mut win_root, crate::tree::Metric::Bytes);
+    crate::classify::classify(&mut win_root);
+    let win_cands = collect_tree_candidates_for_os(
+        Path::new(r"C:\Users\Alice"),
+        Some(Path::new(r"C:\Users\Alice")),
+        &win_root,
+        &DockerProbeStatus::NotInstalled,
+        TrashOs::Windows,
+    );
+    assert!(win_cands.items.iter().any(|c| {
+        c.path == Path::new(r"C:\Users\Alice\AppData\Local\pnpm\store")
+    }));
+    assert!(win_cands.items.iter().any(|c| {
+        c.path == Path::new(r"C:\Users\Alice\AppData\Local\uv\cache")
+    }));
+    assert!(!win_cands.items.iter().any(|c| {
+        c.path == Path::new(r"C:\Users\Alice\AppData\Local\pnpm")
+    }));
+}

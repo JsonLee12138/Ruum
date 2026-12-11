@@ -2,6 +2,19 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.9] - 2026-12-11
+
+### Features
+
+- Clean developer and package-manager caches (`pnpm`, `uv`, `npm`, `pip`, `go`, and `bun`) using their native cleanup commands first—both in local Review/AI confirmations and generated remote SSH scripts—with inline command badges, Trash-mode confirmation prompts, accurate reclaimed-space accounting, and automatic fallback when a CLI is unavailable or fails.
+- Add live three-state theme switching (**System** / **Light** / **Dark**) with instant hot-switching across the app, Settings, and CLI.
+- Add inline Explore search/filter (`Cmd+F` / `Ctrl+F` with CJK IME support) and direct mouse-click controls across Explore actions, selection reveal, zoom reset, and help overlays.
+
+### Fixes
+
+- Protect tool-home directories (`PNPM_HOME`, `~/.cargo`, `~/.bun`) from accidental whole-directory deletion so only their safe cache subdirectories (`pnpm/store`, `.cargo/registry/{cache,src}`, `.cargo/git/{db,checkouts}`, `.bun/install/cache`) are suggested or removed, preventing `pnpm` and other toolchains from breaking during cleanup.
+- Improve read-only `go/pkg/mod` fallback removal on Unix and keep Linux/Windows apps resident in the system tray when close-to-background is enabled, while syncing tray-triggered AI analysis progress with the main window.
+
 ## [0.2.8] - 2026-12-04
 
 ### Features

@@ -52,7 +52,9 @@ use ruum_core::watchdog::{
     ServiceStatus, install_service, run_default_loop_with_db,
     run_default_once_with_db, service_status, uninstall_service,
 };
-use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol};
+use ruum_core::watchdog_config::{
+    AcpSessionModeSetting, AiCliProvider, AiRuntimeKind, ApiProtocol,
+};
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -146,10 +148,12 @@ usage:
   ruum config webhook set [--enabled BOOL] [--url URL]
                           [--headers-json JSON] [--timeout-secs N] [--json]
   ruum config ai get [--json]
-  ruum config ai set [--auto-analyze BOOL] [--provider ruum-cloud|agy|pi|codex|custom|api]
+  ruum config ai set [--auto-analyze BOOL] [--runtime adk|cli|acp]
+                     [--spec ID] [--acp-session one_shot|persistent]
+                     [--provider ruum-cloud|agy|pi|codex|custom|api]
                      [--custom-command CMD] [--extra-args ARGS]
                      [--model M | --clear-model]
-                     [--api-protocol openai|anthropic]
+                     [--api-protocol openai|anthropic|gemini]
                      [--api-base-url URL | --clear-api-base-url]
                      [--api-key KEY | --api-key-stdin | --clear-api-key]
                      [--json]
@@ -1551,13 +1555,15 @@ fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
 }
 
 fn ai_api_key_configured(
-    provider: AiCliProvider,
+    cfg: &ruum_core::storage::AiConfig,
     check_store_if_non_api: bool,
 ) -> Result<bool> {
     if env_api_key_present() {
         return Ok(true);
     }
-    if provider != AiCliProvider::Api && !check_store_if_non_api {
+    let uses_direct_api = cfg.effective_runtime_kind() == AiRuntimeKind::Adk
+        && cfg.provider != AiCliProvider::RuumCloud;
+    if !uses_direct_api && !check_store_if_non_api {
         return Ok(false);
     }
     LazyCredentialStore::open_default()
@@ -1572,6 +1578,9 @@ fn ai_config_json(
     json!({
         "auto_analyze_on_alert": cfg.auto_analyze_on_alert,
         "provider": cfg.provider.id(),
+        "runtime_kind": cfg.effective_runtime_kind().id(),
+        "spec_id": cfg.effective_spec_id(),
+        "acp_session_mode": cfg.acp_session_mode.id(),
         "custom_command": cfg.custom_command,
         "extra_args": cfg.extra_args,
         "model": cfg.model,
@@ -1597,8 +1606,7 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
         "get" => {
             let json_out = check_json_only(rest, "ruum config ai get")?;
             let cfg = db.load_ai_config()?;
-            let api_key_configured =
-                ai_api_key_configured(cfg.provider, false)?;
+            let api_key_configured = ai_api_key_configured(&cfg, false)?;
             if json_out {
                 println!(
                     "{}",
@@ -1613,6 +1621,12 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
                     cfg.auto_analyze_on_alert
                 );
                 println!("provider = {}", cfg.provider.id());
+                println!(
+                    "runtime_kind = {}",
+                    cfg.effective_runtime_kind().id()
+                );
+                println!("spec_id = {}", cfg.effective_spec_id());
+                println!("acp_session_mode = {}", cfg.acp_session_mode.id());
                 println!("custom_command = {}", cfg.custom_command);
                 println!("extra_args = {}", cfg.extra_args);
                 println!("model = {}", cfg.model.as_deref().unwrap_or(""));
@@ -1629,6 +1643,9 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
             let mut api_key_arg: Option<Zeroizing<String>> = None;
             let mut api_key_stdin = false;
             let mut clear_api_key = false;
+            let mut runtime_set = false;
+            let mut spec_set = false;
+            let mut provider_set = false;
             let mut iter = rest.iter();
             while let Some(arg) = iter.next() {
                 match arg.to_str() {
@@ -1636,6 +1653,34 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
                         let raw = next_str(&mut iter, "--auto-analyze")?;
                         cfg.auto_analyze_on_alert =
                             parse_bool(&raw, "--auto-analyze")?;
+                    }
+                    Some("--runtime") => {
+                        let raw = next_str(&mut iter, "--runtime")?;
+                        let parsed = AiRuntimeKind::from_id(&raw)
+                            .with_context(|| {
+                                format!(
+                                    "unknown AI runtime `{raw}`; expected \
+                                     adk, cli, or acp"
+                                )
+                            })?;
+                        cfg.runtime_kind = Some(parsed);
+                        runtime_set = true;
+                    }
+                    Some("--spec") => {
+                        cfg.spec_id = next_str(&mut iter, "--spec")?;
+                        spec_set = true;
+                    }
+                    Some("--acp-session") => {
+                        let raw = next_str(&mut iter, "--acp-session")?;
+                        cfg.acp_session_mode = AcpSessionModeSetting::from_id(
+                            &raw,
+                        )
+                        .with_context(|| {
+                            format!(
+                                "unknown ACP session mode `{raw}`; \
+                                         expected one_shot or persistent"
+                            )
+                        })?;
                     }
                     Some("--provider") => {
                         let raw = next_str(&mut iter, "--provider")?;
@@ -1646,6 +1691,7 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
                                      ruum-cloud, agy, pi, codex, custom, or api"
                                 )
                             })?;
+                        provider_set = true;
                     }
                     Some("--custom-command") => {
                         cfg.custom_command =
@@ -1664,7 +1710,7 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
                             .with_context(|| {
                                 format!(
                                     "unknown API protocol `{raw}`; expected \
-                                     openai or anthropic"
+                                     openai, anthropic, or gemini"
                                 )
                             })?;
                     }
@@ -1689,6 +1735,31 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
                     }
                     None => bail!("invalid UTF-8 option for `config ai set`"),
                 }
+            }
+            if provider_set && !runtime_set {
+                cfg.runtime_kind = None;
+                if !spec_set {
+                    cfg.spec_id.clear();
+                }
+            } else if (runtime_set || spec_set) && !provider_set {
+                cfg.provider = match cfg.effective_runtime_kind() {
+                    AiRuntimeKind::Adk => {
+                        if cfg.spec_id.trim() == "ruum-cloud" {
+                            AiCliProvider::RuumCloud
+                        } else {
+                            AiCliProvider::Api
+                        }
+                    }
+                    AiRuntimeKind::Cli => {
+                        match cfg.spec_id.trim().to_ascii_lowercase().as_str() {
+                            "agy" | "" => AiCliProvider::Agy,
+                            "pi" => AiCliProvider::Pi,
+                            "codex" => AiCliProvider::Codex,
+                            _ => AiCliProvider::Custom,
+                        }
+                    }
+                    AiRuntimeKind::Acp => AiCliProvider::Custom,
+                };
             }
             let key_ops = usize::from(api_key_arg.is_some())
                 + usize::from(api_key_stdin)
@@ -1719,7 +1790,7 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
             let saved = db.load_ai_config()?;
             if json_out {
                 let api_key_configured = ai_api_key_configured(
-                    saved.provider,
+                    &saved,
                     next_api_key.is_some() || clear_api_key,
                 )?;
                 println!(

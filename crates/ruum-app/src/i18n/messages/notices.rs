@@ -1058,3 +1058,42 @@ pub const fn cloud_payment_still_pending(locale: Locale) -> &'static str {
         "\u{c544}\u{c9c1} \u{acb0}\u{c81c}\u{ac00} \u{d655}\u{c778}\u{b418}\u{c9c0} \u{c54a}\u{c558}\u{c2b5}\u{b2c8}\u{b2e4}. \u{acb0}\u{c81c}\u{b97c} \u{c644}\u{b8cc}\u{d55c} \u{d6c4} \u{b2e4}\u{c2dc} \u{c2dc}\u{b3c4}\u{d558}\u{c138}\u{c694}.",
     )
 }
+
+pub fn ai_detection_complete(
+    cli_installed: usize,
+    acp_installed: usize,
+    locale: Locale,
+) -> String {
+    match locale {
+        Locale::En => format!(
+            "Detected {cli_installed} CLI tool(s) and {acp_installed} ACP \
+             agent(s)."
+        ),
+        Locale::Zh => format!(
+            "\u{5df2}\u{68c0}\u{6d4b}\u{5230} {cli_installed} \u{4e2a} CLI \u{5de5}\u{5177}\u{548c} {acp_installed} \u{4e2a} ACP \u{667a}\u{80fd}\u{4f53}\u{3002}"
+        ),
+        Locale::Ja => format!(
+            "{cli_installed} \u{500b}\u{306e} CLI \u{3068} {acp_installed} \u{500b}\u{306e} ACP \u{30a8}\u{30fc}\u{30b8}\u{30a7}\u{30f3}\u{30c8}\u{3092}\u{691c}\u{51fa}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}"
+        ),
+        Locale::Ko => format!(
+            "CLI {cli_installed}\u{ac1c} \u{bc0f} ACP \u{c5d0}\u{c774}\u{c804}\u{d2b8} {acp_installed}\u{ac1c}\u{b97c} \u{ac10}\u{c9c0}\u{d588}\u{c2b5}\u{b2c8}\u{b2e4}."
+        ),
+    }
+}
+
+pub fn ai_provision_succeeded(spec: &str, locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            format!("Synced read-only Ruum MCP configuration for `{spec}`.")
+        }
+        Locale::Zh => format!(
+            "\u{5df2}\u{4e3a} `{spec}` \u{540c}\u{6b65} Ruum \u{53ea}\u{8bfb} MCP \u{914d}\u{7f6e}\u{3002}"
+        ),
+        Locale::Ja => format!(
+            "`{spec}` \u{7528}\u{306b} Ruum \u{8aad}\u{307f}\u{53d6}\u{308a}\u{5c02}\u{7528} MCP \u{8a2d}\u{5b9a}\u{3092}\u{540c}\u{671f}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}"
+        ),
+        Locale::Ko => format!(
+            "`{spec}`\u{c6a9} Ruum \u{c77d}\u{ae30} \u{c804}\u{c6a9} MCP \u{c124}\u{c815}\u{c744} \u{b3d9}\u{ae30}\u{d654}\u{d588}\u{c2b5}\u{b2c8}\u{b2e4}."
+        ),
+    }
+}

@@ -30,7 +30,10 @@ use crate::docker_adapter::DockerCleanTarget;
 use crate::i18n::{
     MAX_AI_FAILURE_SUMMARY_CHARS, clean_ai_failure_reason, truncate_single_line,
 };
-use crate::watchdog_config::{AiCliProvider, ApiProtocol, CleanupProposal};
+use crate::watchdog_config::{
+    AcpSessionModeSetting, AiCliProvider, AiRuntimeKind, ApiProtocol,
+    CleanupProposal,
+};
 
 /// Default scan power preset.
 pub const DEFAULT_POWER_PRESET: &str = "balanced";
@@ -136,7 +139,10 @@ CREATE TABLE IF NOT EXISTS ai_config (
     api_protocol TEXT NOT NULL DEFAULT 'openai',
     api_base_url TEXT NOT NULL DEFAULT '',
     setup_completed INTEGER NOT NULL DEFAULT 0,
-    updated_at_secs INTEGER NOT NULL DEFAULT 0
+    updated_at_secs INTEGER NOT NULL DEFAULT 0,
+    runtime_kind TEXT NOT NULL DEFAULT '',
+    spec_id TEXT NOT NULL DEFAULT '',
+    acp_session_mode TEXT NOT NULL DEFAULT 'one_shot'
 );
 
 CREATE TABLE IF NOT EXISTS cloud_state (
@@ -595,6 +601,15 @@ pub struct AiConfig {
     pub api_base_url: String,
     pub setup_completed: bool,
     pub updated_at_secs: u64,
+    /// Optional explicit runtime family (`adk`, `cli`, `acp`). When `None`,
+    /// inferred from legacy `provider` for seamless migration.
+    pub runtime_kind: Option<AiRuntimeKind>,
+    /// Canonical `ai-dock` preset/CLI/ACP spec identifier (e.g. `"claude"`,
+    /// `"workbuddy"`, `"deepseek"`). Empty string derives from `provider` /
+    /// `api_protocol`.
+    pub spec_id: String,
+    /// ACP session reuse strategy when running an ACP agent.
+    pub acp_session_mode: AcpSessionModeSetting,
 }
 
 impl Default for AiConfig {
@@ -609,6 +624,9 @@ impl Default for AiConfig {
             api_base_url: String::new(),
             setup_completed: false,
             updated_at_secs: 0,
+            runtime_kind: None,
+            spec_id: String::new(),
+            acp_session_mode: AcpSessionModeSetting::OneShot,
         }
     }
 }
@@ -633,6 +651,52 @@ impl AiConfig {
             api_base_url: self.api_base_url.trim().to_owned(),
             setup_completed: self.setup_completed,
             updated_at_secs: self.updated_at_secs,
+            runtime_kind: self.runtime_kind,
+            spec_id: self.spec_id.trim().to_owned(),
+            acp_session_mode: self.acp_session_mode,
+        }
+    }
+
+    /// Resolve effective runtime family, falling back from `runtime_kind` to
+    /// legacy `provider` when `None`.
+    #[must_use]
+    pub const fn effective_runtime_kind(&self) -> AiRuntimeKind {
+        if let Some(kind) = self.runtime_kind {
+            return kind;
+        }
+        match self.provider {
+            AiCliProvider::RuumCloud | AiCliProvider::Api => AiRuntimeKind::Adk,
+            AiCliProvider::Pi
+            | AiCliProvider::Agy
+            | AiCliProvider::Codex
+            | AiCliProvider::Custom => AiRuntimeKind::Cli,
+        }
+    }
+
+    /// Resolve effective `ai-dock` preset/spec identifier, falling back from
+    /// explicit `spec_id` to legacy `provider` / `api_protocol`.
+    #[must_use]
+    pub fn effective_spec_id(&self) -> &str {
+        let trimmed = self.spec_id.trim();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+        match self.effective_runtime_kind() {
+            AiRuntimeKind::Adk => match self.provider {
+                AiCliProvider::RuumCloud => "ruum-cloud",
+                _ => match self.api_protocol {
+                    ApiProtocol::OpenAi => "openai",
+                    ApiProtocol::Anthropic => "anthropic",
+                    ApiProtocol::Gemini => "gemini",
+                },
+            },
+            AiRuntimeKind::Cli => match self.provider {
+                AiCliProvider::Pi => "pi",
+                AiCliProvider::Codex => "codex",
+                AiCliProvider::Custom => "custom",
+                _ => "agy",
+            },
+            AiRuntimeKind::Acp => "agy",
         }
     }
 }
@@ -1208,6 +1272,9 @@ fn migrate_ai_config_columns(conn: &Connection) -> rusqlite::Result<()> {
     for (col_name, col_def) in [
         ("api_protocol", "TEXT NOT NULL DEFAULT 'openai'"),
         ("api_base_url", "TEXT NOT NULL DEFAULT ''"),
+        ("runtime_kind", "TEXT NOT NULL DEFAULT ''"),
+        ("spec_id", "TEXT NOT NULL DEFAULT ''"),
+        ("acp_session_mode", "TEXT NOT NULL DEFAULT 'one_shot'"),
     ] {
         if !existing.contains(col_name) {
             conn.execute(
@@ -2256,7 +2323,8 @@ impl StorageDb {
             conn.query_row(
                 "SELECT auto_analyze_on_alert, provider, custom_command, \
                  extra_args, model, api_protocol, api_base_url, \
-                 setup_completed, updated_at_secs \
+                 setup_completed, updated_at_secs, runtime_kind, spec_id, \
+                 acp_session_mode \
                  FROM ai_config WHERE id = 1",
                 [],
                 |row| {
@@ -2269,6 +2337,9 @@ impl StorageDb {
                     let api_base_url: String = row.get(6)?;
                     let setup_completed: i64 = row.get(7)?;
                     let updated_at_secs: i64 = row.get(8)?;
+                    let runtime_raw: String = row.get(9)?;
+                    let spec_id: String = row.get(10)?;
+                    let acp_session_raw: String = row.get(11)?;
                     let provider = AiCliProvider::from_id(&provider_raw)
                         .ok_or_else(|| {
                             rusqlite::Error::FromSqlConversionFailure(
@@ -2295,6 +2366,40 @@ impl StorageDb {
                                 )),
                             )
                         })?;
+                    let runtime_kind = if runtime_raw.trim().is_empty() {
+                        None
+                    } else {
+                        Some(AiRuntimeKind::from_id(&runtime_raw).ok_or_else(
+                            || {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    9,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        format!(
+                                            "unknown ai runtime kind: \
+                                             `{runtime_raw}`"
+                                        ),
+                                    )),
+                                )
+                            },
+                        )?)
+                    };
+                    let acp_session_mode =
+                        AcpSessionModeSetting::from_id(&acp_session_raw)
+                            .ok_or_else(|| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    11,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        format!(
+                                            "unknown acp session mode: \
+                                     `{acp_session_raw}`"
+                                        ),
+                                    )),
+                                )
+                            })?;
                     Ok(AiConfig {
                         auto_analyze_on_alert: auto_analyze != 0,
                         provider,
@@ -2305,6 +2410,9 @@ impl StorageDb {
                         api_base_url,
                         setup_completed: setup_completed != 0,
                         updated_at_secs: sqlite_i64_to_u64(updated_at_secs),
+                        runtime_kind,
+                        spec_id,
+                        acp_session_mode,
                     })
                 },
             )
@@ -2321,8 +2429,11 @@ impl StorageDb {
                 "INSERT INTO ai_config (
                     id, auto_analyze_on_alert, provider, custom_command,
                     extra_args, model, api_protocol, api_base_url,
-                    setup_completed, updated_at_secs
-                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                    setup_completed, updated_at_secs, runtime_kind, spec_id,
+                    acp_session_mode
+                 ) VALUES (
+                    1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+                 )
                  ON CONFLICT(id) DO UPDATE SET
                     auto_analyze_on_alert = excluded.auto_analyze_on_alert,
                     provider = excluded.provider,
@@ -2332,7 +2443,10 @@ impl StorageDb {
                     api_protocol = excluded.api_protocol,
                     api_base_url = excluded.api_base_url,
                     setup_completed = excluded.setup_completed,
-                    updated_at_secs = excluded.updated_at_secs",
+                    updated_at_secs = excluded.updated_at_secs,
+                    runtime_kind = excluded.runtime_kind,
+                    spec_id = excluded.spec_id,
+                    acp_session_mode = excluded.acp_session_mode",
                 params![
                     i64::from(norm.auto_analyze_on_alert),
                     norm.provider.id(),
@@ -2343,6 +2457,9 @@ impl StorageDb {
                     norm.api_base_url,
                     i64::from(norm.setup_completed),
                     u64_to_sqlite_i64(norm.updated_at_secs),
+                    norm.runtime_kind.map_or("", AiRuntimeKind::id),
+                    norm.spec_id,
+                    norm.acp_session_mode.id(),
                 ],
             )
             .map(|_| ())
@@ -3271,6 +3388,12 @@ mod tests {
 
         assert!(migrated.setup_completed);
 
+        assert_eq!(migrated.runtime_kind, None);
+        assert_eq!(migrated.spec_id, "");
+        assert_eq!(migrated.acp_session_mode, AcpSessionModeSetting::OneShot);
+        assert_eq!(migrated.effective_runtime_kind(), AiRuntimeKind::Cli);
+        assert_eq!(migrated.effective_spec_id(), "agy");
+
         let api_cfg = AiConfig {
             auto_analyze_on_alert: true,
             provider: AiCliProvider::Api,
@@ -3281,9 +3404,23 @@ mod tests {
             api_base_url: "https://api.xiaomimimo.com/anthropic".to_owned(),
             setup_completed: true,
             updated_at_secs: 1_700_000_999,
+            runtime_kind: Some(AiRuntimeKind::Adk),
+            spec_id: "anthropic".to_owned(),
+            acp_session_mode: AcpSessionModeSetting::OneShot,
         };
         migrated_db.save_ai_config(&api_cfg).unwrap();
         assert_eq!(migrated_db.load_ai_config().unwrap(), api_cfg);
+
+        let acp_cfg = AiConfig {
+            provider: AiCliProvider::Custom,
+            runtime_kind: Some(AiRuntimeKind::Acp),
+            spec_id: "claude".to_owned(),
+            acp_session_mode: AcpSessionModeSetting::Persistent,
+            setup_completed: true,
+            ..AiConfig::default()
+        };
+        migrated_db.save_ai_config(&acp_cfg).unwrap();
+        assert_eq!(migrated_db.load_ai_config().unwrap(), acp_cfg);
     }
 
     #[test]

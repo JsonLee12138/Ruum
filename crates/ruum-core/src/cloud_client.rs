@@ -246,6 +246,24 @@ pub fn select_best_available_model<'a>(
     models.iter().find(|m| m.available)
 }
 
+/// Latency probe result returned by `POST /v1/models/probe`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudProbeResult {
+    pub ok: bool,
+    pub model: String,
+    #[serde(default)]
+    pub ttft_ms: u64,
+    #[serde(default)]
+    pub total_ms: u64,
+    #[serde(default)]
+    pub budget_exhausted: bool,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
 /// Pre-payment daily/monthly usage policy returned by `GET /v1/billing/plans`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -958,6 +976,52 @@ impl CloudClient {
         state.updated_at_secs = now;
         self.save_state(&state)?;
         Ok(models)
+    }
+
+    /// Probe virtual model latency via `POST /v1/models/probe`.
+    pub fn probe_virtual_model(
+        &self,
+        model_id: &str,
+    ) -> Result<CloudProbeResult, CloudApiError> {
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "model": model_id,
+        }))
+        .map_err(|e| {
+            CloudApiError::new(
+                None,
+                Some("CLOUD_PROTOCOL_ERROR"),
+                format!("failed to encode /v1/models/probe payload: {e}"),
+                None,
+            )
+        })?;
+        self.with_fresh_jwt_retry(|jwt| {
+            let secrets = [jwt];
+            let (status, header_trace, raw_body) = self.send_http_with_agent(
+                &self.agent,
+                "POST",
+                "/v1/models/probe",
+                CloudRequestAuth::Bearer(jwt),
+                Some(&payload),
+                &secrets,
+            )?;
+            if !(200..300).contains(&status) {
+                return Err(parse_cloud_error_parts(
+                    status,
+                    header_trace.as_deref(),
+                    None,
+                    &raw_body,
+                    &secrets,
+                ));
+            }
+            serde_json::from_str::<CloudProbeResult>(&raw_body).map_err(|e| {
+                CloudApiError::new(
+                    Some(status),
+                    Some("CLOUD_PROTOCOL_ERROR"),
+                    format!("invalid /v1/models/probe response: {e}"),
+                    header_trace.as_deref(),
+                )
+            })
+        })
     }
 
     fn load_state(&self) -> Result<CloudState, CloudApiError> {

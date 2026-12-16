@@ -78,7 +78,10 @@ use ruum_core::updater::{
     resolve_effective_public_key_for_url, resolve_update_base_url,
     validate_update_url,
 };
-use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol, CleanupProposal};
+use ruum_core::watchdog_config::{
+    AcpSessionModeSetting, AiCliProvider, AiRuntimeKind, ApiProtocol,
+    CleanupProposal,
+};
 use ruum_watchdog::{MIN_COOLDOWN_SECS, WatchdogConfig, WatchdogState};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
@@ -1528,6 +1531,9 @@ pub struct WatchdogSettingsDraft {
     pub ai_provider: AiCliProvider,
     pub api_protocol: ApiProtocol,
     pub model: Option<String>,
+    pub runtime_kind: Option<AiRuntimeKind>,
+    pub spec_id: String,
+    pub acp_session_mode: AcpSessionModeSetting,
 }
 
 impl Default for WatchdogSettingsDraft {
@@ -1555,6 +1561,87 @@ impl WatchdogSettingsDraft {
             ai_provider: ai.provider,
             api_protocol: ai.api_protocol,
             model: ai.model.clone(),
+            runtime_kind: ai.runtime_kind,
+            spec_id: ai.spec_id.clone(),
+            acp_session_mode: ai.acp_session_mode,
+        }
+    }
+
+    /// Resolve effective runtime family from explicit `runtime_kind` or
+    /// legacy `ai_provider`.
+    #[must_use]
+    pub const fn effective_runtime_kind(&self) -> AiRuntimeKind {
+        if let Some(kind) = self.runtime_kind {
+            return kind;
+        }
+        match self.ai_provider {
+            AiCliProvider::RuumCloud | AiCliProvider::Api => AiRuntimeKind::Adk,
+            AiCliProvider::Pi
+            | AiCliProvider::Agy
+            | AiCliProvider::Codex
+            | AiCliProvider::Custom => AiRuntimeKind::Cli,
+        }
+    }
+
+    /// Resolve effective `ai-dock` preset/spec identifier.
+    #[must_use]
+    pub fn effective_spec_id(&self) -> &str {
+        let trimmed = self.spec_id.trim();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+        match self.effective_runtime_kind() {
+            AiRuntimeKind::Adk => match self.ai_provider {
+                AiCliProvider::RuumCloud => "ruum-cloud",
+                _ => self.api_protocol.id(),
+            },
+            AiRuntimeKind::Cli => match self.ai_provider {
+                AiCliProvider::Pi => "pi",
+                AiCliProvider::Codex => "codex",
+                AiCliProvider::Custom => "custom",
+                _ => "agy",
+            },
+            AiRuntimeKind::Acp => "agy",
+        }
+    }
+
+    /// Whether the draft currently selects built-in Ruum Cloud.
+    #[must_use]
+    pub fn is_ruum_cloud(&self) -> bool {
+        self.effective_runtime_kind() == AiRuntimeKind::Adk
+            && (self.ai_provider == AiCliProvider::RuumCloud
+                || self.spec_id.trim() == "ruum-cloud")
+    }
+}
+
+fn display_ai_config_label(
+    cfg: &AiConfig,
+    locale: crate::i18n::Locale,
+) -> String {
+    match cfg.effective_runtime_kind() {
+        AiRuntimeKind::Adk => {
+            if cfg.provider == AiCliProvider::RuumCloud
+                || cfg.effective_spec_id() == "ruum-cloud"
+            {
+                AiCliProvider::RuumCloud.label_in(locale).to_owned()
+            } else {
+                cfg.api_protocol.label_in(locale).to_owned()
+            }
+        }
+        AiRuntimeKind::Cli => {
+            let id = cfg.effective_spec_id();
+            ruum_core::ai::default_ai_registry()
+                .cli_spec(id)
+                .map_or_else(
+                    || cfg.provider.label_in(locale).to_owned(),
+                    |s| s.display_name.clone(),
+                )
+        }
+        AiRuntimeKind::Acp => {
+            let id = cfg.effective_spec_id();
+            ruum_core::ai::default_ai_registry()
+                .acp_spec(id)
+                .map_or_else(|| id.to_owned(), |s| s.display_name.clone())
         }
     }
 }
@@ -1912,6 +1999,22 @@ pub struct Ruum {
     pub watchdog_fetch_epoch: u64,
     /// Models discovered for the active AI CLI provider.
     pub watchdog_models: Vec<ruum_core::ai::DiscoveredModel>,
+    /// Cached local CLI installation probes from `ai-dock::LocalDetector`.
+    pub detected_cli_tools: Vec<ruum_core::ai::DetectionReport>,
+    /// Cached local ACP agent probes from `ai-dock::LocalDetector`.
+    pub detected_acp_agents: Vec<ruum_core::ai::DetectionReport>,
+    /// True once at least one local CLI/ACP detection pass has completed.
+    pub ai_detection_completed: bool,
+    /// True while scanning installed local CLI tools / ACP agents.
+    pub ai_detecting: bool,
+    /// Generation counter for discarding stale detection runs.
+    pub ai_detect_epoch: u64,
+    /// Provisioning status for Ruum's read-only MCP in the active CLI/ACP spec.
+    pub ai_provision_status: Option<ruum_core::ai::ProvisionStatus>,
+    /// True while syncing Ruum MCP into the selected CLI/ACP host config.
+    pub ai_provisioning: bool,
+    /// Generation counter for discarding stale MCP provision checks/updates.
+    pub ai_provision_epoch: u64,
     /// Model IDs currently running a speed benchmark (or `(default)`).
     pub watchdog_benchmarking_models: FxHashSet<String>,
     /// Generation counter for discarding stale model speed probes on switch.
@@ -1989,6 +2092,25 @@ fn open_db_for_background(db_path: Option<&Path>) -> Option<StorageDb> {
     } else {
         None
     }
+}
+
+pub const fn is_usable_ai_report_checked(
+    report: &ruum_core::ai::DetectionReport,
+    require_version: bool,
+) -> bool {
+    match &report.status {
+        ruum_core::ai::InstallStatus::Installed { version, .. } => {
+            !require_version || version.is_some()
+        }
+        ruum_core::ai::InstallStatus::NeedsAdapter { .. }
+        | ruum_core::ai::InstallStatus::NotFound => false,
+    }
+}
+
+pub const fn is_usable_ai_report(
+    report: &ruum_core::ai::DetectionReport,
+) -> bool {
+    is_usable_ai_report_checked(report, !cfg!(test))
 }
 
 impl Ruum {
@@ -2427,6 +2549,14 @@ impl Ruum {
             watchdog_fetching_models: false,
             watchdog_fetch_epoch: 0,
             watchdog_models: Vec::new(),
+            detected_cli_tools: Vec::new(),
+            detected_acp_agents: Vec::new(),
+            ai_detection_completed: false,
+            ai_detecting: false,
+            ai_detect_epoch: 0,
+            ai_provision_status: None,
+            ai_provisioning: false,
+            ai_provision_epoch: 0,
             watchdog_benchmarking_models: FxHashSet::default(),
             watchdog_benchmark_epoch: 0,
             benchmark_cancel_token: None,
@@ -2794,6 +2924,9 @@ impl Ruum {
             }
         } else if target == Screen::Settings {
             self.reload_watchdog_config_and_prepare_settings();
+            if self.settings_category == SettingsCategory::Ai {
+                self.ensure_local_ai_detected(cx);
+            }
             if !cfg!(test) {
                 Self::probe_system_statuses(cx);
             }
@@ -3595,6 +3728,9 @@ impl Ruum {
         cx: &mut Context<'_, Self>,
     ) {
         self.settings_category = category;
+        if category == SettingsCategory::Ai {
+            self.ensure_local_ai_detected(cx);
+        }
         cx.notify();
     }
 
@@ -4244,6 +4380,9 @@ impl Ruum {
         cfg.provider = self.watchdog_draft.ai_provider;
         cfg.api_protocol = self.watchdog_draft.api_protocol;
         cfg.model.clone_from(&self.watchdog_draft.model);
+        cfg.runtime_kind = self.watchdog_draft.runtime_kind;
+        cfg.spec_id.clone_from(&self.watchdog_draft.spec_id);
+        cfg.acp_session_mode = self.watchdog_draft.acp_session_mode;
 
         if let Some(ref input) = self.watchdog_input_custom_cmd {
             cfg.custom_command = input.read(cx).value().trim().to_string();
@@ -4254,7 +4393,7 @@ impl Ruum {
         if let Some(ref input) = self.watchdog_input_api_base_url {
             cfg.api_base_url = input.read(cx).value().trim().to_string();
         }
-        if cfg.provider != AiCliProvider::RuumCloud
+        if !self.watchdog_draft.is_ruum_cloud()
             && let Some(ref input) = self.watchdog_input_model
         {
             let text = input.read(cx).value().trim().to_string();
@@ -4277,10 +4416,10 @@ impl Ruum {
         if let Some(ref base_url) = self.cloud_base_url_override {
             ctx = ctx.with_cloud_base_url(base_url.clone());
         }
-        if self.watchdog_draft.ai_provider == AiCliProvider::RuumCloud {
+        if self.watchdog_draft.is_ruum_cloud() {
             return self.attach_lazy_credential_store(ctx);
         }
-        if self.watchdog_draft.ai_provider != AiCliProvider::Api {
+        if self.watchdog_draft.effective_runtime_kind() != AiRuntimeKind::Adk {
             return ctx;
         }
         if let Some(ref input) = self.watchdog_input_api_key {
@@ -4372,33 +4511,43 @@ impl Ruum {
         }
     }
 
+    fn reset_transient_ai_probe_state(&mut self) {
+        self.watchdog_test_epoch += 1;
+        self.watchdog_fetch_epoch += 1;
+        self.watchdog_benchmark_epoch += 1;
+        if let Some(tok) = self.benchmark_cancel_token.take() {
+            tok.cancel();
+        }
+        self.cloud_refresh_epoch += 1;
+        self.cloud_fetch_models_epoch += 1;
+        self.redeem_epoch = self.redeem_epoch.wrapping_add(1);
+        self.watchdog_testing = false;
+        self.watchdog_fetching_models = false;
+        self.cloud_refreshing = false;
+        self.cloud_fetching_models = false;
+        self.redeem_submitting = false;
+        self.cloud_redeem_feedback = None;
+        self.watchdog_benchmarking_models.clear();
+        self.watchdog_models.clear();
+        self.watchdog_speed_results.clear();
+        self.ai_provision_status = None;
+        self.ai_provision_epoch += 1;
+    }
+
     /// Switch the configured AI CLI provider and reset stale model/speed state.
     pub fn set_watchdog_provider(
         &mut self,
         provider: ruum_core::watchdog_config::AiCliProvider,
         cx: &mut Context<'_, Self>,
     ) {
-        let changed = self.watchdog_draft.ai_provider != provider;
+        let changed = self.watchdog_draft.ai_provider != provider
+            || self.watchdog_draft.runtime_kind.is_some()
+            || !self.watchdog_draft.spec_id.is_empty();
         if changed {
             self.watchdog_draft.ai_provider = provider;
-            self.watchdog_test_epoch += 1;
-            self.watchdog_fetch_epoch += 1;
-            self.watchdog_benchmark_epoch += 1;
-            if let Some(tok) = self.benchmark_cancel_token.take() {
-                tok.cancel();
-            }
-            self.cloud_refresh_epoch += 1;
-            self.cloud_fetch_models_epoch += 1;
-            self.redeem_epoch = self.redeem_epoch.wrapping_add(1);
-            self.watchdog_testing = false;
-            self.watchdog_fetching_models = false;
-            self.cloud_refreshing = false;
-            self.cloud_fetching_models = false;
-            self.redeem_submitting = false;
-            self.cloud_redeem_feedback = None;
-            self.watchdog_benchmarking_models.clear();
-            self.watchdog_models.clear();
-            self.watchdog_speed_results.clear();
+            self.watchdog_draft.runtime_kind = None;
+            self.watchdog_draft.spec_id.clear();
+            self.reset_transient_ai_probe_state();
         }
         if provider == AiCliProvider::RuumCloud {
             if !self.ai_config.setup_completed {
@@ -4415,10 +4564,344 @@ impl Ruum {
             }
             self.reload_cloud_state();
             self.sync_selected_cloud_model();
+        } else if !matches!(provider, AiCliProvider::Api) {
+            self.check_ai_provision_status(cx);
         }
         if changed || provider == AiCliProvider::RuumCloud {
             cx.notify();
         }
+    }
+
+    /// Switch top-level AI runtime tier (`Ruum Cloud | API | ACP | CLI`).
+    pub fn set_ai_runtime_mode(
+        &mut self,
+        runtime: AiRuntimeKind,
+        cloud: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match runtime {
+            AiRuntimeKind::Adk if cloud => {
+                self.set_watchdog_provider(AiCliProvider::RuumCloud, cx);
+            }
+            AiRuntimeKind::Adk => {
+                self.set_watchdog_provider(AiCliProvider::Api, cx);
+            }
+            AiRuntimeKind::Cli | AiRuntimeKind::Acp => {
+                let reg = ruum_core::ai::default_ai_registry();
+                let current_spec = self.watchdog_draft.effective_spec_id();
+                let reports = if runtime == AiRuntimeKind::Cli {
+                    &self.detected_cli_tools
+                } else {
+                    &self.detected_acp_agents
+                };
+                let has_reports =
+                    self.ai_detection_completed || !reports.is_empty();
+                let valid = if has_reports {
+                    current_spec == "custom"
+                        || reports.iter().any(|r| {
+                            r.spec_id == current_spec && is_usable_ai_report(r)
+                        })
+                } else if runtime == AiRuntimeKind::Cli {
+                    reg.cli_spec(current_spec).is_some()
+                } else {
+                    reg.acp_spec(current_spec).is_some()
+                };
+                let next_spec = if valid {
+                    current_spec.to_owned()
+                } else if has_reports {
+                    reports
+                        .iter()
+                        .find(|r| {
+                            r.spec_id != "custom" && is_usable_ai_report(r)
+                        })
+                        .map_or_else(
+                            || "custom".to_owned(),
+                            |r| r.spec_id.clone(),
+                        )
+                } else {
+                    "agy".to_owned()
+                };
+                let next_provider = if runtime == AiRuntimeKind::Cli {
+                    match next_spec.as_str() {
+                        "agy" => AiCliProvider::Agy,
+                        "pi" => AiCliProvider::Pi,
+                        "codex" => AiCliProvider::Codex,
+                        _ => AiCliProvider::Custom,
+                    }
+                } else {
+                    AiCliProvider::Custom
+                };
+                let changed = self.watchdog_draft.runtime_kind != Some(runtime)
+                    || self.watchdog_draft.spec_id != next_spec
+                    || self.watchdog_draft.ai_provider != next_provider;
+                self.watchdog_draft.runtime_kind = Some(runtime);
+                self.watchdog_draft.spec_id = next_spec;
+                self.watchdog_draft.ai_provider = next_provider;
+                if changed {
+                    self.reset_transient_ai_probe_state();
+                }
+                self.ensure_local_ai_detected(cx);
+                self.check_ai_provision_status(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Select a concrete CLI or ACP specification within the current tier.
+    pub fn set_ai_spec_id(
+        &mut self,
+        spec_id: impl Into<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let next = spec_id.into();
+        let runtime = self.watchdog_draft.effective_runtime_kind();
+        let next_provider = if runtime == AiRuntimeKind::Cli {
+            match next.as_str() {
+                "agy" => AiCliProvider::Agy,
+                "pi" => AiCliProvider::Pi,
+                "codex" => AiCliProvider::Codex,
+                _ => AiCliProvider::Custom,
+            }
+        } else {
+            AiCliProvider::Custom
+        };
+        let changed = self.watchdog_draft.spec_id != next
+            || self.watchdog_draft.ai_provider != next_provider
+            || self.watchdog_draft.runtime_kind != Some(runtime);
+        if changed {
+            self.watchdog_draft.runtime_kind = Some(runtime);
+            self.watchdog_draft.spec_id = next;
+            self.watchdog_draft.ai_provider = next_provider;
+            self.reset_transient_ai_probe_state();
+            self.check_ai_provision_status(cx);
+            cx.notify();
+        }
+    }
+
+    /// Toggle the ACP session lifetime mode (`OneShot` vs `Persistent`).
+    pub fn set_acp_session_mode(
+        &mut self,
+        mode: AcpSessionModeSetting,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.watchdog_draft.acp_session_mode != mode {
+            self.watchdog_draft.acp_session_mode = mode;
+            cx.notify();
+        }
+    }
+
+    /// Trigger background local CLI/ACP detection once if not yet scanned.
+    fn ensure_local_ai_detected(&mut self, cx: &Context<'_, Self>) {
+        if !cfg!(test)
+            && !self.ai_detection_completed
+            && !self.ai_detecting
+            && self.detected_cli_tools.is_empty()
+            && self.detected_acp_agents.is_empty()
+        {
+            self.detect_local_ai_tools(false, cx);
+        }
+    }
+
+    /// Reconcile an unavailable default/selected CLI or ACP spec to an
+    /// installed usable tool (or `"custom"` when none are installed).
+    fn reconcile_selected_ai_spec(&mut self, cx: &Context<'_, Self>) {
+        let runtime = self.watchdog_draft.effective_runtime_kind();
+        if !matches!(runtime, AiRuntimeKind::Cli | AiRuntimeKind::Acp) {
+            return;
+        }
+        let current_spec = self.watchdog_draft.effective_spec_id();
+        if current_spec == "custom"
+            || !self.ai_config.custom_command.trim().is_empty()
+        {
+            return;
+        }
+        let reports = if runtime == AiRuntimeKind::Cli {
+            &self.detected_cli_tools
+        } else {
+            &self.detected_acp_agents
+        };
+        let current_usable = reports
+            .iter()
+            .any(|r| r.spec_id == current_spec && is_usable_ai_report(r));
+        if current_usable {
+            return;
+        }
+        let next_spec = reports
+            .iter()
+            .find(|r| r.spec_id != "custom" && is_usable_ai_report(r))
+            .map_or_else(|| "custom".to_owned(), |r| r.spec_id.clone());
+        let next_provider = if runtime == AiRuntimeKind::Cli {
+            match next_spec.as_str() {
+                "agy" => AiCliProvider::Agy,
+                "pi" => AiCliProvider::Pi,
+                "codex" => AiCliProvider::Codex,
+                _ => AiCliProvider::Custom,
+            }
+        } else {
+            AiCliProvider::Custom
+        };
+        if self.watchdog_draft.spec_id != next_spec
+            || self.watchdog_draft.ai_provider != next_provider
+        {
+            self.watchdog_draft.spec_id = next_spec;
+            self.watchdog_draft.ai_provider = next_provider;
+            self.reset_transient_ai_probe_state();
+            self.check_ai_provision_status(cx);
+        }
+    }
+
+    /// Refresh local CLI and ACP installation status via `ai-dock::LocalDetector`.
+    pub fn detect_local_ai_tools(
+        &mut self,
+        notify_toast: bool,
+        cx: &Context<'_, Self>,
+    ) {
+        if self.ai_detecting {
+            return;
+        }
+        self.ai_detecting = true;
+        self.ai_detect_epoch += 1;
+        let epoch = self.ai_detect_epoch;
+        let opts = ruum_core::ai::DetectOptions {
+            check_version: !cfg!(test),
+            ..ruum_core::ai::DetectOptions::default()
+        };
+        let task = cx.background_executor().spawn(async move {
+            let cli = ruum_core::ai::detect_local_cli_tools(opts.clone())
+                .unwrap_or_default();
+            let acp = ruum_core::ai::detect_local_acp_agents(opts)
+                .unwrap_or_default();
+            (cli, acp)
+        });
+        cx.spawn(async move |this, cx| {
+            let (cli, acp) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if epoch != this.ai_detect_epoch {
+                    return;
+                }
+                this.ai_detecting = false;
+                let cli_installed =
+                    cli.iter().filter(|r| is_usable_ai_report(r)).count();
+                let acp_installed =
+                    acp.iter().filter(|r| is_usable_ai_report(r)).count();
+                this.detected_cli_tools = cli;
+                this.detected_acp_agents = acp;
+                this.ai_detection_completed = true;
+                this.reconcile_selected_ai_spec(cx);
+                if notify_toast {
+                    this.push_toast(
+                        crate::i18n::messages::ai_detection_complete(
+                            cli_installed,
+                            acp_installed,
+                            this.locale,
+                        ),
+                        Status::Success,
+                        cx,
+                    );
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn current_provision_target(
+        &self,
+    ) -> Option<ruum_core::ai::ProvisionTarget> {
+        let spec_id = self.watchdog_draft.effective_spec_id().trim();
+        if spec_id.is_empty() || spec_id == "custom" {
+            return None;
+        }
+        match self.watchdog_draft.effective_runtime_kind() {
+            AiRuntimeKind::Cli => {
+                Some(ruum_core::ai::ProvisionTarget::cli(spec_id))
+            }
+            AiRuntimeKind::Acp => {
+                Some(ruum_core::ai::ProvisionTarget::acp(spec_id))
+            }
+            AiRuntimeKind::Adk => None,
+        }
+    }
+
+    /// Probe whether Ruum MCP is provisioned for the active CLI/ACP target.
+    pub fn check_ai_provision_status(&mut self, cx: &Context<'_, Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(target) = self.current_provision_target() else {
+            self.ai_provision_status = None;
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        self.ai_provision_epoch += 1;
+        let epoch = self.ai_provision_epoch;
+        let task = cx.background_executor().spawn(async move {
+            ruum_core::ai::check_ai_provision(&target, &exe)
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if epoch != this.ai_provision_epoch {
+                    return;
+                }
+                this.ai_provision_status = res.ok();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Synchronize Ruum's read-only MCP config into the selected CLI/ACP tool.
+    pub fn provision_ai_mcp(&mut self, cx: &Context<'_, Self>) {
+        if self.ai_provisioning {
+            return;
+        }
+        let Some(target) = self.current_provision_target() else {
+            return;
+        };
+        let spec_label = self.watchdog_draft.effective_spec_id().to_owned();
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        self.ai_provisioning = true;
+        self.ai_provision_epoch += 1;
+        let epoch = self.ai_provision_epoch;
+        let task = cx.background_executor().spawn(async move {
+            let res = ruum_core::ai::provision_ai_target(&target, &exe)?;
+            let status = ruum_core::ai::check_ai_provision(&target, &exe).ok();
+            Ok::<_, String>((res, status))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if epoch != this.ai_provision_epoch {
+                    return;
+                }
+                this.ai_provisioning = false;
+                match res {
+                    Ok((_, status)) => {
+                        if let Some(s) = status {
+                            this.ai_provision_status = Some(s);
+                        }
+                        this.push_toast(
+                            crate::i18n::messages::ai_provision_succeeded(
+                                &spec_label,
+                                this.locale,
+                            ),
+                            Status::Success,
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        this.push_toast(err, Status::Error, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Parse cached Ruum Cloud entitlement from `cloud_state.entitlement_json`.
@@ -4709,6 +5192,7 @@ impl Ruum {
                 self.screen = Screen::Settings;
                 self.settings_category = SettingsCategory::Ai;
                 self.watchdog_inputs_need_sync = true;
+                self.ensure_local_ai_detected(cx);
                 cx.notify();
             }
             (_, PendingAiSetupAction::EnableWatchdogAutoAnalyze) => {}
@@ -5515,21 +5999,14 @@ impl Ruum {
             self.watchdog_speed_results.clear();
         }
         if let Some(ref input) = self.watchdog_input_api_base_url {
-            let other_default = match protocol {
-                ApiProtocol::OpenAi => {
-                    ApiProtocol::Anthropic.default_base_url()
-                }
-                ApiProtocol::Anthropic => {
-                    ApiProtocol::OpenAi.default_base_url()
-                }
-            };
+            let is_any_default = ApiProtocol::ALL.iter().any(|p| {
+                input.read(cx).value().trim().trim_end_matches('/')
+                    == p.default_base_url().trim_end_matches('/')
+            });
             input.update(cx, |inp, cx| {
                 inp.set_placeholder(protocol.default_base_url(), window, cx);
                 let cur = inp.value().trim().to_owned();
-                if cur.is_empty()
-                    || cur.trim_end_matches('/')
-                        == other_default.trim_end_matches('/')
-                {
+                if cur.is_empty() || is_any_default {
                     inp.set_value(
                         protocol.default_base_url().to_owned(),
                         window,
@@ -5810,10 +6287,14 @@ impl Ruum {
             api_base_url,
             setup_completed: self.ai_config.setup_completed,
             updated_at_secs: now_secs,
+            runtime_kind: self.watchdog_draft.runtime_kind,
+            spec_id: self.watchdog_draft.spec_id.clone(),
+            acp_session_mode: self.watchdog_draft.acp_session_mode,
         }
         .normalized();
 
-        if next_ai.provider == AiCliProvider::Api
+        if next_ai.effective_runtime_kind() == AiRuntimeKind::Adk
+            && next_ai.provider != AiCliProvider::RuumCloud
             && let Some(ref new_key) = api_key_draft
         {
             let store = match self.ensure_cred_store() {
@@ -6740,29 +7221,29 @@ impl Ruum {
         }
         let temp_cfg = self.snapshot_ai_config(cx);
         let ai_ctx = self.snapshot_ai_execution_context(cx);
-        let provider_label = temp_cfg.provider.label_in(self.locale);
+        let target_label = display_ai_config_label(&temp_cfg, self.locale);
         self.watchdog_testing = true;
         self.watchdog_test_epoch += 1;
         let epoch = self.watchdog_test_epoch;
-        let toast_msg = match temp_cfg.provider {
-            AiCliProvider::Api => {
-                crate::i18n::messages::testing_api_connection(
-                    temp_cfg.api_protocol.label_in(self.locale),
-                    self.locale,
-                )
-            }
-            AiCliProvider::RuumCloud => {
-                crate::i18n::messages::testing_cloud_connection(self.locale)
-                    .to_owned()
-            }
-            _ => crate::i18n::messages::testing_cli_connection(
-                provider_label,
+        let is_cloud = temp_cfg.effective_runtime_kind() == AiRuntimeKind::Adk
+            && (temp_cfg.provider == AiCliProvider::RuumCloud
+                || temp_cfg.effective_spec_id() == "ruum-cloud");
+        let toast_msg = if is_cloud {
+            crate::i18n::messages::testing_cloud_connection(self.locale)
+                .to_owned()
+        } else if temp_cfg.effective_runtime_kind() == AiRuntimeKind::Adk {
+            crate::i18n::messages::testing_api_connection(
+                temp_cfg.api_protocol.label_in(self.locale),
                 self.locale,
-            ),
+            )
+        } else {
+            crate::i18n::messages::testing_cli_connection(
+                &target_label,
+                self.locale,
+            )
         };
         self.push_toast(toast_msg, Status::Neutral, cx);
 
-        let is_cloud = temp_cfg.provider == AiCliProvider::RuumCloud;
         let task = cx.background_executor().spawn(async move {
             let runner = ruum_core::ai_cli::TimedCommandRunner::new(
                 Duration::from_secs(
@@ -6815,13 +7296,15 @@ impl Ruum {
         }
         let temp_cfg = self.snapshot_ai_config(cx);
         let ai_ctx = self.snapshot_ai_execution_context(cx);
-        let provider_label = temp_cfg.provider.label_in(self.locale);
-        let is_cloud = temp_cfg.provider == AiCliProvider::RuumCloud;
+        let target_label = display_ai_config_label(&temp_cfg, self.locale);
+        let is_cloud = temp_cfg.effective_runtime_kind() == AiRuntimeKind::Adk
+            && (temp_cfg.provider == AiCliProvider::RuumCloud
+                || temp_cfg.effective_spec_id() == "ruum-cloud");
         self.watchdog_fetching_models = true;
         self.watchdog_fetch_epoch += 1;
         let epoch = self.watchdog_fetch_epoch;
         self.push_toast(
-            crate::i18n::messages::fetching_models(provider_label, self.locale),
+            crate::i18n::messages::fetching_models(&target_label, self.locale),
             Status::Neutral,
             cx,
         );
@@ -6857,7 +7340,7 @@ impl Ruum {
                             (0, Some(n)) => (n, Status::Warning),
                             (0, None) => (
                                 crate::i18n::messages::no_models_discovered(
-                                    provider_label,
+                                    &target_label,
                                     locale,
                                 ),
                                 Status::Warning,
@@ -6873,7 +7356,7 @@ impl Ruum {
                             (n, None) => (
                                 crate::i18n::messages::loaded_models_for_provider(
                                     n,
-                                    provider_label,
+                                    &target_label,
                                     locale,
                                 ),
                                 Status::Success,
@@ -7038,15 +7521,15 @@ impl Ruum {
         }
         let epoch = self.watchdog_benchmark_epoch;
         let total = models_to_test.len();
-        let worker_count = match ruum_core::ai::AiBackendFactory::kind_for(
-            temp_cfg.provider,
-        ) {
-            ruum_core::ai::AiBackendKind::Cli => 2,
-            ruum_core::ai::AiBackendKind::DirectApi
-            | ruum_core::ai::AiBackendKind::RuumCloud => 4,
-        }
-        .min(total)
-        .max(1);
+        let worker_count =
+            match ruum_core::ai::AiBackendFactory::kind_for_config(&temp_cfg) {
+                ruum_core::ai::AiBackendKind::Cli
+                | ruum_core::ai::AiBackendKind::Acp => 2,
+                ruum_core::ai::AiBackendKind::DirectApi
+                | ruum_core::ai::AiBackendKind::RuumCloud => 4,
+            }
+            .min(total)
+            .max(1);
 
         self.push_toast(
             crate::i18n::messages::benchmarking_models(total, self.locale),
@@ -7458,7 +7941,7 @@ impl Ruum {
             cx,
         );
 
-        let cancel_flag = cancel_token.flag();
+        let cancel_flag = cancel_token.as_atomic_flag();
         let task = cx.background_executor().spawn(async move {
             let (effective_docker, probed_docker) = if should_probe_docker {
                 let d = DockerFactory::create().probe(&DockerEnv::current());
@@ -8964,7 +9447,7 @@ impl Ruum {
             Arc::new(move |_| {
                 stage_signal_cb.notify();
             });
-        let cancel_flag = cancel_token.flag();
+        let cancel_flag = cancel_token.as_atomic_flag();
         let existing_session = self.find_live_ssh_session(id);
         let duration_minutes = self.app_settings.ssh_session_duration_minutes;
         let requested_root = profile

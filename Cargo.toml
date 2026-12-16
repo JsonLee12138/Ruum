@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
     "crates/r-updater",
-    "crates/ruum-adk",
     "crates/ruum-app",
     "crates/ruum-core",
     "crates/ruum-scan",
@@ -18,8 +17,16 @@ license = "GPL-3.0-only"
 repository = "https://github.com/JsonLee12138/Ruum.git"
 
 [workspace.dependencies]
+ai-dock = { version = "0.2.0", default-features = false, features = [
+    "adk",
+    "adk-mcp",
+    "cli",
+    "acp",
+    "blocking",
+] }
+async-trait = "0.1"
+http = "1"
 r-updater = { path = "crates/r-updater" }
-ruum-adk = { path = "crates/ruum-adk" }
 ruum-core = { path = "crates/ruum-core" }
 ruum-watchdog = { path = "crates/ruum-watchdog" }
 rusqlite = { version = "0.32", features = ["bundled"] }

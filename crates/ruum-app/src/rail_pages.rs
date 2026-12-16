@@ -29,7 +29,9 @@ use ruum_core::size::human_bytes;
 use ruum_core::storage::{AuthMode, ThemeMode};
 use ruum_core::tool_cleaner::{ToolCleanerEnv, ToolCleanerFactory};
 use ruum_core::updater::{Manifest, UpdateCheckResult};
-use ruum_core::watchdog_config::{AiCliProvider, ApiProtocol};
+use ruum_core::watchdog_config::{
+    AcpSessionModeSetting, AiCliProvider, AiRuntimeKind, ApiProtocol,
+};
 
 use crate::palette;
 use crate::power::PowerEfficiency;
@@ -2607,6 +2609,280 @@ fn webhook_settings_section(
         .into_any_element()
 }
 
+fn ai_cli_acp_controls(
+    app: &Ruum,
+    is_acp: bool,
+    current_spec: &str,
+    input_custom_cmd: &Entity<InputState>,
+    window: &Window,
+    cx: &mut Context<'_, Ruum>,
+) -> AnyElement {
+    let theme = cx.omarchy().clone();
+    let locale = app.locale;
+    let is_cli = !is_acp;
+    let registry = ruum_core::ai::default_ai_registry();
+    let reports = if is_acp {
+        &app.detected_acp_agents
+    } else {
+        &app.detected_cli_tools
+    };
+
+    let has_reports = app.ai_detection_completed || !reports.is_empty();
+
+    let mut spec_entries: Vec<(String, String)> = Vec::new();
+    if is_acp {
+        for spec in registry.acp_specs() {
+            if spec.id == "custom" {
+                continue;
+            }
+            let include = if has_reports {
+                reports
+                    .iter()
+                    .find(|r| r.spec_id == spec.id)
+                    .is_some_and(crate::state::is_usable_ai_report)
+            } else {
+                spec.id == current_spec
+            };
+            if include {
+                spec_entries.push((spec.id.clone(), spec.display_name.clone()));
+            }
+        }
+        if let Some(custom_spec) =
+            registry.acp_specs().iter().find(|s| s.id == "custom")
+        {
+            spec_entries.push((
+                custom_spec.id.clone(),
+                custom_spec.display_name.clone(),
+            ));
+        }
+    } else {
+        for spec in registry.cli_specs() {
+            if spec.id == "custom" {
+                continue;
+            }
+            let include = if has_reports {
+                reports
+                    .iter()
+                    .find(|r| r.spec_id == spec.id)
+                    .is_some_and(crate::state::is_usable_ai_report)
+            } else {
+                spec.id == current_spec
+            };
+            if include {
+                spec_entries.push((spec.id.clone(), spec.display_name.clone()));
+            }
+        }
+        if let Some(custom_spec) =
+            registry.cli_specs().iter().find(|s| s.id == "custom")
+        {
+            spec_entries.push((
+                custom_spec.id.clone(),
+                custom_spec.display_name.clone(),
+            ));
+        }
+    }
+
+    let installed_count =
+        spec_entries.iter().filter(|(id, _)| id != "custom").count();
+
+    let mut spec_buttons = div().flex().flex_row().flex_wrap().gap(space::SM);
+    for (spec_id, display_name) in spec_entries {
+        let is_selected = spec_id == current_spec;
+        let sel_id: String = if is_cli {
+            match spec_id.as_str() {
+                "agy" | "pi" | "codex" | "custom" => {
+                    format!("provider-{spec_id}")
+                }
+                other => format!("spec-cli-{other}"),
+            }
+        } else {
+            format!("spec-acp-{spec_id}")
+        };
+        let sel_for_debug = sel_id.clone();
+        let click_id = spec_id.clone();
+        spec_buttons = spec_buttons.child(
+            div().debug_selector(move || sel_for_debug).child(
+                button(
+                    ElementId::Name(sel_id.into()),
+                    display_name,
+                    if is_selected {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.set_ai_spec_id(click_id.clone(), cx);
+                    },
+                )),
+            ),
+        );
+    }
+
+    let mut tools_bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(space::SM)
+        .child(
+            div().debug_selector(|| "setting-detect-ai".into()).child(
+                action_button_with_spinner(
+                    "setting-detect-ai",
+                    "setting-detect-ai-spin",
+                    crate::i18n::pages::ai_detect_local_btn(locale),
+                    app.ai_detecting,
+                    ButtonVariant::Secondary,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.detect_local_ai_tools(true, cx);
+                })),
+            ),
+        );
+    if current_spec != "custom" {
+        let mcp_synced = matches!(
+            app.ai_provision_status,
+            Some(ruum_core::ai::ProvisionStatus::Ready)
+        );
+        tools_bar = tools_bar
+            .child(
+                div().debug_selector(|| "setting-sync-mcp".into()).child(
+                    action_button_with_spinner(
+                        "setting-sync-mcp",
+                        "setting-sync-mcp-spin",
+                        crate::i18n::pages::ai_sync_mcp_btn(locale),
+                        app.ai_provisioning,
+                        ButtonVariant::Secondary,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.provision_ai_mcp(cx);
+                        },
+                    )),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(text::CAPTION)
+                    .text_color(if mcp_synced {
+                        theme.accent
+                    } else {
+                        theme.secondary
+                    })
+                    .child(if mcp_synced {
+                        crate::i18n::pages::ai_mcp_synced_badge(locale)
+                    } else {
+                        crate::i18n::pages::ai_mcp_not_synced_badge(locale)
+                    }),
+            );
+    }
+
+    let mut panel = div()
+        .flex()
+        .flex_col()
+        .gap(space::MD)
+        .child(
+            div()
+                .id("setting-ai-spec-list")
+                .w_full()
+                .max_h(size::AI_SPEC_LIST_MAX_H)
+                .overflow_y_scroll()
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(spec_buttons),
+        )
+        .child(tools_bar);
+
+    if app.ai_detecting && !has_reports {
+        panel = panel.child(
+            div()
+                .min_w_0()
+                .debug_selector(|| "setting-ai-detecting-hint".into())
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(crate::i18n::pages::ai_detecting_local_hint(locale)),
+        );
+    } else if has_reports && installed_count == 0 {
+        panel = panel.child(
+            div()
+                .min_w_0()
+                .debug_selector(|| "setting-ai-none-detected".into())
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(if is_acp {
+                    crate::i18n::pages::ai_no_installed_acp_hint(locale)
+                } else {
+                    crate::i18n::pages::ai_no_installed_cli_hint(locale)
+                }),
+        );
+    }
+
+    if is_acp {
+        let cur_session = app.watchdog_draft.acp_session_mode;
+        let mut session_buttons = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(space::SM)
+            .child(
+                div()
+                    .text_color(theme.secondary)
+                    .child(crate::i18n::pages::ai_acp_session_label(locale)),
+            );
+        for mode in AcpSessionModeSetting::ALL {
+            let is_sel = mode == cur_session;
+            let id = match mode {
+                AcpSessionModeSetting::OneShot => {
+                    "setting-acp-session-one-shot"
+                }
+                AcpSessionModeSetting::Persistent => {
+                    "setting-acp-session-persistent"
+                }
+            };
+            session_buttons = session_buttons.child(
+                div().debug_selector(move || id.into()).child(
+                    button(
+                        id,
+                        mode.label_in(locale),
+                        if is_sel {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Secondary
+                        },
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.set_acp_session_mode(mode, cx);
+                        },
+                    )),
+                ),
+            );
+        }
+        panel = panel.child(session_buttons);
+    }
+
+    let show_custom_cmd = current_spec == "custom"
+        || !app.ai_config.custom_command.is_empty()
+        || !input_custom_cmd.read(cx).value().trim().is_empty();
+    if show_custom_cmd {
+        panel = panel.child(setting_input_field(
+            "setting-custom-cmd-input",
+            crate::i18n::pages::custom_executable(locale),
+            input_custom_cmd,
+            theme.secondary,
+            window,
+            cx,
+        ));
+    }
+
+    panel.into_any_element()
+}
+
 fn ai_settings_section(
     app: &Ruum,
     window: &Window,
@@ -2636,44 +2912,89 @@ fn ai_settings_section(
         .expect("inputs initialized");
 
     let is_auto_analyze = app.watchdog_draft.ai_auto_analyze;
-    let current_provider = app.watchdog_draft.ai_provider;
+    let runtime_kind = app.watchdog_draft.effective_runtime_kind();
+    let current_spec = app.watchdog_draft.effective_spec_id().to_owned();
     let current_protocol = app.watchdog_draft.api_protocol;
-    let is_api = current_provider == AiCliProvider::Api;
-    let is_ruum_cloud = current_provider == AiCliProvider::RuumCloud;
+    let is_ruum_cloud = app.watchdog_draft.is_ruum_cloud();
+    let is_api = runtime_kind == AiRuntimeKind::Adk && !is_ruum_cloud;
+    let is_acp = runtime_kind == AiRuntimeKind::Acp;
+    let is_cli = runtime_kind == AiRuntimeKind::Cli;
     let entity_auto_analyze = cx.entity().downgrade();
 
-    let mut provider_buttons =
-        div().flex().flex_row().flex_wrap().gap(space::SM);
-    for provider in AiCliProvider::ALL {
-        let is_selected = provider == current_provider;
-        let id = match provider {
-            AiCliProvider::RuumCloud => "provider-ruum-cloud",
-            AiCliProvider::Agy => "provider-agy",
-            AiCliProvider::Pi => "provider-pi",
-            AiCliProvider::Codex => "provider-codex",
-            AiCliProvider::Custom => "provider-custom",
-            AiCliProvider::Api => "provider-api",
-        };
-        provider_buttons = provider_buttons.child(
-            div().debug_selector(move || id.into()).child(
+    // Tier 1: Ruum Cloud | Direct API | ACP Agents | Local CLI.
+    let tier1_buttons = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(space::SM)
+        .child(
+            div().debug_selector(|| "provider-ruum-cloud".into()).child(
                 button(
-                    id,
-                    provider.label_in(locale),
-                    if is_selected {
+                    "provider-ruum-cloud",
+                    AiCliProvider::RuumCloud.label_in(locale),
+                    if is_ruum_cloud {
                         ButtonVariant::Primary
                     } else {
                         ButtonVariant::Secondary
                     },
                     cx,
                 )
-                .on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.set_watchdog_provider(provider, cx);
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_ai_runtime_mode(AiRuntimeKind::Adk, true, cx);
+                })),
+            ),
+        )
+        .child(
+            div().debug_selector(|| "provider-api".into()).child(
+                button(
+                    "provider-api",
+                    AiCliProvider::Api.label_in(locale),
+                    if is_api {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
                     },
-                )),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_ai_runtime_mode(AiRuntimeKind::Adk, false, cx);
+                })),
+            ),
+        )
+        .child(
+            div().debug_selector(|| "runtime-acp".into()).child(
+                button(
+                    "runtime-acp",
+                    crate::i18n::pages::ai_mode_acp(locale),
+                    if is_acp {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_ai_runtime_mode(AiRuntimeKind::Acp, false, cx);
+                })),
+            ),
+        )
+        .child(
+            div().debug_selector(|| "runtime-cli".into()).child(
+                button(
+                    "runtime-cli",
+                    crate::i18n::pages::ai_mode_cli(locale),
+                    if is_cli {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_ai_runtime_mode(AiRuntimeKind::Cli, false, cx);
+                })),
             ),
         );
-    }
 
     let mut ai_section = dialog_popup(cx)
         .w_full()
@@ -2707,28 +3028,23 @@ fn ai_settings_section(
                     }),
                 ),
         )
-        .child(provider_buttons);
-
-    let show_custom_cmd = !is_api
-        && !is_ruum_cloud
-        && (current_provider == AiCliProvider::Custom
-            || !app.ai_config.custom_command.is_empty()
-            || !input_custom_cmd.read(cx).value().trim().is_empty());
-    if show_custom_cmd {
-        ai_section = ai_section.child(setting_input_field(
-            "setting-custom-cmd-input",
-            crate::i18n::pages::custom_executable(locale),
-            input_custom_cmd,
-            theme.secondary,
-            window,
-            cx,
-        ));
-    }
+        .child(tier1_buttons);
 
     if is_ruum_cloud {
         ai_section =
             ai_section.child(ruum_cloud_settings_card(app, window, cx));
         return ai_section.into_any_element();
+    }
+
+    if is_acp || is_cli {
+        ai_section = ai_section.child(ai_cli_acp_controls(
+            app,
+            is_acp,
+            &current_spec,
+            input_custom_cmd,
+            window,
+            cx,
+        ));
     }
 
     if is_api {
@@ -2739,6 +3055,7 @@ fn ai_settings_section(
             let id = match protocol {
                 ApiProtocol::OpenAi => "setting-api-protocol-openai",
                 ApiProtocol::Anthropic => "setting-api-protocol-anthropic",
+                ApiProtocol::Gemini => "setting-api-protocol-gemini",
             };
             protocol_buttons = protocol_buttons.child(
                 div().debug_selector(move || id.into()).child(
@@ -2846,7 +3163,7 @@ fn ai_settings_section(
                             .child(key_hint),
                     ),
             );
-    } else {
+    } else if is_cli {
         ai_section = ai_section.child(setting_input_field(
             "setting-extra-args-input",
             crate::i18n::pages::custom_extra_args(locale),

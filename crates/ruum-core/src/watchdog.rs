@@ -1313,6 +1313,80 @@ mod tests {
         }
     }
 
+    fn write_watchdog_mock_cli(
+        dir: &Path,
+        name: &str,
+        payload: &str,
+    ) -> PathBuf {
+        let payload_path = dir.join(format!("{name}-payload.txt"));
+        fs::write(&payload_path, payload).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let script = dir.join(format!("{name}.sh"));
+            let content = format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \
+                 \"mock-cli 1.0\"\nelse\n  cat \"{}\"\nfi\n",
+                payload_path.display()
+            );
+            fs::write(&script, content).unwrap();
+            let mut perms = fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&script, perms).unwrap();
+            script
+        }
+
+        #[cfg(windows)]
+        {
+            let script = dir.join(format!("{name}.cmd"));
+            let content = format!(
+                "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo \
+                 mock-cli 1.0\r\n) else (\r\n  type \"{}\"\r\n)\r\n",
+                payload_path.display()
+            );
+            fs::write(&script, content).unwrap();
+            script
+        }
+    }
+
+    fn write_watchdog_failing_cli(
+        dir: &Path,
+        name: &str,
+        stderr_line: &str,
+    ) -> PathBuf {
+        let err_path = dir.join(format!("{name}-err.txt"));
+        fs::write(&err_path, stderr_line).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let script = dir.join(format!("{name}.sh"));
+            let content = format!(
+                "#!/bin/sh\ncat \"{}\" >&2\nexit 1\n",
+                err_path.display()
+            );
+            fs::write(&script, content).unwrap();
+            let mut perms = fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&script, perms).unwrap();
+            script
+        }
+
+        #[cfg(windows)]
+        {
+            let script = dir.join(format!("{name}.cmd"));
+            let content = format!(
+                "@echo off\r\ntype \"{}\" 1>&2\r\nexit /b 1\r\n",
+                err_path.display()
+            );
+            fs::write(&script, content).unwrap();
+            script
+        }
+    }
+
     #[test]
     fn evaluate_tick_disabled_and_thresholds() {
         let temp = tempfile::tempdir().unwrap();
@@ -1435,11 +1509,9 @@ mod tests {
         // Return fake AI proposal JSON on command
         *runner.runs.lock().unwrap() = Vec::new();
 
-        let ai_runner = AiMock(fake_ai_json);
+        let ai_runner = AiMock(fake_ai_json.clone());
 
-        // Create a fake executable to satisfy invocation
-        let fake_exe = home.join("ruum");
-        fs::write(&fake_exe, b"").unwrap();
+        let fake_exe = write_watchdog_mock_cli(home, "ruum-ai", &fake_ai_json);
 
         let cfg = WatchdogConfig {
             enabled: true,
@@ -1514,8 +1586,7 @@ mod tests {
         })
         .to_string();
 
-        let fake_exe = home.join("ruum");
-        fs::write(&fake_exe, b"").unwrap();
+        let fake_exe = write_watchdog_mock_cli(home, "ruum-ai", &fake_ai_json);
 
         let cfg = WatchdogConfig {
             enabled: true,
@@ -1590,8 +1661,8 @@ mod tests {
             })
             .to_string();
 
-            let fake_exe = home.join("ruum");
-            fs::write(&fake_exe, b"").unwrap();
+            let fake_exe =
+                write_watchdog_mock_cli(home, "ruum-ai", &fake_ai_json);
             let cfg = WatchdogConfig {
                 enabled: true,
                 min_free_gb: 1_000_000,
@@ -2529,17 +2600,6 @@ mod tests {
 
         let keep_file = home.join("keep.dat");
         fs::write(&keep_file, b"keep-me").unwrap();
-        let fake_ai = home.join("fake-ai");
-        fs::write(&fake_ai, b"").unwrap();
-
-        db.save_ai_config(&AiConfig {
-            setup_completed: true,
-            auto_analyze_on_alert: true,
-            provider: AiCliProvider::Custom,
-            custom_command: fake_ai.to_string_lossy().into_owned(),
-            ..AiConfig::default()
-        })
-        .unwrap();
 
         let ai_json = serde_json::json!({
             "summary": "Proposed 1 file",
@@ -2550,6 +2610,17 @@ mod tests {
             }],
         })
         .to_string();
+        let fake_ai = write_watchdog_mock_cli(home, "fake-ai", &ai_json);
+
+        db.save_ai_config(&AiConfig {
+            setup_completed: true,
+            auto_analyze_on_alert: true,
+            provider: AiCliProvider::Custom,
+            custom_command: fake_ai.to_string_lossy().into_owned(),
+            ..AiConfig::default()
+        })
+        .unwrap();
+
         let ai_runner = AiMock(ai_json);
         let confirm = MockConfirm {
             decision: CleanupConfirmDecision::Cancelled,
@@ -2596,8 +2667,16 @@ mod tests {
         fs::create_dir_all(&target_dir).unwrap();
         fs::write(target_dir.join("tmp.dat"), b"123456").unwrap();
 
-        let fake_ai = home.join("fake-ai");
-        fs::write(&fake_ai, b"").unwrap();
+        let ai_json = serde_json::json!({
+            "summary": "Clean test cache",
+            "items": [{
+                "path": target_dir.to_string_lossy(),
+                "mode": "permanent",
+                "reason": "test cache",
+            }],
+        })
+        .to_string();
+        let fake_ai = write_watchdog_mock_cli(home, "fake-ai", &ai_json);
 
         db.watchdog()
             .unwrap()
@@ -2616,15 +2695,6 @@ mod tests {
         })
         .unwrap();
 
-        let ai_json = serde_json::json!({
-            "summary": "Clean test cache",
-            "items": [{
-                "path": target_dir.to_string_lossy(),
-                "mode": "permanent",
-                "reason": "test cache",
-            }],
-        })
-        .to_string();
         let ai_runner = AiMock(ai_json);
         let confirm = MockConfirm {
             decision: CleanupConfirmDecision::Confirmed {
@@ -2678,8 +2748,23 @@ mod tests {
         let item_keep = home.join("keep_me.dat");
         fs::write(&item_clean, b"12345").unwrap();
         fs::write(&item_keep, b"67890").unwrap();
-        let fake_ai = home.join("fake-ai");
-        fs::write(&fake_ai, b"").unwrap();
+        let ai_json = serde_json::json!({
+            "summary": "Partial cleanup proposal",
+            "items": [
+                {
+                    "path": item_clean.to_string_lossy(),
+                    "mode": "permanent",
+                    "reason": "clean",
+                },
+                {
+                    "path": item_keep.to_string_lossy(),
+                    "mode": "permanent",
+                    "reason": "keep",
+                }
+            ],
+        })
+        .to_string();
+        let fake_ai = write_watchdog_mock_cli(home, "fake-ai", &ai_json);
 
         let ok_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let ok_addr = ok_listener.local_addr().unwrap();
@@ -2728,22 +2813,6 @@ mod tests {
         })
         .unwrap();
 
-        let ai_json = serde_json::json!({
-            "summary": "Partial cleanup proposal",
-            "items": [
-                {
-                    "path": item_clean.to_string_lossy(),
-                    "mode": "permanent",
-                    "reason": "clean",
-                },
-                {
-                    "path": item_keep.to_string_lossy(),
-                    "mode": "permanent",
-                    "reason": "keep",
-                }
-            ],
-        })
-        .to_string();
         let ai_runner = AiMock(ai_json);
         let confirm = MockConfirm {
             decision: CleanupConfirmDecision::Confirmed {
@@ -2953,8 +3022,11 @@ mod tests {
 
         let keep_file = home.join("keep.dat");
         fs::write(&keep_file, b"keep-me").unwrap();
-        let fake_ai = home.join("fake-ai");
-        fs::write(&fake_ai, b"").unwrap();
+        let fake_ai = write_watchdog_failing_cli(
+            home,
+            "fail-ai",
+            "command `fake-ai` timed out after 180s\nstack line",
+        );
 
         let prior_proposal = CleanupProposal {
             timestamp_secs: 1_699_999_000,
@@ -2993,7 +3065,7 @@ mod tests {
         let notifier = MockNotification::default();
         let handler = CoreWatchdogEventHandler::new(
             &db,
-            fake_ai.clone(),
+            fake_ai,
             &timeout_runner,
             &confirm,
             &notifier,
@@ -3039,11 +3111,20 @@ mod tests {
             }],
         })
         .to_string();
+        let ok_ai = write_watchdog_mock_cli(home, "ok-ai", &ok_json);
+        db.save_ai_config(&AiConfig {
+            setup_completed: true,
+            auto_analyze_on_alert: true,
+            provider: AiCliProvider::Custom,
+            custom_command: ok_ai.to_string_lossy().into_owned(),
+            ..AiConfig::default()
+        })
+        .unwrap();
         let ok_runner = AiMock(ok_json);
         let ok_notifier = MockNotification::default();
         let ok_handler = CoreWatchdogEventHandler::new(
             &db,
-            fake_ai,
+            ok_ai,
             &ok_runner,
             &confirm,
             &ok_notifier,
@@ -3083,8 +3164,11 @@ mod tests {
             let home = temp.path();
             let cfg_path = home.join("watchdog.json");
             let state_path = home.join("watchdog-state.json");
-            let fake_exe = home.join("fake-ai");
-            fs::write(&fake_exe, b"").unwrap();
+            let fake_exe = write_watchdog_failing_cli(
+                home,
+                "fail-ai",
+                "command `fake-ai` timed out after 180s",
+            );
 
             let cfg = WatchdogConfig {
                 enabled: true,
@@ -3231,7 +3315,7 @@ mod tests {
         })
         .unwrap();
 
-        let cancel = ruum_adk::CancelToken::new();
+        let cancel = crate::ai::CancelToken::new();
         cancel.cancel();
 
         let ai_runner = MockRunner::default();

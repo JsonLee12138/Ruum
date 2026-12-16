@@ -3343,7 +3343,7 @@ pub(crate) fn trigger_background_ai_analysis_with(
         return;
     };
     let cancel_for_bg = cancel_token.clone();
-    let cancel_flag = cancel_token.flag();
+    let cancel_flag = cancel_token.as_atomic_flag();
     let (stage_slot, stage_signal) = ai_stage_slot_and_signal(&event_key, cx);
     let initial_stage = if !cfg!(test) || home_override.is_some() {
         ruum_core::AiProgressStage::Scanning

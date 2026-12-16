@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::cloud::{
+use super::cloud_preset::{
     build_cloud_client_from_context, prepare_cloud_inference_model,
 };
 use super::prompt::{
@@ -26,15 +26,6 @@ use crate::tree::NodeKind;
 struct MockCommandRunner {
     calls: Mutex<Vec<(PathBuf, Vec<String>)>>,
     next_output: Mutex<Option<CommandOutput>>,
-}
-
-impl MockCommandRunner {
-    fn with_output(output: CommandOutput) -> Self {
-        Self {
-            calls: Mutex::new(Vec::new()),
-            next_output: Mutex::new(Some(output)),
-        }
-    }
 }
 
 impl CommandRunner for MockCommandRunner {
@@ -154,48 +145,43 @@ fn parse_and_validate_proposal_filters_forbidden_paths() {
 
 #[test]
 fn test_connection_and_discover_parses_models() {
-    struct SeqRunner {
-        calls: Mutex<Vec<Vec<String>>>,
-    }
-    impl CommandRunner for SeqRunner {
-        fn run(
-            &self,
-            _program: &Path,
-            args: &[&str],
-            _envs: &[(&str, &str)],
-        ) -> io::Result<CommandOutput> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(args.iter().map(|s| (*s).to_string()).collect());
-            if args == ["--version"] {
-                Ok(CommandOutput {
-                    status_code: 0,
-                    stdout: "agy 1.5.8".to_string(),
-                    stderr: String::new(),
-                })
-            } else {
-                Ok(CommandOutput {
-                    status_code: 0,
-                    stdout: "gemini-4-hydrogen-high  Gemini 4\n".to_string(),
-                    stderr: String::new(),
-                })
-            }
-        }
-    }
-
     let temp = tempfile::tempdir().unwrap();
-    let fake_agy = temp.path().join("agy");
-    fs::write(&fake_agy, b"#!/bin/sh\nexit 0\n").unwrap();
+
+    #[cfg(unix)]
+    let fake_agy = {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let script = temp.path().join("agy");
+        fs::write(
+            &script,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"agy \
+             1.5.8\"\nelse\n  echo \"gemini-4-hydrogen-high  Gemini 4\"\nfi\n",
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&script, perms).unwrap();
+        script
+    };
+
+    #[cfg(windows)]
+    let fake_agy = {
+        let script = temp.path().join("agy.cmd");
+        fs::write(
+            &script,
+            "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo agy \
+             1.5.8\r\n) else (\r\n  echo gemini-4-hydrogen-high  Gemini 4\r\n)\r\n",
+        )
+        .unwrap();
+        script
+    };
 
     let cfg = WatchdogConfig {
         ai_provider: AiCliProvider::Agy,
         custom_command: fake_agy.to_string_lossy().to_string(),
         ..WatchdogConfig::default()
     };
-    let runner = SeqRunner {
-        calls: Mutex::new(Vec::new()),
-    };
+    let runner = MockCommandRunner::default();
     let res = test_connection_and_discover(&cfg, &runner).unwrap();
     assert!(res.version_message.contains("agy 1.5.8"));
     assert_eq!(res.models.len(), 1);
@@ -205,27 +191,58 @@ fn test_connection_and_discover_parses_models() {
 #[test]
 fn benchmark_model_records_outcome_and_override() {
     let temp = tempfile::tempdir().unwrap();
-    let fake_bin = temp.path().join("fake-agy");
-    fs::write(&fake_bin, b"#!/bin/sh\nexit 0\n").unwrap();
+    let args_log = temp.path().join("args.log");
+
+    #[cfg(unix)]
+    let fake_bin = {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let script = temp.path().join("fake-agy");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> \"{}\"\necho \"OK\"\n",
+                args_log.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&script, perms).unwrap();
+        script
+    };
+
+    #[cfg(windows)]
+    let fake_bin = {
+        let script = temp.path().join("fake-agy.cmd");
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\necho %*>> \"{}\"\r\necho OK\r\n",
+                args_log.display()
+            ),
+        )
+        .unwrap();
+        script
+    };
 
     let cfg = WatchdogConfig {
         ai_provider: AiCliProvider::Agy,
         custom_command: fake_bin.to_string_lossy().to_string(),
         ..WatchdogConfig::default()
     };
-    let runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: "OK\n".to_string(),
-        stderr: String::new(),
-    });
+    let runner = MockCommandRunner::default();
 
     let speed = benchmark_model(&cfg, Some("gemini-4-hydrogen-high"), &runner);
-    assert!(speed.ok);
+    assert!(speed.ok, "detail: {}", speed.detail);
     assert_eq!(speed.model, "gemini-4-hydrogen-high");
     assert_eq!(speed.detail, "OK");
-    let args = runner.calls.lock().unwrap()[0].1.clone();
-    assert!(args.contains(&"--model".to_string()));
-    assert!(args.contains(&"gemini-4-hydrogen-high".to_string()));
+    let recorded_args = fs::read_to_string(&args_log).unwrap();
+    assert!(
+        recorded_args.contains("--model")
+            && recorded_args.contains("gemini-4-hydrogen-high"),
+        "recorded_args={recorded_args}"
+    );
 }
 
 #[test]
@@ -349,14 +366,67 @@ fn parse_and_validate_proposal_forces_permanent_for_trash_targets() {
     assert_eq!(cache_prop.mode, RemovalMode::Trash);
 }
 
+fn write_mock_cli_executable(
+    dir: &Path,
+    name: &str,
+    version_out: &str,
+    payload: &str,
+) -> PathBuf {
+    let payload_path = dir.join(format!("{name}-payload.txt"));
+    fs::write(&payload_path, payload).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let script = dir.join(format!("{name}.sh"));
+        let content = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '%s\\n' \
+             '{version_out}'\nelse\n  cat \"{}\"\nfi\n",
+            payload_path.display()
+        );
+        fs::write(&script, content).unwrap();
+        let mut perms = fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&script, perms).unwrap();
+        script
+    }
+
+    #[cfg(windows)]
+    {
+        let script = dir.join(format!("{name}.cmd"));
+        let content = format!(
+            "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo \
+             {version_out}\r\n) else (\r\n  type \"{}\"\r\n)\r\n",
+            payload_path.display()
+        );
+        fs::write(&script, content).unwrap();
+        script
+    }
+}
+
 #[test]
 fn ai_config_entrypoints_work_without_watchdog_config() {
     let temp_home = tempfile::tempdir().unwrap();
-    let fake_bin = temp_home.path().join("fake-ai");
-    fs::write(&fake_bin, b"#!/bin/sh\nexit 0\n").unwrap();
     let target_dir = temp_home.path().join("target");
     fs::create_dir_all(&target_dir).unwrap();
     fs::write(target_dir.join("out.bin"), b"12345").unwrap();
+
+    let prop_json = serde_json::json!({
+        "summary": "Found target",
+        "items": [{
+            "path": target_dir.to_string_lossy(),
+            "mode": "trash",
+            "reason": "build dir",
+        }],
+    })
+    .to_string();
+    let fake_bin = write_mock_cli_executable(
+        temp_home.path(),
+        "fake-ai",
+        "fake-ai 2.0",
+        &prop_json,
+    );
 
     let cfg = AiConfig {
         auto_analyze_on_alert: true,
@@ -368,54 +438,36 @@ fn ai_config_entrypoints_work_without_watchdog_config() {
         ..AiConfig::default()
     };
 
-    let inv =
-        crate::ai_cli::build_invocation_for_config(&cfg, "check disk").unwrap();
-    assert_eq!(inv.program, fake_bin);
-    assert_eq!(
-        inv.args,
-        vec!["check disk", "--model", "model-x", "--strict"]
-    );
+    let profile =
+        profile_from_ai_config(&cfg, &AiExecutionContext::default()).unwrap();
+    assert!(matches!(
+        profile,
+        ai_dock::ProviderProfile::Cli {
+            ref spec_id,
+            command_override: Some(_),
+            model: Some(_),
+            ref extra_args,
+            ..
+        } if spec_id == "custom" && extra_args == &vec!["--strict".to_owned()]
+    ));
 
-    let conn_runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: "fake-ai 2.0".to_owned(),
-        stderr: String::new(),
-    });
+    let dummy_runner = MockCommandRunner::default();
     assert!(
-        test_connection_for_config(&cfg, &conn_runner)
+        test_connection_for_config(&cfg, &dummy_runner)
             .unwrap()
             .contains("fake-ai 2.0")
     );
 
-    let speed_runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: "OK".to_owned(),
-        stderr: String::new(),
-    });
-    let speed = benchmark_model_for_config(&cfg, None, &speed_runner);
-    assert!(speed.ok);
+    let speed = benchmark_model_for_config(&cfg, None, &dummy_runner);
+    assert!(speed.ok, "benchmark detail: {}", speed.detail);
     assert_eq!(speed.model, "model-x");
 
-    let prop_json = serde_json::json!({
-        "summary": "Found target",
-        "items": [{
-            "path": target_dir.to_string_lossy(),
-            "mode": "trash",
-            "reason": "build dir",
-        }],
-    })
-    .to_string();
-    let analysis_runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: prop_json,
-        stderr: String::new(),
-    });
     let prop = run_analysis_for_config(
         &cfg,
         temp_home.path(),
         Path::new("/usr/local/bin/ruum"),
         1_700_000_000,
-        &analysis_runner,
+        &dummy_runner,
     )
     .unwrap();
     assert_eq!(prop.summary, "Found target");
@@ -771,9 +823,8 @@ fn validate_proposal_against_tree_enforces_tree_truth_symlinks_docker_and_cross_
 
 #[test]
 fn run_tree_analysis_for_config_analyzes_remote_snapshot_locally() {
-    let temp = tempfile::tempdir().unwrap();
-    let fake_cli = temp.path().join("fake-ai");
-    fs::write(&fake_cli, b"#!/bin/sh\n").unwrap();
+    use crate::watchdog_config::ApiProtocol;
+    use std::net::TcpListener;
 
     let mut tree = make_tree_dir(
         "deploy",
@@ -785,19 +836,37 @@ fn run_tree_analysis_for_config_analyzes_remote_snapshot_locally() {
     crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
     crate::classify::classify(&mut tree);
 
-    let runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: r#"{"summary":"Remote cache + build cache","items":[{"path":"/home/deploy/.cache","mode":"permanent","reason":"pip cache"}],"docker_targets":[{"kind":"build_cache"}]}"#.to_owned(),
-        stderr: String::new(),
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (_hdr, body) = read_mock_http_request(&mut stream);
+        let reply = openai_sse_body(
+            Some(
+                r#"{"summary":"Remote cache + build cache","items":[{"path":"/home/deploy/.cache","mode":"permanent","reason":"pip cache"}],"docker_targets":[{"kind":"build_cache"}]}"#,
+            ),
+            None,
+        );
+        write_mock_http_response(
+            &mut stream,
+            "200 OK",
+            "text/event-stream",
+            &reply,
+        );
+        body
     });
+
     let cfg = AiConfig {
-        provider: AiCliProvider::Custom,
-        custom_command: fake_cli.to_string_lossy().into_owned(),
+        provider: AiCliProvider::Api,
+        api_protocol: ApiProtocol::OpenAi,
+        api_base_url: format!("http://{addr}/v1"),
+        model: Some("test-model".to_owned()),
         ..AiConfig::default()
     };
     let docker = DockerProbeStatus::Available(build_sample_docker_summary());
 
-    let prop = run_tree_analysis_for_config(
+    let ctx = AiExecutionContext::default().with_api_key("test-api-key");
+    let prop = run_tree_analysis_for_config_with_context(
         &cfg,
         Path::new("/home/deploy"),
         Some(Path::new("/home/deploy")),
@@ -805,18 +874,17 @@ fn run_tree_analysis_for_config_analyzes_remote_snapshot_locally() {
         &docker,
         TrashOs::Linux,
         1_700_000_555,
-        &runner,
+        &MockCommandRunner::default(),
+        &ctx,
     )
     .expect("local tree analysis");
+    let captured_body = server.join().unwrap();
 
     assert_eq!(prop.items.len(), 1);
     assert_eq!(prop.items[0].path, PathBuf::from("/home/deploy/.cache"));
     assert_eq!(prop.items[0].bytes, 128 << 20);
     assert_eq!(prop.docker_targets, vec![DockerCleanTarget::BuildCache]);
-    let calls = runner.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0].1[0].contains("/home/deploy/.cache"));
-    drop(calls);
+    assert!(captured_body.contains("/home/deploy/.cache"));
 }
 
 fn read_mock_http_request(
@@ -1019,18 +1087,14 @@ fn ai_backend_factory_routes_cli_and_direct_api_with_zero_keychain_on_cli() {
     let file_path = dir.path().join(CREDENTIALS_FILE_NAME);
     let root_store = Arc::new(MemoryRootSecretStore::new([7_u8; 32]));
     let cred_store = LazyCredentialStore::new(file_path, root_store.clone());
-    let fake_cli = dir.path().join("fake-cli");
-    fs::write(&fake_cli, b"").unwrap();
+    let fake_cli =
+        write_mock_cli_executable(dir.path(), "fake-cli", "1.0.0", "ok");
     let cfg = AiConfig {
         provider: AiCliProvider::Custom,
         custom_command: fake_cli.to_string_lossy().into_owned(),
         ..AiConfig::default()
     };
-    let runner = MockCommandRunner::with_output(CommandOutput {
-        status_code: 0,
-        stdout: "1.0.0".to_owned(),
-        stderr: String::new(),
-    });
+    let runner = MockCommandRunner::default();
     let ctx = AiExecutionContext::default().with_credential_store(cred_store);
     let msg = test_connection_for_config_with_context(&cfg, &runner, &ctx)
         .expect("CLI test_connection");
@@ -1968,9 +2032,18 @@ fn ruum_cloud_end_to_end_401_token_refresh_replay_and_tree_analysis() {
         .iter()
         .filter_map(|t| t.pointer("/function/name").and_then(|v| v.as_str()))
         .collect();
+    let allowed_tools: std::collections::HashSet<String> =
+        crate::mcp::local_read_only_tool_definitions()
+            .into_iter()
+            .filter_map(|v| {
+                v.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(ToOwned::to_owned)
+            })
+            .collect();
     assert!(!sent_tools.is_empty());
     for t in sent_tools {
-        assert!(ruum_adk::is_allowed_ruum_tool(t), "unexpected tool {t}");
+        assert!(allowed_tools.contains(t), "unexpected tool {t}");
     }
 
     // Also test run_tree_analysis via RuumCloudAiAdapter (tree_analysis, 0 tools).
@@ -4607,4 +4680,102 @@ fn prompt_surfaces_pnpm_store_and_native_clean_notes_across_oses_without_exposin
     assert!(!win_cands.items.iter().any(|c| {
         c.path == Path::new(r"C:\Users\Alice\AppData\Local\pnpm")
     }));
+}
+
+#[test]
+fn ai_dock_profile_mapping_covers_adk_gemini_cli_and_acp() {
+    use crate::watchdog_config::{
+        AcpSessionModeSetting, AiCliProvider, AiRuntimeKind, ApiProtocol,
+    };
+
+    let ctx = AiExecutionContext::default().with_api_key("test-secret-key");
+
+    // 1. Direct Gemini API
+    let gemini_cfg = AiConfig {
+        provider: AiCliProvider::Api,
+        runtime_kind: Some(AiRuntimeKind::Adk),
+        api_protocol: ApiProtocol::Gemini,
+        model: Some("gemini-2.5-flash".to_owned()),
+        ..AiConfig::default()
+    };
+    let gemini_profile = profile_from_ai_config(&gemini_cfg, &ctx).unwrap();
+    assert!(matches!(
+        gemini_profile,
+        ai_dock::ProviderProfile::AdkApi {
+            ref preset_id,
+            protocol_override: Some(ai_dock::ApiProtocol::Gemini),
+            ref api_key,
+            ..
+        } if preset_id == "gemini" && api_key.as_deref() == Some("test-secret-key")
+    ));
+
+    // 2. Built-in CLI (e.g. WorkBuddy / CodeBuddy)
+    let cli_cfg = AiConfig {
+        provider: AiCliProvider::Custom,
+        runtime_kind: Some(AiRuntimeKind::Cli),
+        spec_id: "codebuddy".to_owned(),
+        extra_args: "--foo \"bar baz\"".to_owned(),
+        model: Some("kimi-k2".to_owned()),
+        ..AiConfig::default()
+    };
+    let cli_profile = profile_from_ai_config(&cli_cfg, &ctx).unwrap();
+    assert!(matches!(
+        cli_profile,
+        ai_dock::ProviderProfile::Cli {
+            ref spec_id,
+            ref extra_args,
+            ..
+        } if spec_id == "codebuddy"
+            && extra_args == &vec!["--foo".to_owned(), "bar baz".to_owned()]
+    ));
+
+    // 3. ACP (OneShot and Persistent)
+    let acp_one_shot = AiConfig {
+        provider: AiCliProvider::Custom,
+        runtime_kind: Some(AiRuntimeKind::Acp),
+        spec_id: "trae".to_owned(),
+        acp_session_mode: AcpSessionModeSetting::OneShot,
+        ..AiConfig::default()
+    };
+    assert!(matches!(
+        profile_from_ai_config(&acp_one_shot, &ctx).unwrap(),
+        ai_dock::ProviderProfile::Acp {
+            ref spec_id,
+            args_override: None,
+            session_mode_override: Some(ai_dock::SessionMode::OneShot),
+            ..
+        } if spec_id == "trae"
+    ));
+
+    let acp_persistent = AiConfig {
+        acp_session_mode: AcpSessionModeSetting::Persistent,
+        extra_args: "--acp --model \"fast-1\"".to_owned(),
+        ..acp_one_shot
+    };
+    assert!(matches!(
+        profile_from_ai_config(&acp_persistent, &ctx).unwrap(),
+        ai_dock::ProviderProfile::Acp {
+            args_override: Some(ref args),
+            session_mode_override: Some(
+                ai_dock::SessionMode::Persistent { .. }
+            ),
+            ..
+        } if args == &vec![
+            "--acp".to_owned(),
+            "--model".to_owned(),
+            "fast-1".to_owned(),
+        ]
+    ));
+
+    // 4. Default registry and provision bundle smoke check
+    let registry = default_ai_registry();
+    assert!(registry.cli_spec("kimi").is_some());
+    assert!(registry.cli_spec("pi").is_some());
+    assert!(registry.acp_spec("workbuddy").is_some());
+    assert!(registry.acp_spec("trae").is_some());
+
+    let bundle = ruum_provision_bundle(Path::new("/usr/local/bin/ruum"));
+    assert_eq!(bundle.app_namespace, "ruum");
+    assert_eq!(bundle.mcp_servers.len(), 1);
+    assert_eq!(bundle.mcp_servers[0].name(), "ruum-readonly");
 }

@@ -87,29 +87,22 @@ impl ProposalValidationError {
         provider: &str,
         api_protocol: Option<&str>,
         model: &str,
-        finish_reason: Option<ruum_adk::FinishReason>,
+        finish_reason: Option<&str>,
         tool_calls_made: usize,
     ) -> String {
-        let finish_reason_label = finish_reason.map(|fr| match fr {
-            ruum_adk::FinishReason::MaxTokens => "max_tokens",
-            ruum_adk::FinishReason::Stop => "stop",
-            ruum_adk::FinishReason::Safety => "safety",
-            ruum_adk::FinishReason::Recitation => "recitation",
-            ruum_adk::FinishReason::Other => "other",
-        });
         if let Some(ref diag) = self.parse_diagnostics {
             crate::telemetry::capture_ai_proposal_parse_failure(
                 &crate::telemetry::AiParseFailureContext {
                     provider,
                     api_protocol,
                     model,
-                    finish_reason: finish_reason_label,
+                    finish_reason,
                     tool_calls_made,
                     diagnostics: diag,
                 },
             );
         }
-        if finish_reason == Some(ruum_adk::FinishReason::MaxTokens)
+        if finish_reason == Some("max_tokens")
             && let Some(ref diag) = self.parse_diagnostics
         {
             return match (diag.parse_stage, diag.line, diag.column) {

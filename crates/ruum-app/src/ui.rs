@@ -112,6 +112,8 @@ pub mod size {
     pub const ICON_RAIL: Rems = Rems(3.25);
     /// Floating toast notification max width.
     pub const TOAST: Rems = Rems(26.0);
+    /// Floating toast notification max height.
+    pub const TOAST_MAX_H: Rems = Rems(10.0);
     /// Bottom offset of floating toast and non-blocking update banner.
     pub const TOAST_BOTTOM: Rems = Rems(3.5);
     /// Bottom offset when update banner stacks above an active toast.
@@ -149,6 +151,8 @@ pub mod size {
     pub const CLOUD_QR_CODE: Rems = Rems(12.5);
     /// Maximum height of the scrollable model list in AI settings.
     pub const CLOUD_MODELS_MAX_H: Rems = Rems(14.0);
+    /// Maximum height of the scrollable CLI/ACP spec chip list in AI settings.
+    pub const AI_SPEC_LIST_MAX_H: Rems = Rems(4.5);
 }
 
 /// Interface zoom steps, as a factor of the 16 px default rem.

@@ -2403,3 +2403,105 @@ pub const fn cloud_redeem_succeeded_notif_title(
         "Ruum Cloud \u{cf54}\u{b4dc} \u{ad50}\u{d658} \u{c644}\u{b8cc}",
     )
 }
+
+pub const fn ai_mode_acp(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "ACP Agents",
+        "ACP \u{667a}\u{80fd}\u{4f53}",
+        "ACP \u{30a8}\u{30fc}\u{30b8}\u{30a7}\u{30f3}\u{30c8}",
+        "ACP \u{c5d0}\u{c774}\u{c804}\u{d2b8}",
+    )
+}
+
+pub const fn ai_mode_cli(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Local CLI",
+        "\u{672c}\u{5730} CLI",
+        "\u{30ed}\u{30fc}\u{30ab}\u{30eb} CLI",
+        "\u{b85c}\u{ceec} CLI",
+    )
+}
+
+pub const fn ai_detect_local_btn(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Detect Installed",
+        "\u{68c0}\u{6d4b}\u{5df2}\u{5b89}\u{88c5}",
+        "\u{691c}\u{51fa}\u{3092}\u{66f4}\u{65b0}",
+        "\u{c124}\u{ce58} \u{ac10}\u{c9c0}",
+    )
+}
+
+pub const fn ai_detecting_local_hint(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Detecting installed local tools...",
+        "\u{6b63}\u{5728}\u{68c0}\u{6d4b}\u{672c}\u{5730}\u{5df2}\u{5b89}\u{88c5}\u{7684}\u{5de5}\u{5177}\u{2026}",
+        "\u{30ed}\u{30fc}\u{30ab}\u{30eb}\u{306e}\u{30c4}\u{30fc}\u{30eb}\u{3092}\u{691c}\u{51fa}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}...",
+        "\u{b85c}\u{ceec}\u{c5d0} \u{c124}\u{ce58}\u{b41c} \u{b3c4}\u{ad6c}\u{b97c} \u{ac10}\u{c9c0}\u{d558}\u{b294} \u{c911}...",
+    )
+}
+
+pub const fn ai_no_installed_acp_hint(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "No installed usable ACP agents detected. Configure a custom command \
+         below or click Detect Installed.",
+        "\u{672a}\u{68c0}\u{6d4b}\u{5230}\u{5df2}\u{5b89}\u{88c5}\u{7684}\u{53ef}\u{7528} ACP \u{667a}\u{80fd}\u{4f53}\u{ff0c}\u{53ef}\u{5728}\u{4e0b}\u{65b9}\u{914d}\u{7f6e}\u{81ea}\u{5b9a}\u{4e49}\u{547d}\u{4ee4}\u{6216}\u{91cd}\u{65b0}\u{68c0}\u{6d4b}\u{3002}",
+        "\u{5229}\u{7528}\u{53ef}\u{80fd}\u{306a} ACP \u{30a8}\u{30fc}\u{30b8}\u{30a7}\u{30f3}\u{30c8}\u{304c}\u{898b}\u{3064}\u{304b}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{4e0b}\u{306e}\u{30ab}\u{30b9}\u{30bf}\u{30e0}\u{30b3}\u{30de}\u{30f3}\u{30c9}\u{3092}\u{8a2d}\u{5b9a}\u{3059}\u{308b}\u{304b}\u{518d}\u{691c}\u{51fa}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+        "\u{c0ac}\u{c6a9} \u{ac00}\u{b2a5}\u{d55c} ACP \u{c5d0}\u{c774}\u{c804}\u{d2b8}\u{ac00} \u{ac10}\u{c9c0}\u{b418}\u{c9c0} \u{c54a}\u{c558}\u{c2b5}\u{b2c8}\u{b2e4}. \u{c544}\u{b798}\u{c5d0}\u{c11c} \u{c0ac}\u{c6a9}\u{c790} \u{c9c0}\u{c815} \u{ba85}\u{b839}\u{c744} \u{c124}\u{c815}\u{d558}\u{ac70}\u{b098} \u{b2e4}\u{c2dc} \u{ac10}\u{c9c0}\u{d558}\u{c138}\u{c694}.",
+    )
+}
+
+pub const fn ai_no_installed_cli_hint(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "No installed usable CLI tools detected. Configure a custom command \
+         below or click Detect Installed.",
+        "\u{672a}\u{68c0}\u{6d4b}\u{5230}\u{5df2}\u{5b89}\u{88c5}\u{7684}\u{53ef}\u{7528} CLI \u{5de5}\u{5177}\u{ff0c}\u{53ef}\u{5728}\u{4e0b}\u{65b9}\u{914d}\u{7f6e}\u{81ea}\u{5b9a}\u{4e49}\u{547d}\u{4ee4}\u{6216}\u{91cd}\u{65b0}\u{68c0}\u{6d4b}\u{3002}",
+        "\u{5229}\u{7528}\u{53ef}\u{80fd}\u{306a} CLI \u{30c4}\u{30fc}\u{30eb}\u{304c}\u{898b}\u{3064}\u{304b}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{4e0b}\u{306e}\u{30ab}\u{30b9}\u{30bf}\u{30e0}\u{30b3}\u{30de}\u{30f3}\u{30c9}\u{3092}\u{8a2d}\u{5b9a}\u{3059}\u{308b}\u{304b}\u{518d}\u{691c}\u{51fa}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+        "\u{c0ac}\u{c6a9} \u{ac00}\u{b2a5}\u{d55c} CLI \u{b3c4}\u{ad6c}\u{ac00} \u{ac10}\u{c9c0}\u{b418}\u{c9c0} \u{c54a}\u{c558}\u{c2b5}\u{b2c8}\u{b2e4}. \u{c544}\u{b798}\u{c5d0}\u{c11c} \u{c0ac}\u{c6a9}\u{c790} \u{c9c0}\u{c815} \u{ba85}\u{b839}\u{c744} \u{c124}\u{c815}\u{d558}\u{ac70}\u{b098} \u{b2e4}\u{c2dc} \u{ac10}\u{c9c0}\u{d558}\u{c138}\u{c694}.",
+    )
+}
+
+pub const fn ai_acp_session_label(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "ACP Session Mode:",
+        "ACP \u{4f1a}\u{8bdd}\u{6a21}\u{5f0f}\u{ff1a}",
+        "ACP \u{30bb}\u{30c3}\u{30b7}\u{30e7}\u{30f3}:",
+        "ACP \u{c138}\u{c158} \u{baa8}\u{b4dc}:",
+    )
+}
+
+pub const fn ai_sync_mcp_btn(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Sync Ruum MCP",
+        "\u{540c}\u{6b65} Ruum MCP",
+        "Ruum MCP \u{3092}\u{540c}\u{671f}",
+        "Ruum MCP \u{b3d9}\u{ae30}\u{d654}",
+    )
+}
+
+pub const fn ai_mcp_synced_badge(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "MCP Synced",
+        "MCP \u{5df2}\u{540c}\u{6b65}",
+        "MCP \u{540c}\u{671f}\u{6e08}\u{307f}",
+        "MCP \u{b3d9}\u{ae30}\u{d654}\u{b428}",
+    )
+}
+
+pub const fn ai_mcp_not_synced_badge(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "MCP Not Synced",
+        "MCP \u{672a}\u{540c}\u{6b65}",
+        "MCP \u{672a}\u{540c}\u{671f}",
+        "MCP \u{bbf8}\u{b3d9}\u{ae30}\u{d654}",
+    )
+}

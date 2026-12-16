@@ -464,6 +464,22 @@ mod tests {
                     .label_in(locale),
                 "Claude"
             );
+            assert_eq!(
+                ruum_core::watchdog_config::ApiProtocol::Gemini
+                    .label_in(locale),
+                "Gemini"
+            );
+            assert!(!pages::ai_mode_acp(locale).is_empty());
+            assert!(!pages::ai_mode_cli(locale).is_empty());
+            assert!(!pages::ai_detect_local_btn(locale).is_empty());
+            assert!(!pages::ai_detecting_local_hint(locale).is_empty());
+            assert!(!pages::ai_no_installed_acp_hint(locale).is_empty());
+            assert!(!pages::ai_no_installed_cli_hint(locale).is_empty());
+            assert!(!pages::ai_sync_mcp_btn(locale).is_empty());
+            assert!(!messages::ai_detection_complete(2, 1, locale).is_empty());
+            assert!(
+                !messages::ai_provision_succeeded("agy", locale).is_empty()
+            );
         }
         for locale in [Locale::Zh, Locale::Ja, Locale::Ko] {
             assert_ne!(

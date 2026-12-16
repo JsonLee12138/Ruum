@@ -3456,6 +3456,7 @@ fn toast_overlay(app: &Ruum, cx: &Context<'_, Ruum>) -> Option<Stateful<Div>> {
             .bottom(size::TOAST_BOTTOM)
             .right(space::MD)
             .max_w(size::TOAST)
+            .overflow_hidden()
             .flex()
             .flex_row()
             .items_center()
@@ -3475,7 +3476,11 @@ fn toast_overlay(app: &Ruum, cx: &Context<'_, Ruum>) -> Option<Stateful<Div>> {
             )
             .child(
                 div()
+                    .debug_selector(|| "toast-message".into())
                     .flex_1()
+                    .min_w_0()
+                    .max_h(size::TOAST_MAX_H)
+                    .overflow_hidden()
                     .text_size(text::BODY)
                     .text_color(theme.bright)
                     .child(message.clone()),
@@ -3484,6 +3489,7 @@ fn toast_overlay(app: &Ruum, cx: &Context<'_, Ruum>) -> Option<Stateful<Div>> {
                 div()
                     .id("toast-close")
                     .debug_selector(|| "toast-close".into())
+                    .flex_shrink_0()
                     .cursor_pointer()
                     .p(space::XXS)
                     .rounded(space::XXS)
@@ -3553,6 +3559,7 @@ fn update_banner_overlay(
             .bottom(bottom_offset)
             .right(space::MD)
             .max_w(size::TOAST)
+            .overflow_hidden()
             .flex()
             .flex_row()
             .items_center()
@@ -3573,30 +3580,36 @@ fn update_banner_overlay(
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .text_size(text::BODY)
                     .text_color(theme.bright)
                     .child(label),
             )
             .child(
-                div().debug_selector(|| "update-banner-view".into()).child(
-                    button(
-                        "update-banner-view",
-                        crate::i18n::pages::update_banner_view(locale),
-                        ButtonVariant::Primary,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.dismiss_update_banner(cx);
-                            this.open_update_modal(cx);
-                        },
-                    )),
-                ),
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(|| "update-banner-view".into())
+                    .child(
+                        button(
+                            "update-banner-view",
+                            crate::i18n::pages::update_banner_view(locale),
+                            ButtonVariant::Primary,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.dismiss_update_banner(cx);
+                                this.open_update_modal(cx);
+                            },
+                        )),
+                    ),
             )
             .child(
                 div()
                     .id("update-banner-close")
                     .debug_selector(|| "update-banner-close".into())
+                    .flex_shrink_0()
                     .cursor_pointer()
                     .p(space::XXS)
                     .rounded(space::XXS)

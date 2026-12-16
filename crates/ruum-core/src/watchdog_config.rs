@@ -118,11 +118,13 @@ pub enum ApiProtocol {
     OpenAi,
     #[serde(rename = "anthropic")]
     Anthropic,
+    #[serde(rename = "gemini")]
+    Gemini,
 }
 
 impl ApiProtocol {
     /// All supported direct API wire protocols.
-    pub const ALL: [Self; 2] = [Self::OpenAi, Self::Anthropic];
+    pub const ALL: [Self; 3] = [Self::OpenAi, Self::Anthropic, Self::Gemini];
 
     /// Canonical lowercase identifier stored in `SQLite` and JSON.
     #[must_use]
@@ -130,15 +132,18 @@ impl ApiProtocol {
         match self {
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
         }
     }
 
-    /// Parse a wire protocol from its identifier (`openai` or `anthropic`).
+    /// Parse a wire protocol from its identifier (`openai`, `anthropic`, or
+    /// `gemini`).
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "openai" => Some(Self::OpenAi),
             "anthropic" => Some(Self::Anthropic),
+            "gemini" | "google" => Some(Self::Gemini),
             _ => None,
         }
     }
@@ -149,6 +154,7 @@ impl ApiProtocol {
         match self {
             Self::OpenAi => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com",
+            Self::Gemini => "https://generativelanguage.googleapis.com",
         }
     }
 
@@ -164,6 +170,122 @@ impl ApiProtocol {
         match self {
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Claude",
+            Self::Gemini => "Gemini",
+        }
+    }
+}
+
+/// High-level execution runtime family selected in AI configuration.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AiRuntimeKind {
+    /// In-process ADK runtime (Ruum Cloud or direct API protocols).
+    #[default]
+    Adk,
+    /// Headless external CLI assistant.
+    Cli,
+    /// Agent Client Protocol agent.
+    Acp,
+}
+
+impl AiRuntimeKind {
+    /// All supported runtime families for iteration.
+    pub const ALL: [Self; 3] = [Self::Adk, Self::Cli, Self::Acp];
+
+    /// Canonical lowercase identifier stored in `SQLite` and JSON.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Adk => "adk",
+            Self::Cli => "cli",
+            Self::Acp => "acp",
+        }
+    }
+
+    /// Parse a runtime family identifier case-insensitively.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "adk" | "api" => Some(Self::Adk),
+            "cli" => Some(Self::Cli),
+            "acp" => Some(Self::Acp),
+            _ => None,
+        }
+    }
+
+    /// Human-friendly display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        self.label_in(Locale::En)
+    }
+
+    /// Localized display label for this runtime family.
+    #[must_use]
+    pub const fn label_in(self, locale: Locale) -> &'static str {
+        match (self, locale) {
+            (Self::Adk, _) => "API / ADK",
+            (Self::Cli, _) => "CLI",
+            (Self::Acp, _) => "ACP",
+        }
+    }
+}
+
+/// Session reuse mode when running an ACP agent.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpSessionModeSetting {
+    /// Start a fresh isolated ACP session per request.
+    #[default]
+    OneShot,
+    /// Keep a persistent ACP session warm across requests.
+    Persistent,
+}
+
+impl AcpSessionModeSetting {
+    /// All supported ACP session modes.
+    pub const ALL: [Self; 2] = [Self::OneShot, Self::Persistent];
+
+    /// Canonical lowercase identifier stored in `SQLite` and JSON.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::OneShot => "one_shot",
+            Self::Persistent => "persistent",
+        }
+    }
+
+    /// Parse an ACP session mode identifier case-insensitively.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "one_shot" | "one-shot" | "oneshot" | "" => Some(Self::OneShot),
+            "persistent" => Some(Self::Persistent),
+            _ => None,
+        }
+    }
+
+    /// Human-friendly display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        self.label_in(Locale::En)
+    }
+
+    /// Localized display label for this session mode.
+    #[must_use]
+    pub const fn label_in(self, locale: Locale) -> &'static str {
+        match (self, locale) {
+            (Self::OneShot, Locale::En) => "One-shot",
+            (Self::OneShot, Locale::Zh) => "单次隔离",
+            (Self::OneShot, Locale::Ja) => "ワンショット",
+            (Self::OneShot, Locale::Ko) => "일회성",
+            (Self::Persistent, Locale::En) => "Persistent",
+            (Self::Persistent, Locale::Zh) => "持久会话",
+            (Self::Persistent, Locale::Ja) => "永続セッション",
+            (Self::Persistent, Locale::Ko) => "영구 세션",
         }
     }
 }
@@ -843,11 +965,14 @@ mod tests {
         assert_eq!(ApiProtocol::default(), ApiProtocol::OpenAi);
         assert_eq!(ApiProtocol::OpenAi.id(), "openai");
         assert_eq!(ApiProtocol::Anthropic.id(), "anthropic");
+        assert_eq!(ApiProtocol::Gemini.id(), "gemini");
         assert_eq!(ApiProtocol::from_id("OpenAI"), Some(ApiProtocol::OpenAi));
         assert_eq!(
             ApiProtocol::from_id("anthropic"),
             Some(ApiProtocol::Anthropic)
         );
+        assert_eq!(ApiProtocol::from_id("gemini"), Some(ApiProtocol::Gemini));
+        assert_eq!(ApiProtocol::from_id("google"), Some(ApiProtocol::Gemini));
         assert_eq!(ApiProtocol::from_id("unknown"), None);
         assert_eq!(
             ApiProtocol::OpenAi.default_base_url(),
@@ -857,6 +982,10 @@ mod tests {
             ApiProtocol::Anthropic.default_base_url(),
             "https://api.anthropic.com"
         );
+        assert_eq!(
+            ApiProtocol::Gemini.default_base_url(),
+            "https://generativelanguage.googleapis.com"
+        );
         for proto in ApiProtocol::ALL {
             let encoded = serde_json::to_string(&proto).unwrap();
             assert_eq!(encoded, format!("\"{}\"", proto.id()));
@@ -864,6 +993,20 @@ mod tests {
             assert_eq!(decoded, proto);
             assert!(!proto.label_in(Locale::En).is_empty());
         }
+
+        assert_eq!(AiRuntimeKind::from_id("ADK"), Some(AiRuntimeKind::Adk));
+        assert_eq!(AiRuntimeKind::from_id("cli"), Some(AiRuntimeKind::Cli));
+        assert_eq!(AiRuntimeKind::from_id("ACP"), Some(AiRuntimeKind::Acp));
+        assert_eq!(AiRuntimeKind::from_id("bad"), None);
+        assert_eq!(
+            AcpSessionModeSetting::from_id("one_shot"),
+            Some(AcpSessionModeSetting::OneShot)
+        );
+        assert_eq!(
+            AcpSessionModeSetting::from_id("persistent"),
+            Some(AcpSessionModeSetting::Persistent)
+        );
+        assert_eq!(AcpSessionModeSetting::from_id("invalid"), None);
     }
 
     #[test]

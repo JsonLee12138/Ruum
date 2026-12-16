@@ -3392,7 +3392,10 @@ esac
         read(&view, cx, |app| {
             app.notice.as_ref().map(|(m, _)| m.clone())
         }),
-        Some(format!("CLI ready at {}: agy 1.5.8", fake_cli.display()))
+        Some(format!(
+            "CLI `agy` ready at {}: agy 1.5.8",
+            fake_cli.display()
+        ))
     );
 
     // 2. Fetch available models separately off the UI thread.
@@ -3477,6 +3480,63 @@ esac
         }),
         None
     );
+}
+
+#[gpui_kit::test]
+fn toast_long_unbroken_message_stays_within_max_width_and_preserves_close_button(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+
+    let long_token = "a".repeat(200);
+    let long_msg = format!(
+        "ACP agent failed: process exited cleanly before handshake at \
+         /tmp/{long_token}/bin/agent-server"
+    );
+    update(&view, cx, |app, cx| {
+        app.push_toast(long_msg, gpui_omarchy::Status::Error, cx);
+    });
+    draw(cx);
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let toast_bounds = cx
+        .debug_bounds("toast-notification")
+        .expect("toast-notification bounds");
+    let msg_bounds = cx
+        .debug_bounds("toast-message")
+        .expect("toast-message bounds");
+    let close_bounds =
+        cx.debug_bounds("toast-close").expect("toast-close bounds");
+
+    assert!(
+        toast_bounds.size.width <= px(420.0),
+        "toast must not overflow size::TOAST (26rem = 416px): \
+         toast={toast_bounds:?}"
+    );
+    assert!(
+        toast_bounds.left() >= px(0.0)
+            && toast_bounds.right() <= viewport.width,
+        "toast must remain inside viewport: toast={toast_bounds:?} \
+         viewport={viewport:?}"
+    );
+    assert!(
+        close_bounds.right() <= toast_bounds.right()
+            && close_bounds.size.width >= px(12.0),
+        "close button must stay inside toast without shrinking: \
+         close={close_bounds:?} toast={toast_bounds:?}"
+    );
+    assert!(
+        msg_bounds.right() <= close_bounds.left(),
+        "message box must not overlap close button: msg={msg_bounds:?} \
+         close={close_bounds:?}"
+    );
+
+    cx.simulate_click(close_bounds.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.notice.is_none()));
+    assert!(cx.debug_bounds("toast-notification").is_none());
 }
 
 #[gpui_kit::test]
@@ -4370,7 +4430,7 @@ fn settings_model_list_scroll_is_isolated_from_outer_page(
 
     // Resize to a height where `setting-model-list` is visible in the
     // viewport while `settings-content` still overflows vertically.
-    cx.simulate_resize(gpui_kit::size(px(1000.), px(660.)));
+    cx.simulate_resize(gpui_kit::size(px(1000.), px(780.)));
     update(&view, cx, |app, cx| {
         app.screen = Screen::Settings;
         app.set_settings_category(crate::state::SettingsCategory::Ai, cx);
@@ -6107,8 +6167,42 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection(
 
     cx.update(init_test_theme);
     let temp = fixture();
-    let fake_cli = temp.path().join("fake-ai");
-    std::fs::write(&fake_cli, b"stub\n").expect("write stub ai");
+    let payload_text = r#"{
+            "summary": "Safe remote cache + build cache",
+            "items": [
+                {"path": "/home/deploy/.cache/pip", "mode": "permanent", "reason": "pip"},
+                {"path": "/home/deploy/.local/share", "mode": "permanent", "reason": "docker ancestor"},
+                {"path": "/home/deploy/sym", "mode": "permanent", "reason": "symlink"}
+            ],
+            "docker_targets": [{"kind": "build_cache"}]
+        }"#;
+    let payload_path = temp.path().join("fake-ai-payload.json");
+    std::fs::write(&payload_path, payload_text).expect("write payload");
+    #[cfg(unix)]
+    let fake_cli = {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let p = temp.path().join("fake-ai");
+        std::fs::write(
+            &p,
+            format!("#!/bin/sh\ncat \"{}\"\n", payload_path.display()),
+        )
+        .expect("write stub ai");
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+    #[cfg(windows)]
+    let fake_cli = {
+        let p = temp.path().join("fake-ai.cmd");
+        std::fs::write(
+            &p,
+            format!("@echo off\r\ntype \"{}\"\r\n", payload_path.display()),
+        )
+        .expect("write stub ai");
+        p
+    };
 
     // 1. In-memory remote Linux snapshot analyzed locally via `analyze_remote_snapshot_with_runner`.
     let mut cache_dir = Node::directory(".cache");
@@ -8790,6 +8884,222 @@ fn settings_api_provider_toggles_fields_links_default_urls_and_preserves_custom(
         }),
         ApiProtocol::Anthropic.default_base_url()
     );
+
+    // Clear back to empty and switch to Gemini, then test ACP/CLI 2-tier tabs.
+    cx.update(|window, cx| {
+        base_url_input.update(cx, |i, cx| {
+            i.set_value(String::new(), window, cx);
+        });
+    });
+    let gemini_btn = cx
+        .debug_bounds("setting-api-protocol-gemini")
+        .expect("gemini button");
+    cx.simulate_click(gemini_btn.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    read(&view, cx, |app| {
+        assert_eq!(app.watchdog_draft.api_protocol, ApiProtocol::Gemini);
+    });
+    assert_eq!(
+        cx.update(|_, cx| base_url_input.read(cx).value().to_string()),
+        ApiProtocol::Gemini.default_base_url()
+    );
+
+    // Seed detected installed vs missing/needs-adapter tools before toggling
+    // ACP and CLI tabs so only installed usable specs and `custom` render.
+    update(&view, cx, |app, _cx| {
+        use ruum_core::ai::{DetectionReport, InstallStatus, LocalToolKind};
+
+        app.ai_detection_completed = true;
+        app.detected_acp_agents = vec![
+            DetectionReport {
+                spec_id: "agy".into(),
+                display_name: "Antigravity CLI".into(),
+                kind: LocalToolKind::Acp,
+                status: InstallStatus::Installed {
+                    path: std::path::PathBuf::from("/usr/local/bin/agy"),
+                    version: Some("1.5.30".into()),
+                },
+                install_hint: None,
+                is_domestic: false,
+            },
+            DetectionReport {
+                spec_id: "workbuddy".into(),
+                display_name: "WorkBuddy / CodeBuddy".into(),
+                kind: LocalToolKind::Acp,
+                status: InstallStatus::NotFound,
+                install_hint: None,
+                is_domestic: true,
+            },
+            DetectionReport {
+                spec_id: "codex".into(),
+                display_name: "OpenAI Codex ACP".into(),
+                kind: LocalToolKind::Acp,
+                status: InstallStatus::NeedsAdapter {
+                    cli_path: std::path::PathBuf::from("/usr/local/bin/codex"),
+                    adapter_hint: "install codex-acp".into(),
+                },
+                install_hint: None,
+                is_domestic: false,
+            },
+        ];
+        app.detected_cli_tools = vec![
+            DetectionReport {
+                spec_id: "agy".into(),
+                display_name: "Antigravity CLI".into(),
+                kind: LocalToolKind::Cli,
+                status: InstallStatus::Installed {
+                    path: std::path::PathBuf::from("/usr/local/bin/agy"),
+                    version: Some("1.5.30".into()),
+                },
+                install_hint: None,
+                is_domestic: false,
+            },
+            DetectionReport {
+                spec_id: "kimi".into(),
+                display_name: "Kimi Code CLI".into(),
+                kind: LocalToolKind::Cli,
+                status: InstallStatus::Installed {
+                    path: std::path::PathBuf::from("/usr/local/bin/kimi"),
+                    version: Some("0.1.0".into()),
+                },
+                install_hint: None,
+                is_domestic: true,
+            },
+            DetectionReport {
+                spec_id: "trae".into(),
+                display_name: "Trae CLI".into(),
+                kind: LocalToolKind::Cli,
+                status: InstallStatus::NotFound,
+                install_hint: None,
+                is_domestic: true,
+            },
+        ];
+    });
+
+    let acp_tab = cx.debug_bounds("runtime-acp").expect("runtime-acp tab");
+    cx.simulate_click(acp_tab.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("spec-acp-agy").is_some());
+    assert!(cx.debug_bounds("spec-acp-custom").is_some());
+    assert!(cx.debug_bounds("spec-acp-workbuddy").is_none());
+    assert!(cx.debug_bounds("spec-acp-codex").is_none());
+    assert!(cx.debug_bounds("setting-acp-session-one-shot").is_some());
+    assert!(cx.debug_bounds("setting-acp-session-persistent").is_some());
+    assert!(cx.debug_bounds("setting-sync-mcp").is_some());
+
+    let persistent_btn = cx
+        .debug_bounds("setting-acp-session-persistent")
+        .expect("persistent button");
+    cx.simulate_click(persistent_btn.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    read(&view, cx, |app| {
+        assert_eq!(
+            app.watchdog_draft.effective_runtime_kind(),
+            ruum_core::watchdog_config::AiRuntimeKind::Acp
+        );
+        assert_eq!(
+            app.watchdog_draft.acp_session_mode,
+            ruum_core::watchdog_config::AcpSessionModeSetting::Persistent
+        );
+    });
+
+    let cli_tab = cx.debug_bounds("runtime-cli").expect("runtime-cli tab");
+    cx.simulate_click(cli_tab.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("provider-agy").is_some());
+    assert!(cx.debug_bounds("spec-cli-kimi").is_some());
+    assert!(cx.debug_bounds("provider-custom").is_some());
+    assert!(cx.debug_bounds("spec-cli-trae").is_none());
+    assert!(cx.debug_bounds("setting-detect-ai").is_some());
+}
+
+#[gpui_kit::test]
+fn settings_ai_only_shows_installed_usable_tools_and_falls_back_to_custom(
+    cx: &mut TestAppContext,
+) {
+    use ruum_core::ai::{DetectionReport, InstallStatus, LocalToolKind};
+
+    let installed_with_version = DetectionReport {
+        spec_id: "agy".into(),
+        display_name: "Antigravity CLI".into(),
+        kind: LocalToolKind::Acp,
+        status: InstallStatus::Installed {
+            path: std::path::PathBuf::from("/usr/local/bin/agy"),
+            version: Some("1.5.30".into()),
+        },
+        install_hint: None,
+        is_domestic: false,
+    };
+    let installed_broken_no_version = DetectionReport {
+        spec_id: "kimi".into(),
+        display_name: "Kimi Code CLI".into(),
+        kind: LocalToolKind::Acp,
+        status: InstallStatus::Installed {
+            path: std::path::PathBuf::from("/usr/local/bin/kimi"),
+            version: None,
+        },
+        install_hint: None,
+        is_domestic: true,
+    };
+    let needs_adapter = DetectionReport {
+        spec_id: "codex".into(),
+        display_name: "OpenAI Codex ACP".into(),
+        kind: LocalToolKind::Acp,
+        status: InstallStatus::NeedsAdapter {
+            cli_path: std::path::PathBuf::from("/usr/local/bin/codex"),
+            adapter_hint: "install codex-acp".into(),
+        },
+        install_hint: None,
+        is_domestic: false,
+    };
+    let not_found = DetectionReport {
+        spec_id: "workbuddy".into(),
+        display_name: "WorkBuddy / CodeBuddy".into(),
+        kind: LocalToolKind::Acp,
+        status: InstallStatus::NotFound,
+        install_hint: None,
+        is_domestic: true,
+    };
+
+    assert!(crate::state::is_usable_ai_report_checked(
+        &installed_with_version,
+        true
+    ));
+    assert!(!crate::state::is_usable_ai_report_checked(
+        &installed_broken_no_version,
+        true
+    ));
+    assert!(!crate::state::is_usable_ai_report_checked(
+        &needs_adapter,
+        true
+    ));
+    assert!(!crate::state::is_usable_ai_report_checked(&not_found, true));
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+
+    update(&view, cx, |app, cx| {
+        app.ai_detection_completed = true;
+        app.detected_acp_agents = vec![needs_adapter, not_found];
+        app.screen = Screen::Settings;
+        app.set_settings_category(crate::state::SettingsCategory::Ai, cx);
+    });
+    draw(cx);
+
+    let acp_tab = cx.debug_bounds("runtime-acp").expect("runtime-acp tab");
+    cx.simulate_click(acp_tab.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+
+    read(&view, cx, |app| {
+        assert_eq!(app.watchdog_draft.spec_id, "custom");
+    });
+    assert!(cx.debug_bounds("spec-acp-custom").is_some());
+    assert!(cx.debug_bounds("setting-ai-none-detected").is_some());
+    assert!(cx.debug_bounds("setting-custom-cmd-input").is_some());
+    assert!(cx.debug_bounds("spec-acp-agy").is_none());
+    assert!(cx.debug_bounds("spec-acp-workbuddy").is_none());
+    assert!(cx.debug_bounds("spec-acp-codex").is_none());
 }
 
 #[gpui_kit::test]

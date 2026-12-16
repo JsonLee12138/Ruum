@@ -2,6 +2,18 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.10] - 2026-12-16
+
+### Features
+
+- Add **ACP Agents** and expanded **Local CLI** AI providers in **Settings › AI** and `ruum config ai set` (including Claude Code, Codex, Gemini, Kimi, Qwen, Trae, WorkBuddy/CodeBuddy, OpenCode, Cursor, Copilot, Pi, and custom commands), with automatic local installation detection that surfaces only installed usable tools, plus configurable ACP session modes (`One-Shot` / `Persistent`).
+- Add **Gemini** API protocol support alongside OpenAI and Anthropic in Direct API settings and `ruum config ai set --api-protocol gemini`, and add an optional standalone **Sync Ruum MCP** action for local ACP/CLI tools.
+
+### Fixes
+
+- Fix floating toast notifications and update banners overflowing horizontally or clipping close/action buttons when displaying long messages.
+- Improve local CLI and ACP binary discovery in GUI launches (inheriting login-shell `PATH` and sibling tool paths) and harden connection testing and model discovery across local tools.
+
 ## [0.2.9] - 2026-12-11
 
 ### Features

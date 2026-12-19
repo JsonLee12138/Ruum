@@ -1050,3 +1050,17 @@ jobs:
               --content-type "text/plain; charset=utf-8" \
               --remote
           fi
+
+      - name: Trigger ruum-site deploy
+        continue-on-error: true
+        env:
+          RUUM_SITE_DEPLOY_HOOK: ${{ secrets.RUUM_SITE_DEPLOY_HOOK }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          if [ -z "$RUUM_SITE_DEPLOY_HOOK" ]; then
+            echo "::notice::RUUM_SITE_DEPLOY_HOOK secret not configured; skipping ruum-site deploy trigger"
+            exit 0
+          fi
+          curl -fsS --retry 3 --retry-delay 5 --retry-all-errors \
+            -X POST "$RUUM_SITE_DEPLOY_HOOK"
+          echo "Triggered ruum-site deploy hook for $TAG"

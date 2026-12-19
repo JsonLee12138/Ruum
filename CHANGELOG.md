@@ -2,6 +2,12 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.11-beta.1] - 2026-12-19
+
+### Improvements
+
+- Trigger `ruum-site` Cloudflare Deploy Hook automatically after release publishing.
+
 ## [0.2.10] - 2026-12-16
 
 ### Features

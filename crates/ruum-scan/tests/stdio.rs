@@ -202,6 +202,7 @@ fn external_hardlinks_have_bounded_resident_memory() {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(clippy::unwrap_used, reason = "integration test helper")]
 fn assert_bounded_stream_memory(root: &std::path::Path) {
     let mut helper = supervised_helper();
     let mut input = helper.0.stdin.take().unwrap();

@@ -52,7 +52,7 @@ impl TrayGaugeOs {
 pub(crate) enum TraySurfaceTone {
     Dark,
     #[cfg_attr(
-        not(any(target_os = "macos", windows)),
+        all(not(test), not(any(target_os = "macos", windows))),
         expect(
             dead_code,
             reason = "Light tone is produced dynamically on macOS/Windows \

@@ -17,17 +17,17 @@ use crate::i18n::{Locale, common};
 use crate::ui::{space, text};
 
 /// The scanned root, shortened to `~` where it is the home directory.
-pub fn display_root(app: &crate::state::Ruum) -> String {
+pub(crate) fn display_root(app: &crate::state::Ruum) -> String {
     crate::marks::display_path(&app.root_path, app.home.as_deref())
 }
 
 /// File counts, which is what a directory count is too.
-pub fn human_count(value: u64) -> String {
+pub(crate) fn human_count(value: u64) -> String {
     ruum_core::size::human_count(value)
 }
 
 /// The value to show for a node under the active metric.
-pub fn short_value(node: &Node, metric: Metric) -> String {
+pub(crate) fn short_value(node: &Node, metric: Metric) -> String {
     match metric {
         Metric::Bytes => human_bytes_short(node.bytes),
         Metric::Files => human_count(node.files),
@@ -35,7 +35,7 @@ pub fn short_value(node: &Node, metric: Metric) -> String {
 }
 
 /// A dim label above a number, for the header strip.
-pub fn stat(
+pub(crate) fn stat(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     cx: &App,
@@ -61,7 +61,7 @@ pub fn stat(
 }
 
 /// A value with a status colour rather than the neutral one.
-pub fn stat_colored(
+pub(crate) fn stat_colored(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     color: Hsla,
@@ -88,7 +88,11 @@ pub fn stat_colored(
 }
 
 /// A square chip, used for counts and states.
-pub fn chip(label: impl Into<SharedString>, color: Hsla, cx: &App) -> Div {
+pub(crate) fn chip(
+    label: impl Into<SharedString>,
+    color: Hsla,
+    cx: &App,
+) -> Div {
     let theme = cx.omarchy();
     div()
         .px(space::XS)
@@ -103,7 +107,7 @@ pub fn chip(label: impl Into<SharedString>, color: Hsla, cx: &App) -> Div {
 }
 
 /// A labelled meter: `label · bar · value`.
-pub fn meter_row(
+pub(crate) fn meter_row(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     fraction: f32,
@@ -148,7 +152,7 @@ pub fn meter_row(
 ///
 /// The projection is drawn as a separate segment so "this much comes back" is
 /// visible rather than only stated.
-pub fn space_meter_in(
+pub(crate) fn space_meter_in(
     space: SpaceInfo,
     reclaiming: u64,
     locale: Locale,
@@ -232,7 +236,7 @@ pub fn space_meter_in(
 }
 
 /// A `key value` hint pair for the bottom bar.
-pub fn hint(
+pub(crate) fn hint(
     keys: impl Into<SharedString>,
     label: impl Into<SharedString>,
     cx: &App,
@@ -253,7 +257,7 @@ pub fn hint(
 }
 
 /// A section heading inside a panel.
-pub fn section(label: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn section(label: impl Into<SharedString>, cx: &App) -> Div {
     let theme = cx.omarchy();
     div()
         .text_size(text::CAPTION)
@@ -263,7 +267,7 @@ pub fn section(label: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// A definition row: label on the left, value on the right.
-pub fn row(
+pub(crate) fn row(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     cx: &App,
@@ -280,7 +284,7 @@ pub fn row(
 }
 
 /// A block-glyph share bar, which reads as a bar at any font size.
-pub fn glyph_bar(
+pub(crate) fn glyph_bar(
     part: u64,
     total: u64,
     width: usize,
@@ -296,7 +300,7 @@ pub fn glyph_bar(
 }
 
 /// A percentage with one decimal below ten percent.
-pub fn percent(part: u64, total: u64) -> String {
+pub(crate) fn percent(part: u64, total: u64) -> String {
     let value = share(part, total);
     if value < 9.95 {
         format!("{value:.1}%")
@@ -306,7 +310,7 @@ pub fn percent(part: u64, total: u64) -> String {
 }
 
 /// The status colour for an alert.
-pub fn alert_color(status: Status, cx: &App) -> Hsla {
+pub(crate) fn alert_color(status: Status, cx: &App) -> Hsla {
     let theme = cx.omarchy();
     match status {
         Status::Neutral => theme.secondary,
@@ -317,7 +321,7 @@ pub fn alert_color(status: Status, cx: &App) -> Hsla {
 }
 
 /// A clickable breadcrumb segment.
-pub fn crumb(
+pub(crate) fn crumb(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
@@ -343,7 +347,7 @@ pub fn crumb(
 }
 
 /// A small uppercase label over a region or a figure.
-pub fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
     let theme = cx.omarchy();
     let label: SharedString = label.into();
     div()
@@ -354,7 +358,7 @@ pub fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// An eyebrow over a value, for the top bar and the selection grid.
-pub fn figure(
+pub(crate) fn figure(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     color: Hsla,
@@ -378,7 +382,7 @@ pub fn figure(
 
 /// A size split into number and unit, so the number can be set large:
 /// `90.1 GiB` is `("90.1", "GiB")`.
-pub fn split_size(text: &str) -> (String, String) {
+pub(crate) fn split_size(text: &str) -> (String, String) {
     text.split_once(' ').map_or_else(
         || (text.to_string(), String::new()),
         |(number, unit)| (number.to_string(), unit.to_string()),
@@ -387,12 +391,12 @@ pub fn split_size(text: &str) -> (String, String) {
 
 /// Locale-aware relative timestamp formatting.
 #[must_use]
-pub fn ago_in(now: i64, then: i64, locale: Locale) -> String {
+pub(crate) fn ago_in(now: i64, then: i64, locale: Locale) -> String {
     common::ago(now, then, locale)
 }
 
 /// A thin bar: `fraction` of a track, in `color`.
-pub fn bar(fraction: f32, color: Hsla, cx: &App) -> Div {
+pub(crate) fn bar(fraction: f32, color: Hsla, cx: &App) -> Div {
     let theme = cx.omarchy();
     div()
         .relative()
@@ -412,7 +416,7 @@ pub fn bar(fraction: f32, color: Hsla, cx: &App) -> Div {
 
 /// Four rising bars with `filled` of them lit, as a signal meter reads:
 /// how hard a scan is allowed to work, without a word in the bar.
-pub fn signal(filled: usize, cx: &App) -> Div {
+pub(crate) fn signal(filled: usize, cx: &App) -> Div {
     let theme = cx.omarchy();
     let mut bars = div()
         .flex()
@@ -442,7 +446,7 @@ pub fn signal(filled: usize, cx: &App) -> Div {
 const SIGNAL_STEPS: usize = crate::power::PowerEfficiency::ALL.len();
 
 /// A square of colour, for a legend or an identity.
-pub fn swatch(color: Hsla) -> Div {
+pub(crate) fn swatch(color: Hsla) -> Div {
     div()
         .flex_shrink_0()
         .size(crate::ui::size::SWATCH)
@@ -450,7 +454,7 @@ pub fn swatch(color: Hsla) -> Div {
 }
 
 /// The hatch swatch that stands for reclaimable space in the legend.
-pub fn hatch_swatch(color: Hsla, ground: Hsla) -> Div {
+pub(crate) fn hatch_swatch(color: Hsla, ground: Hsla) -> Div {
     div()
         .flex_shrink_0()
         .size(crate::ui::size::SWATCH)
@@ -468,7 +472,7 @@ pub fn hatch_swatch(color: Hsla, ground: Hsla) -> Div {
 /// so both are set on bottom-aligned boxes exactly one line tall, and the
 /// unit is lifted by the difference in their descents: a font's descent is
 /// close to a fifth of its size.
-pub fn measure(
+pub(crate) fn measure(
     number: impl Into<SharedString>,
     number_size: gpui_kit::Rems,
     unit: impl Into<SharedString>,

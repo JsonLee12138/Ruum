@@ -707,15 +707,6 @@ impl SshSession {
         self.control_path.as_deref()
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn askpass_token(&self) -> Option<&str> {
-        match &self.auth {
-            SessionAuthKind::Password { token, .. } => Some(token.as_str()),
-            SessionAuthKind::PrivateKey { .. } => None,
-        }
-    }
-
     /// Build a configured `ssh` [`Command`] bound to this in-memory session.
     ///
     /// Never reads `~/.ssh/config` (`-F none`). Applies `SSH_AUTH_SOCK` +
@@ -1044,13 +1035,17 @@ mod tests {
             .askpass_endpoint()
             .expect("askpass endpoint")
             .to_owned();
-        let token = session.askpass_token().expect("token").to_owned();
-
         let cmd = session
             .build_ssh_command(&[], "ruum-scan --stdio-v1")
             .unwrap();
         let args = command_args(&cmd);
         let envs = command_envs(&cmd);
+        let token = envs
+            .get(ENV_ASKPASS_TOKEN)
+            .and_then(|v| v.as_ref())
+            .expect("askpass token env")
+            .to_string_lossy()
+            .into_owned();
 
         assert!(args.windows(2).any(|w| w == ["-F", "none"]));
         assert!(

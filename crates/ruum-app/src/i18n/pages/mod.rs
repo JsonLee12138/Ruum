@@ -5,15 +5,15 @@ mod docker;
 mod settings;
 mod watchdog;
 
-pub use docker::*;
-pub use settings::*;
-pub use watchdog::*;
+pub(crate) use docker::*;
+pub(crate) use settings::*;
+pub(crate) use watchdog::*;
 
 use super::{Locale, pick};
 
 // ── icon rail tooltips ──────────────────────────────────────────────────
 
-pub const fn rail_explore(locale: Locale) -> &'static str {
+pub(crate) const fn rail_explore(locale: Locale) -> &'static str {
     pick(
         locale,
         "Explore treemap",
@@ -23,7 +23,7 @@ pub const fn rail_explore(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn rail_remote(locale: Locale) -> &'static str {
+pub(crate) const fn rail_remote(locale: Locale) -> &'static str {
     pick(
         locale,
         "Remote",
@@ -33,7 +33,7 @@ pub const fn rail_remote(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn rail_watchdog(locale: Locale) -> &'static str {
+pub(crate) const fn rail_watchdog(locale: Locale) -> &'static str {
     pick(
         locale,
         "Watchdog",
@@ -43,7 +43,7 @@ pub const fn rail_watchdog(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn rail_update(locale: Locale) -> &'static str {
+pub(crate) const fn rail_update(locale: Locale) -> &'static str {
     pick(
         locale,
         "Updates",
@@ -53,7 +53,7 @@ pub const fn rail_update(locale: Locale) -> &'static str {
     )
 }
 
-pub fn rail_update_available(version: &str, locale: Locale) -> String {
+pub(crate) fn rail_update_available(version: &str, locale: Locale) -> String {
     let ver = version.trim().trim_start_matches('v');
     match locale {
         Locale::En => format!("Update available (v{ver})"),
@@ -73,7 +73,7 @@ pub fn rail_update_available(version: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn rail_update_downloading(locale: Locale) -> &'static str {
+pub(crate) const fn rail_update_downloading(locale: Locale) -> &'static str {
     pick(
         locale,
         "Downloading update\u{2026}",
@@ -83,7 +83,7 @@ pub const fn rail_update_downloading(locale: Locale) -> &'static str {
     )
 }
 
-pub fn rail_update_ready(version: &str, locale: Locale) -> String {
+pub(crate) fn rail_update_ready(version: &str, locale: Locale) -> String {
     let ver = version.trim().trim_start_matches('v');
     match locale {
         Locale::En => format!("Update v{ver} ready to install"),
@@ -101,7 +101,10 @@ pub fn rail_update_ready(version: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn rail_settings(is_macos: bool, locale: Locale) -> &'static str {
+pub(crate) const fn rail_settings(
+    is_macos: bool,
+    locale: Locale,
+) -> &'static str {
     if is_macos {
         pick(
             locale,
@@ -123,7 +126,7 @@ pub const fn rail_settings(is_macos: bool, locale: Locale) -> &'static str {
 
 // ── remote ──────────────────────────────────────────────────────────────
 
-pub const fn remote_title(locale: Locale) -> &'static str {
+pub(crate) const fn remote_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Remote",
@@ -133,7 +136,7 @@ pub const fn remote_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_subtitle(locale: Locale) -> &'static str {
+pub(crate) const fn remote_subtitle(locale: Locale) -> &'static str {
     pick(
         locale,
         "Manage saved SSH server configurations, inspect remote capacity, \
@@ -144,7 +147,7 @@ pub const fn remote_subtitle(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn this_computer(locale: Locale) -> &'static str {
+pub(crate) const fn this_computer(locale: Locale) -> &'static str {
     pick(
         locale,
         "This computer (Local)",
@@ -154,7 +157,7 @@ pub const fn this_computer(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn listing_mounts(locale: Locale) -> &'static str {
+pub(crate) const fn listing_mounts(locale: Locale) -> &'static str {
     pick(
         locale,
         "Listing local mounts, not scanning files\u{2026}",
@@ -164,7 +167,7 @@ pub const fn listing_mounts(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn no_mounts_listed(locale: Locale) -> &'static str {
+pub(crate) const fn no_mounts_listed(locale: Locale) -> &'static str {
     pick(
         locale,
         "No local mounts listed. Enter a directory below.",
@@ -174,7 +177,7 @@ pub const fn no_mounts_listed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mounted_volume(locale: Locale) -> &'static str {
+pub(crate) const fn mounted_volume(locale: Locale) -> &'static str {
     pick(
         locale,
         "Mounted volume",
@@ -184,7 +187,7 @@ pub const fn mounted_volume(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn scan_directory(locale: Locale) -> &'static str {
+pub(crate) const fn scan_directory(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan directory",
@@ -194,7 +197,7 @@ pub const fn scan_directory(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn scan_selected_root(locale: Locale) -> &'static str {
+pub(crate) const fn scan_selected_root(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan selected root",
@@ -206,7 +209,7 @@ pub const fn scan_selected_root(locale: Locale) -> &'static str {
 
 // ── SSH server cards & CRUD form ─────────────────────────────────────────
 
-pub const fn ssh_servers_title(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_servers_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Saved SSH Servers",
@@ -216,7 +219,7 @@ pub const fn ssh_servers_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn add_ssh_server(locale: Locale) -> &'static str {
+pub(crate) const fn add_ssh_server(locale: Locale) -> &'static str {
     pick(
         locale,
         "Add Server",
@@ -226,7 +229,7 @@ pub const fn add_ssh_server(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn edit_ssh_server(locale: Locale) -> &'static str {
+pub(crate) const fn edit_ssh_server(locale: Locale) -> &'static str {
     pick(
         locale,
         "Edit",
@@ -236,7 +239,7 @@ pub const fn edit_ssh_server(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn delete_ssh_server(locale: Locale) -> &'static str {
+pub(crate) const fn delete_ssh_server(locale: Locale) -> &'static str {
     pick(
         locale,
         "Delete",
@@ -246,7 +249,7 @@ pub const fn delete_ssh_server(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn connect_and_scan(locale: Locale) -> &'static str {
+pub(crate) const fn connect_and_scan(locale: Locale) -> &'static str {
     pick(
         locale,
         "Connect & Scan",
@@ -256,7 +259,7 @@ pub const fn connect_and_scan(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_check_space_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_check_space_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Check remote disk space",
@@ -266,7 +269,7 @@ pub const fn ssh_check_space_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_ai_analyze_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_ai_analyze_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run remote AI cleanup analysis",
@@ -276,7 +279,7 @@ pub const fn ssh_ai_analyze_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_browse_dirs_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_browse_dirs_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose remote directory or mount point",
@@ -286,7 +289,7 @@ pub const fn ssh_browse_dirs_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn modal_mounts_local_title(locale: Locale) -> &'static str {
+pub(crate) const fn modal_mounts_local_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select Scan Directory / Mount Point",
@@ -296,7 +299,7 @@ pub const fn modal_mounts_local_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn modal_mounts_local_desc(locale: Locale) -> &'static str {
+pub(crate) const fn modal_mounts_local_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Pick a local mount point or enter an absolute or ~ path to switch \
@@ -307,7 +310,7 @@ pub const fn modal_mounts_local_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub fn modal_mounts_remote_title(alias: &str, locale: Locale) -> String {
+pub(crate) fn modal_mounts_remote_title(alias: &str, locale: Locale) -> String {
     match locale {
         Locale::En => {
             format!("Select Remote Directory / Mount \u{00b7} {alias}")
@@ -324,7 +327,7 @@ pub fn modal_mounts_remote_title(alias: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn modal_mounts_remote_desc(locale: Locale) -> &'static str {
+pub(crate) const fn modal_mounts_remote_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Pick a remote mount point or enter a remote absolute or ~ path. \
@@ -335,7 +338,7 @@ pub const fn modal_mounts_remote_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn listing_remote_mounts(locale: Locale) -> &'static str {
+pub(crate) const fn listing_remote_mounts(locale: Locale) -> &'static str {
     pick(
         locale,
         "Listing remote mounts, not scanning files\u{2026}",
@@ -345,7 +348,7 @@ pub const fn listing_remote_mounts(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn no_remote_mounts_listed(locale: Locale) -> &'static str {
+pub(crate) const fn no_remote_mounts_listed(locale: Locale) -> &'static str {
     pick(
         locale,
         "No remote mounts listed. Enter ~ or an absolute path below.",
@@ -355,7 +358,7 @@ pub const fn no_remote_mounts_listed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn no_ssh_servers(locale: Locale) -> &'static str {
+pub(crate) const fn no_ssh_servers(locale: Locale) -> &'static str {
     pick(
         locale,
         "No saved SSH servers yet. Click Add Server to store one.",
@@ -365,7 +368,7 @@ pub const fn no_ssh_servers(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn auth_badge_private_key(locale: Locale) -> &'static str {
+pub(crate) const fn auth_badge_private_key(locale: Locale) -> &'static str {
     pick(
         locale,
         "Private Key",
@@ -375,7 +378,7 @@ pub const fn auth_badge_private_key(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn auth_badge_password(locale: Locale) -> &'static str {
+pub(crate) const fn auth_badge_password(locale: Locale) -> &'static str {
     pick(
         locale,
         "Password",
@@ -385,7 +388,7 @@ pub const fn auth_badge_password(locale: Locale) -> &'static str {
     )
 }
 
-pub fn ssh_default_path_display(path: &str, locale: Locale) -> String {
+pub(crate) fn ssh_default_path_display(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Default path: {path}"),
         Locale::Zh => format!("\u{9ed8}\u{8ba4}\u{8def}\u{5f84}\u{ff1a}{path}"),
@@ -396,7 +399,7 @@ pub fn ssh_default_path_display(path: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_cached_space(
+pub(crate) fn ssh_cached_space(
     available: &str,
     total: &str,
     age: &str,
@@ -418,7 +421,7 @@ pub fn ssh_cached_space(
     }
 }
 
-pub const fn ssh_never_scanned(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_never_scanned(locale: Locale) -> &'static str {
     pick(
         locale,
         "Not scanned yet",
@@ -428,7 +431,7 @@ pub const fn ssh_never_scanned(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_add_title(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_add_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Add SSH Server",
@@ -438,7 +441,7 @@ pub const fn ssh_form_add_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_edit_title(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_edit_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Edit SSH Server",
@@ -448,7 +451,7 @@ pub const fn ssh_form_edit_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_alias(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_alias(locale: Locale) -> &'static str {
     pick(
         locale,
         "Display Alias:",
@@ -458,7 +461,7 @@ pub const fn ssh_form_alias(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_host(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_host(locale: Locale) -> &'static str {
     pick(
         locale,
         "Host / IP:",
@@ -468,7 +471,7 @@ pub const fn ssh_form_host(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_port(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_port(locale: Locale) -> &'static str {
     pick(
         locale,
         "Port:",
@@ -478,7 +481,7 @@ pub const fn ssh_form_port(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_username(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_username(locale: Locale) -> &'static str {
     pick(
         locale,
         "Username:",
@@ -488,7 +491,7 @@ pub const fn ssh_form_username(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_default_path(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_default_path(locale: Locale) -> &'static str {
     pick(
         locale,
         "Default Remote Path (optional):",
@@ -498,7 +501,7 @@ pub const fn ssh_form_default_path(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_auth_mode(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_auth_mode(locale: Locale) -> &'static str {
     pick(
         locale,
         "Authentication Mode:",
@@ -508,7 +511,7 @@ pub const fn ssh_form_auth_mode(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_password(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_password(locale: Locale) -> &'static str {
     pick(
         locale,
         "Password:",
@@ -518,7 +521,7 @@ pub const fn ssh_form_password(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_private_key(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_private_key(locale: Locale) -> &'static str {
     pick(
         locale,
         "Private Key (file path or PEM):",
@@ -528,7 +531,7 @@ pub const fn ssh_form_private_key(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_passphrase(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_passphrase(locale: Locale) -> &'static str {
     pick(
         locale,
         "Key Passphrase (optional):",
@@ -538,7 +541,7 @@ pub const fn ssh_form_passphrase(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_form_save(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_form_save(locale: Locale) -> &'static str {
     pick(
         locale,
         "Save Server",
@@ -548,11 +551,11 @@ pub const fn ssh_form_save(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_ssh_alias(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_alias(locale: Locale) -> &'static str {
     pick(locale, "prod-web", "prod-web", "prod-web", "prod-web")
 }
 
-pub const fn placeholder_ssh_host_addr(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_host_addr(locale: Locale) -> &'static str {
     pick(
         locale,
         "10.0.0.12 or host.example.com",
@@ -562,15 +565,17 @@ pub const fn placeholder_ssh_host_addr(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_ssh_username(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_username(locale: Locale) -> &'static str {
     pick(locale, "ubuntu", "ubuntu", "ubuntu", "ubuntu")
 }
 
-pub const fn placeholder_ssh_default_path(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_default_path(
+    locale: Locale,
+) -> &'static str {
     pick(locale, "~", "~", "~", "~")
 }
 
-pub const fn placeholder_ssh_password(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_password(locale: Locale) -> &'static str {
     pick(
         locale,
         "SSH password",
@@ -580,7 +585,9 @@ pub const fn placeholder_ssh_password(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_ssh_private_key(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_private_key(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "/path/to/id_ed25519 or -----BEGIN OPENSSH PRIVATE KEY-----",
@@ -590,7 +597,7 @@ pub const fn placeholder_ssh_private_key(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_ssh_passphrase(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_passphrase(locale: Locale) -> &'static str {
     pick(
         locale,
         "Optional passphrase",
@@ -600,7 +607,9 @@ pub const fn placeholder_ssh_passphrase(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_ssh_secret_keep(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_ssh_secret_keep(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Leave empty to keep saved credential",
@@ -612,7 +621,7 @@ pub const fn placeholder_ssh_secret_keep(locale: Locale) -> &'static str {
 
 // ── remote connect confirmation modal ───────────────────────────────────
 
-pub const fn remote_connect_title(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Approve Remote SSH Connection?",
@@ -622,7 +631,7 @@ pub const fn remote_connect_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn remote_connect_desc(tool_name: &str, locale: Locale) -> String {
+pub(crate) fn remote_connect_desc(tool_name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!(
             "An MCP tool ({tool_name}) requested access to open an SSH \
@@ -640,7 +649,9 @@ pub fn remote_connect_desc(tool_name: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn remote_connect_target_label(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_target_label(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Target:",
@@ -650,7 +661,9 @@ pub const fn remote_connect_target_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_connect_endpoint_label(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_endpoint_label(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Endpoint:",
@@ -660,7 +673,7 @@ pub const fn remote_connect_endpoint_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_connect_auth_label(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_auth_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Auth Mode:",
@@ -670,7 +683,7 @@ pub const fn remote_connect_auth_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_connect_tool_label(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_tool_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Requested by Tool:",
@@ -680,7 +693,7 @@ pub const fn remote_connect_tool_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_connect_approve(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_approve(locale: Locale) -> &'static str {
     pick(
         locale,
         "Allow Connection",
@@ -690,7 +703,7 @@ pub const fn remote_connect_approve(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_connect_deny(locale: Locale) -> &'static str {
+pub(crate) const fn remote_connect_deny(locale: Locale) -> &'static str {
     pick(
         locale,
         "Deny",
@@ -702,7 +715,7 @@ pub const fn remote_connect_deny(locale: Locale) -> &'static str {
 
 // ── generated remote cleanup script dialog & pending card banner ─────────
 
-pub const fn script_generated_title(locale: Locale) -> &'static str {
+pub(crate) const fn script_generated_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cleanup Script Generated",
@@ -712,7 +725,7 @@ pub const fn script_generated_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn script_generated_desc(
+pub(crate) fn script_generated_desc(
     alias: &str,
     count: usize,
     bytes: &str,
@@ -736,7 +749,7 @@ pub fn script_generated_desc(
     }
 }
 
-pub const fn script_run_in_terminal(locale: Locale) -> &'static str {
+pub(crate) const fn script_run_in_terminal(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run in Terminal Now",
@@ -746,7 +759,7 @@ pub const fn script_run_in_terminal(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn script_reveal_file(locale: Locale) -> &'static str {
+pub(crate) const fn script_reveal_file(locale: Locale) -> &'static str {
     pick(
         locale,
         "View Script File",
@@ -756,7 +769,7 @@ pub const fn script_reveal_file(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn script_run_later(locale: Locale) -> &'static str {
+pub(crate) const fn script_run_later(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run Later",
@@ -766,7 +779,7 @@ pub const fn script_run_later(locale: Locale) -> &'static str {
     )
 }
 
-pub fn ssh_pending_script_banner(
+pub(crate) fn ssh_pending_script_banner(
     count: u64,
     bytes: &str,
     locale: Locale,
@@ -787,7 +800,7 @@ pub fn ssh_pending_script_banner(
     }
 }
 
-pub const fn ssh_pending_run(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_pending_run(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run",
@@ -797,7 +810,7 @@ pub const fn ssh_pending_run(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_pending_view(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_pending_view(locale: Locale) -> &'static str {
     pick(
         locale,
         "View",
@@ -807,7 +820,7 @@ pub const fn ssh_pending_view(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_pending_discard(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_pending_discard(locale: Locale) -> &'static str {
     pick(
         locale,
         "Discard",

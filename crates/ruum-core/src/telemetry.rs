@@ -733,9 +733,8 @@ fn redact_windows_user_paths(input: &str) -> String {
     let mut i = 0_usize;
 
     while i < input.len() {
-        if i + 9 <= bytes.len()
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
+        if let Some(head) = bytes.get(i..i + 9)
+            && matches!(head, [drive, b':', ..] if drive.is_ascii_alphabetic())
         {
             let rest_after_colon = &input[i + 2..];
             let sep1_len = count_win_sep_bytes(rest_after_colon);
@@ -780,7 +779,9 @@ fn redact_unix_user_paths(input: &str) -> String {
     let mut i = 0_usize;
 
     while i < input.len() {
-        let prev_is_colon = i > 0 && input.as_bytes()[i - 1] == b':';
+        let prev_is_colon =
+            i.checked_sub(1).and_then(|p| input.as_bytes().get(p))
+                == Some(&b':');
         if !prev_is_colon {
             let matched_prefix = if input[i..].starts_with("/Users/") {
                 Some("/Users/")
@@ -1367,136 +1368,14 @@ mod tests {
     }
 
     #[test]
-    fn redaction_handles_double_escaped_win_paths_threads_headers_cookies_user_and_fail_closed_url()
-     {
-        // Double-escaped JSON Windows path (`C:\\\\Users\\\\纾宜\\\\Temp`).
+    fn redact_pii_text_sanitizes_paths_secrets_and_url_credentials() {
         let double_escaped = r"C:\\\\Users\\\\纾宜\\\\AppData\\\\Local\\\\Temp";
         let redacted_double = redact_pii_text(double_escaped);
         assert_eq!(
             redacted_double,
             r"C:\\\\Users\\\\<REDACTED>\\\\AppData\\\\Local\\\\Temp"
         );
-        assert_eq!(
-            redact_pii_text(&redacted_double),
-            redacted_double,
-            "double-escaped Windows path redaction must be idempotent"
-        );
-
-        let make_frame = || Frame {
-            filename: Some(r"C:\\\\Users\\\\纾宜\\\\src\\main.rs".to_owned()),
-            abs_path: Some("/Users/alice/src/main.rs".to_owned()),
-            ..Default::default()
-        };
-        let exc = Exception {
-            ty: "Error".to_owned(),
-            value: Some("boom".to_owned()),
-            raw_stacktrace: Some(Stacktrace {
-                frames: vec![make_frame()],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let thread = Thread {
-            name: Some(r"worker-C:\Users\纾宜\job".to_owned()),
-            stacktrace: Some(Stacktrace {
-                frames: vec![make_frame()],
-                ..Default::default()
-            }),
-            raw_stacktrace: Some(Stacktrace {
-                frames: vec![make_frame()],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let mut headers = BTreeMap::new();
-        headers.insert(
-            "Authorization".to_owned(),
-            "Basic dXNlcjpwYXNz".to_owned(),
-        );
-        headers.insert(
-            "X-Api-Key".to_owned(),
-            "raw-non-sk-secret-value".to_owned(),
-        );
-        headers
-            .insert("Proxy-Authorization".to_owned(), "Basic abc".to_owned());
-        headers.insert("Cookie".to_owned(), "sid=supersecret".to_owned());
-        headers.insert("Set-Cookie".to_owned(), "sid=othersecret".to_owned());
-        headers
-            .insert("Content-Type".to_owned(), "application/json".to_owned());
-
-        let req = Request {
-            // Host contains `sk-...` so redaction produces `<REDACTED>` in host,
-            // which fails URL re-parse and must fail-closed to `None`.
-            url: Some(
-                "https://sk-test1234567890abcdef.proxy.example.com/v1"
-                    .parse()
-                    .unwrap(),
-            ),
-            cookies: Some("session_id=topsecret".to_owned()),
-            headers,
-            ..Default::default()
-        };
-
-        let ev = Event {
-            message: Some("request failed".to_owned()),
-            user: Some(User {
-                username: Some("纾宜".to_owned()),
-                email: Some("alice@example.com".to_owned()),
-                ..Default::default()
-            }),
-            exception: Values::from(vec![exc]),
-            threads: Values::from(vec![thread]),
-            request: Some(req),
-            ..Default::default()
-        };
-
-        let out = before_send_filter_and_redact(ev)
-            .expect("actionable event must be kept");
-        assert!(out.user.is_none(), "event.user must be cleared");
-        let out_req = out.request.as_ref().expect("request kept");
-        assert!(out_req.cookies.is_none(), "req.cookies must be cleared");
-        assert!(
-            out_req.url.is_none(),
-            "unparseable redacted URL must fail-closed to None"
-        );
-        for sensitive_hdr in [
-            "Authorization",
-            "X-Api-Key",
-            "Proxy-Authorization",
-            "Cookie",
-            "Set-Cookie",
-        ] {
-            assert_eq!(
-                out_req.headers.get(sensitive_hdr).map(String::as_str),
-                Some("<REDACTED>"),
-                "sensitive header {sensitive_hdr} must be unconditionally redacted"
-            );
-        }
-        assert_eq!(
-            out_req.headers.get("Content-Type").map(String::as_str),
-            Some("application/json")
-        );
-
-        let serialized = serde_json::to_string(&out).unwrap();
-        for forbidden in [
-            "纾宜",
-            "alice",
-            "dXNlcjpwYXNz",
-            "raw-non-sk-secret-value",
-            "supersecret",
-            "othersecret",
-            "topsecret",
-            "sk-test1234567890abcdef",
-        ] {
-            assert!(
-                !serialized.contains(forbidden),
-                "sensitive value `{forbidden}` leaked in event: {serialized}"
-            );
-        }
-    }
-
-    #[test]
-    fn redact_pii_text_sanitizes_paths_secrets_and_url_credentials() {
+        assert_eq!(redact_pii_text(&redacted_double), redacted_double);
         assert_eq!(
             redact_pii_text(r"C:\Users\纾宜\AppData\Local\Temp\node_modules"),
             r"C:\Users\<REDACTED>\AppData\Local\Temp\node_modules"
@@ -1601,12 +1480,58 @@ mod tests {
             ..Default::default()
         };
 
+        let make_frame = || Frame {
+            filename: Some(r"C:\\\\Users\\\\纾宜\\\\src\\main.rs".to_owned()),
+            abs_path: Some("/Users/alice/src/main.rs".to_owned()),
+            ..Default::default()
+        };
         let exc = Exception {
             ty: "ParseError".to_owned(),
             value: Some(
                 r"failed at C:\Users\纾宜\Temp with sk-proj-secret12345678"
                     .to_owned(),
             ),
+            raw_stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let thread = Thread {
+            name: Some(r"worker-C:\Users\纾宜\job".to_owned()),
+            stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            raw_stacktrace: Some(Stacktrace {
+                frames: vec![make_frame()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut headers = BTreeMap::new();
+        headers.insert(
+            "Authorization".to_owned(),
+            "Basic dXNlcjpwYXNz".to_owned(),
+        );
+        headers.insert(
+            "X-Api-Key".to_owned(),
+            "raw-non-sk-secret-value".to_owned(),
+        );
+        headers
+            .insert("Proxy-Authorization".to_owned(), "Basic abc".to_owned());
+        headers.insert("Cookie".to_owned(), "sid=supersecret".to_owned());
+        headers.insert("Set-Cookie".to_owned(), "sid=othersecret".to_owned());
+        headers
+            .insert("Content-Type".to_owned(), "application/json".to_owned());
+        let req = Request {
+            url: Some(
+                "https://sk-test1234567890abcdef.proxy.example.com/v1"
+                    .parse()
+                    .unwrap(),
+            ),
+            cookies: Some("session_id=topsecret".to_owned()),
+            headers,
             ..Default::default()
         };
 
@@ -1615,45 +1540,64 @@ mod tests {
                 r"parse failed for C:\Users\纾宜\Temp Bearer secret_tok_999"
                     .to_owned(),
             ),
+            user: Some(User {
+                username: Some("纾宜".to_owned()),
+                email: Some("alice@example.com".to_owned()),
+                ..Default::default()
+            }),
             tags,
             extra,
             contexts,
             breadcrumbs: Values::from(vec![crumb]),
             exception: Values::from(vec![exc]),
+            threads: Values::from(vec![thread]),
+            request: Some(req),
             ..Default::default()
         };
 
         let out = before_send_filter_and_redact(ev)
             .expect("actionable event must be kept");
+        assert!(out.user.is_none(), "event.user must be cleared");
+        let out_req = out.request.as_ref().expect("request kept");
+        assert!(out_req.cookies.is_none(), "req.cookies must be cleared");
+        assert!(out_req.url.is_none(), "unparseable URL must fail closed");
+        for sensitive_hdr in [
+            "Authorization",
+            "X-Api-Key",
+            "Proxy-Authorization",
+            "Cookie",
+            "Set-Cookie",
+        ] {
+            assert_eq!(
+                out_req.headers.get(sensitive_hdr).map(String::as_str),
+                Some("<REDACTED>"),
+                "sensitive header {sensitive_hdr} must be redacted"
+            );
+        }
+        assert_eq!(
+            out_req.headers.get("Content-Type").map(String::as_str),
+            Some("application/json")
+        );
         let serialized = serde_json::to_string(&out).unwrap();
-        assert!(
-            !serialized.contains("纾宜"),
-            "CJK username leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("alice"),
-            "macOS username leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("sk-test1234567890abcdef"),
-            "sk key leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("sk-proj-secret12345678"),
-            "sk-proj key leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("secret_tok_999"),
-            "Bearer token leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("u:p@"),
-            "URL creds leaked: {serialized}"
-        );
-        assert!(
-            !serialized.contains("mysecret"),
-            "api_key query leaked: {serialized}"
-        );
+        for forbidden in [
+            "纾宜",
+            "alice",
+            "sk-test1234567890abcdef",
+            "sk-proj-secret12345678",
+            "secret_tok_999",
+            "u:p@",
+            "mysecret",
+            "dXNlcjpwYXNz",
+            "raw-non-sk-secret-value",
+            "supersecret",
+            "othersecret",
+            "topsecret",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "sensitive value `{forbidden}` leaked in event: {serialized}"
+            );
+        }
         assert!(serialized.contains("<REDACTED>"));
     }
 }

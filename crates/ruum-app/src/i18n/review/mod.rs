@@ -4,14 +4,14 @@
 mod blocked;
 mod running;
 
-pub use blocked::*;
-pub use running::*;
+pub(crate) use blocked::*;
+pub(crate) use running::*;
 
 use super::{Locale, pick};
 
 // ── delete confirmation dialog ──────────────────────────────────────────
 
-pub fn delete_title_single(name: &str, locale: Locale) -> String {
+pub(crate) fn delete_title_single(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Delete \u{201c}{name}\u{201d} permanently?"),
         Locale::Zh => format!(
@@ -26,7 +26,7 @@ pub fn delete_title_single(name: &str, locale: Locale) -> String {
     }
 }
 
-pub fn delete_title_many(count: usize, locale: Locale) -> String {
+pub(crate) fn delete_title_many(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Delete {count} items permanently?"),
         Locale::Zh => format!(
@@ -41,7 +41,7 @@ pub fn delete_title_many(count: usize, locale: Locale) -> String {
     }
 }
 
-pub fn delete_body(bytes: &str, locale: Locale) -> String {
+pub(crate) fn delete_body(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!(
             "This frees {bytes}. Deleted files can\u{2019}t be recovered; \
@@ -62,7 +62,7 @@ pub fn delete_body(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn cancel(locale: Locale) -> &'static str {
+pub(crate) const fn cancel(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cancel",
@@ -72,7 +72,7 @@ pub const fn cancel(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn delete_confirm(locale: Locale) -> &'static str {
+pub(crate) const fn delete_confirm(locale: Locale) -> &'static str {
     pick(
         locale,
         "Delete",
@@ -82,7 +82,7 @@ pub const fn delete_confirm(locale: Locale) -> &'static str {
     )
 }
 
-pub fn native_confirm_title(count: usize, locale: Locale) -> String {
+pub(crate) fn native_confirm_title(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => {
             if count == 1 {
@@ -115,7 +115,7 @@ pub fn native_confirm_title(count: usize, locale: Locale) -> String {
     }
 }
 
-pub fn native_confirm_body(
+pub(crate) fn native_confirm_body(
     bytes: &str,
     native_count: usize,
     has_other_trash: bool,
@@ -154,11 +154,11 @@ pub fn native_confirm_body(
     }
 }
 
-pub const fn native_confirm_action(locale: Locale) -> &'static str {
+pub(crate) const fn native_confirm_action(locale: Locale) -> &'static str {
     pick(locale, "Clean now", "立即清理", "今すぐ実行", "지금 정리")
 }
 
-pub const fn native_tool_summary_note(
+pub(crate) const fn native_tool_summary_note(
     has_prune: bool,
     locale: Locale,
 ) -> &'static str {
@@ -183,7 +183,7 @@ pub const fn native_tool_summary_note(
 
 // ── review screen ───────────────────────────────────────────────────────
 
-pub const fn review_title(locale: Locale) -> &'static str {
+pub(crate) const fn review_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Review",
@@ -193,7 +193,11 @@ pub const fn review_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn review_subtitle(count: usize, bytes: &str, locale: Locale) -> String {
+pub(crate) fn review_subtitle(
+    count: usize,
+    bytes: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("{count} marked \u{00b7} {bytes} to free"),
         Locale::Zh => format!(
@@ -208,7 +212,7 @@ pub fn review_subtitle(count: usize, bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn review_empty(locale: Locale) -> &'static str {
+pub(crate) const fn review_empty(locale: Locale) -> &'static str {
     pick(
         locale,
         "Nothing is marked. Go back and mark what should go.",
@@ -218,7 +222,7 @@ pub const fn review_empty(locale: Locale) -> &'static str {
     )
 }
 
-pub fn review_list_truncated(extra: usize, locale: Locale) -> String {
+pub(crate) fn review_list_truncated(extra: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!(
             "{extra} more are marked and will be removed too. Unmark them in \
@@ -239,7 +243,7 @@ pub fn review_list_truncated(extra: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn inside_marked_dir(locale: Locale) -> &'static str {
+pub(crate) const fn inside_marked_dir(locale: Locale) -> &'static str {
     pick(
         locale,
         "Inside a marked directory",
@@ -249,7 +253,7 @@ pub const fn inside_marked_dir(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn unmark(locale: Locale) -> &'static str {
+pub(crate) const fn unmark(locale: Locale) -> &'static str {
     pick(
         locale,
         "Unmark",
@@ -259,7 +263,7 @@ pub const fn unmark(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn not_counted_label(locale: Locale) -> &'static str {
+pub(crate) const fn not_counted_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Not counted here",
@@ -269,7 +273,7 @@ pub const fn not_counted_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mode_trash(locale: Locale) -> &'static str {
+pub(crate) const fn mode_trash(locale: Locale) -> &'static str {
     pick(
         locale,
         "Move to trash",
@@ -279,7 +283,7 @@ pub const fn mode_trash(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mode_permanent(locale: Locale) -> &'static str {
+pub(crate) const fn mode_permanent(locale: Locale) -> &'static str {
     pick(
         locale,
         "Delete permanently",
@@ -289,7 +293,7 @@ pub const fn mode_permanent(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn explanation_remote(locale: Locale) -> &'static str {
+pub(crate) const fn explanation_remote(locale: Locale) -> &'static str {
     pick(
         locale,
         "Read-only SSH session. Export the selection; nothing is deleted \
@@ -303,7 +307,7 @@ pub const fn explanation_remote(locale: Locale) -> &'static str {
     )
 }
 
-pub fn explanation_trash(backend_label: &str, locale: Locale) -> String {
+pub(crate) fn explanation_trash(backend_label: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!(
             "Recoverable from the trash until it is emptied. Uses \
@@ -321,7 +325,7 @@ pub fn explanation_trash(backend_label: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn explanation_permanent(locale: Locale) -> &'static str {
+pub(crate) const fn explanation_permanent(locale: Locale) -> &'static str {
     pick(
         locale,
         "Deleted at once, like rm -rf. Nothing is recoverable.",
@@ -331,7 +335,7 @@ pub const fn explanation_permanent(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn section_what_happens(locale: Locale) -> &'static str {
+pub(crate) const fn section_what_happens(locale: Locale) -> &'static str {
     pick(
         locale,
         "What happens",
@@ -341,7 +345,7 @@ pub const fn section_what_happens(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn section_totals(locale: Locale) -> &'static str {
+pub(crate) const fn section_totals(locale: Locale) -> &'static str {
     pick(
         locale,
         "Totals",
@@ -351,7 +355,7 @@ pub const fn section_totals(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_marked(locale: Locale) -> &'static str {
+pub(crate) const fn row_marked(locale: Locale) -> &'static str {
     pick(
         locale,
         "Marked",
@@ -361,7 +365,7 @@ pub const fn row_marked(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_acted_on(locale: Locale) -> &'static str {
+pub(crate) const fn row_acted_on(locale: Locale) -> &'static str {
     pick(
         locale,
         "Acted on",
@@ -371,7 +375,7 @@ pub const fn row_acted_on(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_nested(locale: Locale) -> &'static str {
+pub(crate) const fn row_nested(locale: Locale) -> &'static str {
     pick(
         locale,
         "Nested, go with a parent",
@@ -381,7 +385,7 @@ pub const fn row_nested(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_kept_back(locale: Locale) -> &'static str {
+pub(crate) const fn row_kept_back(locale: Locale) -> &'static str {
     pick(
         locale,
         "Kept back",
@@ -391,7 +395,7 @@ pub const fn row_kept_back(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_space_freed(locale: Locale) -> &'static str {
+pub(crate) const fn row_space_freed(locale: Locale) -> &'static str {
     pick(
         locale,
         "Space freed",
@@ -401,7 +405,7 @@ pub const fn row_space_freed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn section_volume(locale: Locale) -> &'static str {
+pub(crate) const fn section_volume(locale: Locale) -> &'static str {
     pick(
         locale,
         "Volume",
@@ -411,7 +415,7 @@ pub const fn section_volume(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn section_kept_back(locale: Locale) -> &'static str {
+pub(crate) const fn section_kept_back(locale: Locale) -> &'static str {
     pick(
         locale,
         "Kept back",
@@ -421,7 +425,7 @@ pub const fn section_kept_back(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_cleanup_section(locale: Locale) -> &'static str {
+pub(crate) const fn docker_cleanup_section(locale: Locale) -> &'static str {
     pick(
         locale,
         "Docker Cleanup",
@@ -431,7 +435,7 @@ pub const fn docker_cleanup_section(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_group_build_cache(locale: Locale) -> &'static str {
+pub(crate) const fn docker_group_build_cache(locale: Locale) -> &'static str {
     pick(
         locale,
         "Build Cache",
@@ -441,7 +445,7 @@ pub const fn docker_group_build_cache(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_group_unused_images(locale: Locale) -> &'static str {
+pub(crate) const fn docker_group_unused_images(locale: Locale) -> &'static str {
     pick(
         locale,
         "Unused Images",
@@ -451,7 +455,9 @@ pub const fn docker_group_unused_images(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_group_stopped_containers(locale: Locale) -> &'static str {
+pub(crate) const fn docker_group_stopped_containers(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Stopped Containers",
@@ -461,7 +467,7 @@ pub const fn docker_group_stopped_containers(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_build_cache_label(locale: Locale) -> &'static str {
+pub(crate) const fn docker_build_cache_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Docker Build Cache",
@@ -471,7 +477,7 @@ pub const fn docker_build_cache_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_ai_recommended(locale: Locale) -> &'static str {
+pub(crate) const fn docker_ai_recommended(locale: Locale) -> &'static str {
     pick(
         locale,
         "Recommended by AI",
@@ -481,7 +487,10 @@ pub const fn docker_ai_recommended(locale: Locale) -> &'static str {
     )
 }
 
-pub fn docker_permission_denied_hint(socket: &str, locale: Locale) -> String {
+pub(crate) fn docker_permission_denied_hint(
+    socket: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!(
             "Docker read-only: permission denied on {socket} (cleanup skipped)."
@@ -498,7 +507,7 @@ pub fn docker_permission_denied_hint(socket: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn docker_select_all(locale: Locale) -> &'static str {
+pub(crate) const fn docker_select_all(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select All",
@@ -508,7 +517,7 @@ pub const fn docker_select_all(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_select_none(locale: Locale) -> &'static str {
+pub(crate) const fn docker_select_none(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select None",
@@ -518,7 +527,7 @@ pub const fn docker_select_none(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn row_docker_items(locale: Locale) -> &'static str {
+pub(crate) const fn row_docker_items(locale: Locale) -> &'static str {
     pick(
         locale,
         "Docker items",
@@ -528,7 +537,10 @@ pub const fn row_docker_items(locale: Locale) -> &'static str {
     )
 }
 
-pub fn generate_remote_script_button(count: usize, locale: Locale) -> String {
+pub(crate) fn generate_remote_script_button(
+    count: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Generate Cleanup Script ({count})"),
         Locale::Zh => {

@@ -309,7 +309,9 @@ pub fn classify(root: &mut Node) {
         let siblings = &root.children;
         let has_sibling =
             |wanted: &str| siblings.iter().any(|name| &*name.name == wanted);
-        let child = &siblings[index];
+        let Some(child) = siblings.get(index) else {
+            continue;
+        };
         // A top-level directory with an unknown name takes the kind of its
         // largest recognisable child: `~/world` is mostly `.git`.
         let category = category_of_name(&child.name)
@@ -323,13 +325,9 @@ pub fn classify(root: &mut Node) {
         let reclaim = (category != Category::Container && child.is_dir())
             .then(|| reclaim_of(&child.name, Category::Other, has_sibling))
             .flatten();
-        classify_below(
-            &mut root.children[index],
-            category,
-            reclaim,
-            Some(&root.name),
-            1,
-        );
+        if let Some(child_mut) = root.children.get_mut(index) {
+            classify_below(child_mut, category, reclaim, Some(&root.name), 1);
+        }
     }
 }
 
@@ -392,13 +390,15 @@ fn classify_below(
                 Some(node_name),
                 parent_name,
             );
-            classify_below(
-                &mut children[index],
-                category,
-                reclaim,
-                Some(node_name),
-                depth + 1,
-            );
+            if let Some(child_mut) = children.get_mut(index) {
+                classify_below(
+                    child_mut,
+                    category,
+                    reclaim,
+                    Some(node_name),
+                    depth + 1,
+                );
+            }
         }
     }
 }
@@ -467,7 +467,9 @@ fn kind_of(
     parent_name: Option<&str>,
     grandparent_name: Option<&str>,
 ) -> (Category, Option<Reclaim>) {
-    let child = &siblings[index];
+    let Some(child) = siblings.get(index) else {
+        return (category, reclaim);
+    };
     if !child.is_dir() {
         return (category, reclaim);
     }
@@ -679,32 +681,30 @@ mod tests {
     fn a_steam_library_on_another_drive_is_media_not_its_temp_folder() {
         let mut root = dir(
             "data",
-            vec![dir(
-                "SteamLibrary",
-                vec![dir(
-                    "steamapps",
-                    vec![
-                        dir("temp", vec![file("partial", 1)]),
-                        dir("common", vec![file("game.pak", 1_000)]),
-                    ],
-                )],
-            )],
+            vec![
+                dir(
+                    "SteamLibrary",
+                    vec![dir(
+                        "steamapps",
+                        vec![
+                            dir("temp", vec![file("partial", 1)]),
+                            dir("common", vec![file("game.pak", 1_000)]),
+                        ],
+                    )],
+                ),
+                dir("Emulation", vec![file("rom.iso", 500)]),
+            ],
         );
         aggregate(&mut root, Metric::Bytes);
         classify(&mut root);
-        let library = &root.children[0];
+        let library = root.child_named("SteamLibrary").expect("steam");
         assert_eq!(library.category, Category::Media);
         let common = library.children[0].child_named("common").expect("common");
         assert_eq!(common.category, Category::Media);
         assert_eq!(common.reclaim, None, "installed games are not hatched");
-    }
-
-    #[test]
-    fn steam_libraries_and_emulation_are_media_not_disposable_caches() {
-        for name in ["SteamLibrary", "steamapps", "Emulation"] {
-            assert_eq!(category_of_name(name), Some(Category::Media));
-            assert_eq!(reclaim_of(name, Category::Other, |_| false), None);
-        }
+        let emulation = root.child_named("Emulation").expect("emulation");
+        assert_eq!(emulation.category, Category::Media);
+        assert_eq!(emulation.reclaim, None);
     }
 
     #[test]
@@ -726,14 +726,8 @@ mod tests {
             Category::AgentScratch,
             "files inherit too"
         );
-    }
-
-    #[test]
-    fn an_unknown_top_level_directory_takes_its_largest_known_child() {
-        let home = home();
         assert_eq!(named(&home, &["world"]).category, Category::Git);
         assert_eq!(named(&home, &["mystery"]).category, Category::Other);
-        // A bare repository is git by its shape, whatever it is called.
         assert_eq!(named(&home, &["monorepo"]).category, Category::Git);
         assert_eq!(named(&home, &["monorepo", "git"]).category, Category::Git);
     }
@@ -754,23 +748,11 @@ mod tests {
             Some(Reclaim::SyncHistory)
         );
         assert_eq!(named(&home, &["src"]).reclaim, None);
-    }
-
-    #[test]
-    fn target_is_build_output_only_beside_a_cargo_manifest() {
-        let home = home();
         assert_eq!(
             named(&home, &["rust-thing", "target"]).reclaim,
             Some(Reclaim::BuildOutput)
         );
         assert_eq!(named(&home, &["js-thing", "target"]).reclaim, None);
-    }
-
-    #[test]
-    fn sandbox_layers_and_snapshots_are_reclaimable_only_in_sandbox_state() {
-        let home = home();
-        // .microsandbox/cache is already a regenerable cache, so its layers
-        // inherit that; the snapshots are judged on their own.
         assert!(
             named(&home, &[".microsandbox", "cache", "layers"])
                 .reclaim

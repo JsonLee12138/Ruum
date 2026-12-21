@@ -20,7 +20,7 @@ const MODIFIER_OPEN: &str = if cfg!(target_os = "macos") {
     "ctrl-o"
 };
 
-pub const fn help_title(locale: Locale) -> &'static str {
+pub(crate) const fn help_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Keyboard and mouse",
@@ -30,7 +30,7 @@ pub const fn help_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn help_footer(root: &str, metric: &str, locale: Locale) -> String {
+pub(crate) fn help_footer(root: &str, metric: &str, locale: Locale) -> String {
     match locale {
         Locale::En => {
             format!("? or esc closes \u{00b7} {root} \u{00b7} {metric}")
@@ -47,7 +47,9 @@ pub fn help_footer(root: &str, metric: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn help_rows(locale: Locale) -> [(&'static str, &'static str); 28] {
+pub(crate) const fn help_rows(
+    locale: Locale,
+) -> [(&'static str, &'static str); 28] {
     let reveal_label = if cfg!(target_os = "macos") {
         pick(
             locale,

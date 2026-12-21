@@ -1,9 +1,9 @@
 //! Localized copy for the Explore screen, toolbar, scanning panel, find bar,
 //! tooltips, and help overlay.
 
-pub mod help;
-pub mod panel;
-pub mod scanning;
+pub(crate) mod help;
+pub(crate) mod panel;
+pub(crate) mod scanning;
 
 use ruum_core::size::human_count;
 
@@ -11,7 +11,7 @@ use super::{Locale, dir_count, entry_count, file_count, pick};
 
 // ── idle & top bar ──────────────────────────────────────────────────────
 
-pub const fn idle_title(locale: Locale) -> &'static str {
+pub(crate) const fn idle_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose a source. Then choose a root.",
@@ -21,7 +21,7 @@ pub const fn idle_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn idle_subtitle(locale: Locale) -> &'static str {
+pub(crate) const fn idle_subtitle(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local or SSH \u{00b7} one mount at a time \u{00b7} no background scan",
@@ -33,7 +33,7 @@ pub const fn idle_subtitle(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn choose_source_button(locale: Locale) -> &'static str {
+pub(crate) const fn choose_source_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose source\u{2026}",
@@ -43,7 +43,7 @@ pub const fn choose_source_button(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn logo_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn logo_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose local or SSH source \u{00b7} v",
@@ -53,11 +53,11 @@ pub const fn logo_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn host_tab_local(locale: Locale) -> &'static str {
+pub(crate) const fn host_tab_local(locale: Locale) -> &'static str {
     pick(locale, "Local", "本机", "ローカル", "로컬")
 }
 
-pub const fn close_host_tab_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn close_host_tab_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Close remote host tab",
@@ -67,7 +67,7 @@ pub const fn close_host_tab_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn crumb_widen_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn crumb_widen_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan from here \u{00b7} what is below is reused",
@@ -77,7 +77,7 @@ pub const fn crumb_widen_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn crumb_switch_root_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn crumb_switch_root_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select scan directory or mount point \u{00b7} v",
@@ -87,7 +87,7 @@ pub const fn crumb_switch_root_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn switch_directory_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn switch_directory_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Switch scan directory or mount \u{00b7} v",
@@ -97,7 +97,7 @@ pub const fn switch_directory_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn rescan_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn rescan_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan again from this root \u{00b7} r",
@@ -107,7 +107,7 @@ pub const fn rescan_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn filter_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn filter_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Filter by name \u{00b7} /",
@@ -117,7 +117,7 @@ pub const fn filter_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn toggle_panel_tooltip(
+pub(crate) const fn toggle_panel_tooltip(
     visible: bool,
     locale: Locale,
 ) -> &'static str {
@@ -140,7 +140,7 @@ pub const fn toggle_panel_tooltip(
     }
 }
 
-pub const fn reveal_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn reveal_tooltip(locale: Locale) -> &'static str {
     if cfg!(target_os = "macos") {
         pick(
             locale,
@@ -168,11 +168,11 @@ pub const fn reveal_tooltip(locale: Locale) -> &'static str {
     }
 }
 
-pub const fn find_apply_button(locale: Locale) -> &'static str {
+pub(crate) const fn find_apply_button(locale: Locale) -> &'static str {
     pick(locale, "Apply", "应用", "適用", "적용")
 }
 
-pub const fn find_clear_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn find_clear_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Clear filter \u{00b7} esc",
@@ -182,7 +182,7 @@ pub const fn find_clear_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn reset_zoom_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn reset_zoom_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Reset view zoom \u{00b7} 0",
@@ -192,7 +192,7 @@ pub const fn reset_zoom_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn close_help_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn close_help_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Close \u{00b7} ? or esc",
@@ -202,7 +202,7 @@ pub const fn close_help_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn remote_docker_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn remote_docker_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Inspect and clean remote Docker",
@@ -212,7 +212,7 @@ pub const fn remote_docker_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_analyze_local_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analyze_local_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run local AI cleanup analysis",
@@ -222,7 +222,7 @@ pub const fn ai_analyze_local_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_analyze_remote_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analyze_remote_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run remote AI cleanup analysis",
@@ -232,7 +232,7 @@ pub const fn ai_analyze_remote_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_analyze_running_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analyze_running_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "AI cleanup analysis is running\u{2026}",
@@ -242,7 +242,9 @@ pub const fn ai_analyze_running_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_analyze_disconnected_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analyze_disconnected_tooltip(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "SSH session disconnected \u{2014} reconnect on Remote page",
@@ -252,7 +254,7 @@ pub const fn ai_analyze_disconnected_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_stage_compact_label(
+pub(crate) const fn ai_stage_compact_label(
     stage: ruum_core::AiProgressStage,
     locale: Locale,
 ) -> &'static str {
@@ -296,7 +298,7 @@ pub const fn ai_stage_compact_label(
     }
 }
 
-pub const fn ai_stage_tooltip(
+pub(crate) const fn ai_stage_tooltip(
     stage: Option<ruum_core::AiProgressStage>,
     locale: Locale,
 ) -> &'static str {
@@ -306,7 +308,7 @@ pub const fn ai_stage_tooltip(
     }
 }
 
-pub fn siblings_in(parent_name: &str, locale: Locale) -> String {
+pub(crate) fn siblings_in(parent_name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Siblings in {parent_name}"),
         Locale::Zh => format!("{parent_name} 中的同级项"),
@@ -315,7 +317,7 @@ pub fn siblings_in(parent_name: &str, locale: Locale) -> String {
     }
 }
 
-pub fn more_smaller(count: usize, locale: Locale) -> String {
+pub(crate) fn more_smaller(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("+{count} smaller"),
         Locale::Zh => format!("+{count} 个更小项目"),
@@ -326,19 +328,19 @@ pub fn more_smaller(count: usize, locale: Locale) -> String {
 
 // ── view settings & power menu ──────────────────────────────────────────
 
-pub const fn mode_size(locale: Locale) -> &'static str {
+pub(crate) const fn mode_size(locale: Locale) -> &'static str {
     pick(locale, "Size", "大小", "サイズ", "크기")
 }
 
-pub const fn mode_files(locale: Locale) -> &'static str {
+pub(crate) const fn mode_files(locale: Locale) -> &'static str {
     pick(locale, "Files", "文件数", "ファイル数", "파일 수")
 }
 
-pub const fn mode_age(locale: Locale) -> &'static str {
+pub(crate) const fn mode_age(locale: Locale) -> &'static str {
     pick(locale, "Age", "时间", "更新日時", "날짜")
 }
 
-pub const fn hidden_files(locale: Locale) -> &'static str {
+pub(crate) const fn hidden_files(locale: Locale) -> &'static str {
     pick(
         locale,
         "Hidden files",
@@ -348,7 +350,7 @@ pub const fn hidden_files(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn apparent_size(locale: Locale) -> &'static str {
+pub(crate) const fn apparent_size(locale: Locale) -> &'static str {
     pick(
         locale,
         "Apparent size",
@@ -358,7 +360,7 @@ pub const fn apparent_size(locale: Locale) -> &'static str {
     )
 }
 
-pub fn depth_label(depth: u32, locale: Locale) -> String {
+pub(crate) fn depth_label(depth: u32, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Depth {depth}"),
         Locale::Zh => format!("深度 {depth}"),
@@ -367,7 +369,7 @@ pub fn depth_label(depth: u32, locale: Locale) -> String {
     }
 }
 
-pub const fn depth_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn depth_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Levels drawn at once \u{00b7} [ and ]",
@@ -377,7 +379,7 @@ pub const fn depth_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub fn power_accessibility_label(name: &str, locale: Locale) -> String {
+pub(crate) fn power_accessibility_label(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Power Efficiency: {name}"),
         Locale::Zh => format!("电源效率：{name}"),
@@ -419,7 +421,7 @@ const fn power_tradeoff(is_macos: bool, locale: Locale) -> &'static str {
     }
 }
 
-pub fn power_tooltip(
+pub(crate) fn power_tooltip(
     name: &str,
     workers: &str,
     cpus: usize,
@@ -447,7 +449,7 @@ pub fn power_tooltip(
     }
 }
 
-pub const fn scan_workers_header(locale: Locale) -> &'static str {
+pub(crate) const fn scan_workers_header(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan workers",
@@ -457,7 +459,7 @@ pub const fn scan_workers_header(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cpus_count(cpus: usize, locale: Locale) -> String {
+pub(crate) fn cpus_count(cpus: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{cpus} CPUs"),
         Locale::Zh => format!("{cpus} 核 CPU"),
@@ -466,7 +468,11 @@ pub fn cpus_count(cpus: usize, locale: Locale) -> String {
     }
 }
 
-pub fn same_as_preset(below: &str, cpus: usize, locale: Locale) -> String {
+pub(crate) fn same_as_preset(
+    below: &str,
+    cpus: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Same as {below} with {cpus} CPUs"),
         Locale::Zh => format!("在 {cpus} 核 CPU 上与“{below}”相同"),
@@ -477,13 +483,17 @@ pub fn same_as_preset(below: &str, cpus: usize, locale: Locale) -> String {
 
 // ── scan totals & legend ────────────────────────────────────────────────
 
-pub fn scan_totals_counts(files: u64, dirs: u64, locale: Locale) -> String {
+pub(crate) fn scan_totals_counts(
+    files: u64,
+    dirs: u64,
+    locale: Locale,
+) -> String {
     let f = file_count(files, locale);
     let d = dir_count(dirs, locale);
     format!("\u{00b7} {f} \u{00b7} {d}")
 }
 
-pub fn scan_totals_unreadable(errors: u64, locale: Locale) -> String {
+pub(crate) fn scan_totals_unreadable(errors: u64, locale: Locale) -> String {
     let count = human_count(errors);
     match locale {
         Locale::En => format!("\u{00b7} {count} unreadable"),
@@ -493,13 +503,15 @@ pub fn scan_totals_unreadable(errors: u64, locale: Locale) -> String {
     }
 }
 
-pub const fn legend_reclaimable(locale: Locale) -> &'static str {
+pub(crate) const fn legend_reclaimable(locale: Locale) -> &'static str {
     pick(locale, "Reclaimable", "可清理", "削除可能", "정리 가능")
 }
 
 // ── key bar ─────────────────────────────────────────────────────────────
 
-pub const fn key_hints(locale: Locale) -> [(&'static str, &'static str); 11] {
+pub(crate) const fn key_hints(
+    locale: Locale,
+) -> [(&'static str, &'static str); 11] {
     [
         ("space", pick(locale, "mark", "标记", "マーク", "표시")),
         ("enter", pick(locale, "open", "打开", "開く", "열기")),
@@ -515,11 +527,15 @@ pub const fn key_hints(locale: Locale) -> [(&'static str, &'static str); 11] {
     ]
 }
 
-pub const fn all_keys_hint(locale: Locale) -> &'static str {
+pub(crate) const fn all_keys_hint(locale: Locale) -> &'static str {
     pick(locale, "all keys", "全部快捷键", "全キー", "모든 키")
 }
 
-pub fn scan_status_scanning(files: u64, bytes: &str, locale: Locale) -> String {
+pub(crate) fn scan_status_scanning(
+    files: u64,
+    bytes: &str,
+    locale: Locale,
+) -> String {
     let entries = entry_count(files, locale);
     match locale {
         Locale::En => format!("scanning \u{00b7} {entries} \u{00b7} {bytes}"),
@@ -531,7 +547,7 @@ pub fn scan_status_scanning(files: u64, bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn scan_status_cancelled(files: u64, locale: Locale) -> String {
+pub(crate) fn scan_status_cancelled(files: u64, locale: Locale) -> String {
     let entries = entry_count(files, locale);
     match locale {
         Locale::En => {
@@ -549,7 +565,7 @@ pub fn scan_status_cancelled(files: u64, locale: Locale) -> String {
     }
 }
 
-pub fn scan_status_done(
+pub(crate) fn scan_status_done(
     files: u64,
     elapsed_secs: Option<f32>,
     locale: Locale,

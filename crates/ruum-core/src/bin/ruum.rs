@@ -233,7 +233,7 @@ fn run() -> Result<()> {
     }
 
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if args.is_empty() {
+    let Some((first_os, rest)) = args.split_first() else {
         let env = DesktopLaunchEnv::current();
         if DesktopLaunchFactory::create()
             .launch_if_available(&env)
@@ -244,25 +244,25 @@ fn run() -> Result<()> {
         }
         println!("{HELP_TEXT}");
         return Ok(());
-    }
+    };
 
-    let first = args[0].to_string_lossy();
+    let first = first_os.to_string_lossy();
     match first.as_ref() {
         "help" | "-h" | "--help" => {
             println!("{HELP_TEXT}");
             Ok(())
         }
-        "scan" => cmd_scan(&args[1..]),
-        "space" => cmd_space(&args[1..]),
-        "ssh" => cmd_ssh(&args[1..]),
-        "config" => cmd_config(&args[1..]),
-        "watchdog" => cmd_watchdog(&args[1..]),
-        "analyze" => cmd_analyze(&args[1..]),
-        "run-script" => cmd_run_script(&args[1..]),
-        "mcp" => cmd_mcp(&args[1..]),
-        "update" => cmd_update(&args[1..]),
-        "extract-scanner" => cmd_extract_scanner(&args[1..]),
-        "ssh-askpass" => cmd_ssh_askpass(&args[1..]),
+        "scan" => cmd_scan(rest),
+        "space" => cmd_space(rest),
+        "ssh" => cmd_ssh(rest),
+        "config" => cmd_config(rest),
+        "watchdog" => cmd_watchdog(rest),
+        "analyze" => cmd_analyze(rest),
+        "run-script" => cmd_run_script(rest),
+        "mcp" => cmd_mcp(rest),
+        "update" => cmd_update(rest),
+        "extract-scanner" => cmd_extract_scanner(rest),
+        "ssh-askpass" => cmd_ssh_askpass(rest),
         other if other.starts_with('-') => {
             bail!("unknown option `{other}`; try `ruum --help`")
         }
@@ -576,7 +576,7 @@ fn normalize_ssh_path_opt(raw: Option<&str>) -> String {
 }
 
 fn cmd_ssh(args: &[OsString]) -> Result<()> {
-    let Some(first) = args.first() else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("ssh needs an alias, profile id, or host; try `ruum ssh --help`");
     };
     if first == "-h" || first == "--help" {
@@ -590,7 +590,7 @@ fn cmd_ssh(args: &[OsString]) -> Result<()> {
     let mut check = false;
     let mut options = ScanOptions::default();
 
-    let mut iter = args[1..].iter();
+    let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
@@ -720,7 +720,7 @@ fn cmd_ssh(args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config(args: &[OsString]) -> Result<()> {
-    let Some(first) = args.first() else {
+    let Some((first, rest)) = args.split_first() else {
         println!("{CONFIG_HELP}");
         return Ok(());
     };
@@ -730,12 +730,12 @@ fn cmd_config(args: &[OsString]) -> Result<()> {
             println!("{CONFIG_HELP}");
             Ok(())
         }
-        "app" => cmd_config_app(&args[1..]),
-        "ssh" => cmd_config_ssh(&args[1..]),
-        "watchdog" => cmd_config_watchdog(&args[1..]),
-        "webhook" => cmd_config_webhook(&args[1..]),
-        "ai" => cmd_config_ai(&args[1..]),
-        "update" => cmd_config_update(&args[1..]),
+        "app" => cmd_config_app(rest),
+        "ssh" => cmd_config_ssh(rest),
+        "watchdog" => cmd_config_watchdog(rest),
+        "webhook" => cmd_config_webhook(rest),
+        "ai" => cmd_config_ai(rest),
+        "update" => cmd_config_update(rest),
         other => {
             bail!("unknown config section `{other}`; try `ruum config --help`")
         }
@@ -759,14 +759,14 @@ fn check_json_only(args: &[OsString], context: &str) -> Result<bool> {
 }
 
 fn cmd_config_app(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config app <get|set>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     match action.as_ref() {
         "get" => {
@@ -971,14 +971,14 @@ impl SshSecretInput {
 }
 
 fn cmd_config_ssh(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config ssh <list|add|edit|remove>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     match action.as_ref() {
         "list" => {
@@ -1010,12 +1010,11 @@ fn cmd_config_ssh(args: &[OsString]) -> Result<()> {
         "add" => cmd_config_ssh_add(&db, rest),
         "edit" => cmd_config_ssh_edit(&db, rest),
         "remove" | "rm" | "delete" => {
-            let Some(key_os) = rest.first() else {
+            let Some((key_os, flags)) = rest.split_first() else {
                 bail!("usage: ruum config ssh remove <ALIAS_OR_ID> [--json]");
             };
             let key = os_to_string(key_os, "ALIAS_OR_ID")?;
-            let json_out =
-                check_json_only(&rest[1..], "ruum config ssh remove")?;
+            let json_out = check_json_only(flags, "ruum config ssh remove")?;
             let creds = LazyCredentialStore::open_default()
                 .map_err(anyhow::Error::msg)?;
             let removed =
@@ -1130,7 +1129,7 @@ fn cmd_config_ssh_add(db: &StorageDb, args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config_ssh_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
-    let Some(key_os) = args.first() else {
+    let Some((key_os, rest)) = args.split_first() else {
         bail!("usage: ruum config ssh edit <ALIAS_OR_ID> [OPTIONS]");
     };
     let key = os_to_string(key_os, "ALIAS_OR_ID")?;
@@ -1146,7 +1145,7 @@ fn cmd_config_ssh_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
         passphrase: None,
     };
 
-    let mut iter = args[1..].iter();
+    let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         match arg.to_str() {
             Some("--alias") => profile.alias = next_str(&mut iter, "--alias")?,
@@ -1209,14 +1208,14 @@ fn cmd_config_ssh_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config_watchdog(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config watchdog <get|set>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     let wd = db.watchdog()?;
     match action.as_ref() {
@@ -1357,7 +1356,7 @@ fn cmd_config_webhook_add(db: &StorageDb, args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config_webhook_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
-    let Some(key_os) = args.first() else {
+    let Some((key_os, rest)) = args.split_first() else {
         bail!("usage: ruum config webhook edit <ID_OR_NAME> [OPTIONS]");
     };
     let key = os_to_string(key_os, "ID_OR_NAME")?;
@@ -1366,7 +1365,7 @@ fn cmd_config_webhook_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
         .with_context(|| format!("webhook `{key}` not found"))?;
     let mut json_out = false;
 
-    let mut iter = args[1..].iter();
+    let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         match arg.to_str() {
             Some("--name") => ep.name = next_str(&mut iter, "--name")?,
@@ -1404,14 +1403,14 @@ fn cmd_config_webhook_edit(db: &StorageDb, args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config webhook <list|add|edit|remove|get|set>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     match action.as_ref() {
         "list" => {
@@ -1441,14 +1440,14 @@ fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
         "add" => cmd_config_webhook_add(&db, rest),
         "edit" => cmd_config_webhook_edit(&db, rest),
         "remove" | "rm" | "delete" => {
-            let Some(key_os) = rest.first() else {
+            let Some((key_os, flags)) = rest.split_first() else {
                 bail!(
                     "usage: ruum config webhook remove <ID_OR_NAME> [--json]"
                 );
             };
             let key = os_to_string(key_os, "ID_OR_NAME")?;
             let json_out =
-                check_json_only(&rest[1..], "ruum config webhook remove")?;
+                check_json_only(flags, "ruum config webhook remove")?;
             let ep = db
                 .get_webhook(&key)?
                 .with_context(|| format!("webhook `{key}` not found"))?;
@@ -1593,14 +1592,14 @@ fn ai_config_json(
 }
 
 fn cmd_config_ai(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config ai <get|set>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     match action.as_ref() {
         "get" => {
@@ -1810,14 +1809,14 @@ fn cmd_config_ai(args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_config_update(args: &[OsString]) -> Result<()> {
-    let Some(action) = args.first().map(|a| a.to_string_lossy()) else {
+    let Some((first, rest)) = args.split_first() else {
         bail!("usage: ruum config update <get|set>");
     };
+    let action = first.to_string_lossy();
     if matches!(action.as_ref(), "-h" | "--help" | "help") {
         println!("{CONFIG_HELP}");
         return Ok(());
     }
-    let rest = &args[1..];
     let db = StorageDb::open_default()?;
     match action.as_ref() {
         "get" => {
@@ -1901,9 +1900,11 @@ fn normalized_cli_lang() -> String {
 }
 
 fn cmd_update(args: &[OsString]) -> Result<()> {
-    let rest = match args.first().and_then(|a| a.to_str()) {
-        Some("check") => &args[1..],
-        Some("-h" | "--help" | "help") => {
+    let rest = match args.split_first() {
+        Some((first, tail)) if first == "check" => tail,
+        Some((first, _))
+            if matches!(first.to_str(), Some("-h" | "--help" | "help")) =>
+        {
             println!("{UPDATE_HELP}");
             return Ok(());
         }
@@ -2029,11 +2030,9 @@ enum WatchdogSubcommand {
 }
 
 fn parse_watchdog_args(args: &[OsString]) -> Result<WatchdogSubcommand> {
-    if args.is_empty() {
-        return Ok(WatchdogSubcommand::RunLoop);
-    }
-    if args.len() == 1 {
-        return match args[0].to_str() {
+    match args {
+        [] => Ok(WatchdogSubcommand::RunLoop),
+        [only] => match only.to_str() {
             Some("-h" | "--help" | "help") => Ok(WatchdogSubcommand::Help),
             Some("run") => Ok(WatchdogSubcommand::RunLoop),
             Some("once" | "--once") => Ok(WatchdogSubcommand::RunOnce),
@@ -2045,21 +2044,20 @@ fn parse_watchdog_args(args: &[OsString]) -> Result<WatchdogSubcommand> {
                  `ruum watchdog --help`"
             ),
             None => bail!("invalid UTF-8 option for `ruum watchdog`"),
-        };
+        },
+        [first, second]
+            if first == "run" && (second == "-h" || second == "--help") =>
+        {
+            Ok(WatchdogSubcommand::Help)
+        }
+        _ => bail!(
+            "unknown option `{}` for `ruum watchdog`; try `ruum watchdog --help`",
+            args.iter()
+                .map(|a| a.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
     }
-    if args.len() == 2
-        && args[0] == "run"
-        && (args[1] == "-h" || args[1] == "--help")
-    {
-        return Ok(WatchdogSubcommand::Help);
-    }
-    bail!(
-        "unknown option `{}` for `ruum watchdog`; try `ruum watchdog --help`",
-        args.iter()
-            .map(|a| a.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
 }
 
 fn cmd_watchdog(args: &[OsString]) -> Result<()> {
@@ -2204,12 +2202,14 @@ fn cmd_mcp(args: &[OsString]) -> Result<()> {
 }
 
 fn cmd_extract_scanner(args: &[OsString]) -> Result<()> {
-    anyhow::ensure!(args.len() == 2, "usage: ruum extract-scanner ARCH OUTPUT");
+    let [arch_os, out_os] = args else {
+        bail!("usage: ruum extract-scanner ARCH OUTPUT");
+    };
     let archive = Archive::current()?
         .context("no embedded scanners; build with cargo xtask portable")?;
-    let arch = args[0].to_str().context("ARCH must be x86_64 or aarch64")?;
+    let arch = arch_os.to_str().context("ARCH must be x86_64 or aarch64")?;
     let (_, bytes) = archive.load(arch)?;
-    let out_path = Path::new(&args[1]);
+    let out_path = Path::new(out_os);
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)

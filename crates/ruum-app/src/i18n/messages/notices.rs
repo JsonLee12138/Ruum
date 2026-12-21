@@ -10,7 +10,7 @@ use ruum_core::watchdog::{
 
 use crate::i18n::{Locale, path_count, pick};
 
-pub fn failed_save_settings(err: &str, locale: Locale) -> String {
+pub(crate) fn failed_save_settings(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to save settings: {err}"),
         Locale::Zh => format!("保存设置失败：{err}"),
@@ -19,7 +19,7 @@ pub fn failed_save_settings(err: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn invalid_watchdog_number(locale: Locale) -> &'static str {
+pub(crate) const fn invalid_watchdog_number(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter valid whole numbers for threshold, interval, and cooldown",
@@ -29,7 +29,7 @@ pub const fn invalid_watchdog_number(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cli_installed(path: &str, locale: Locale) -> String {
+pub(crate) fn cli_installed(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("CLI command installed at {path}"),
         Locale::Zh => format!("CLI 命令已安装到 {path}"),
@@ -38,7 +38,7 @@ pub fn cli_installed(path: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn cli_uninstalled(locale: Locale) -> &'static str {
+pub(crate) const fn cli_uninstalled(locale: Locale) -> &'static str {
     pick(
         locale,
         "CLI command uninstalled",
@@ -48,7 +48,7 @@ pub const fn cli_uninstalled(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cli_install_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn cli_install_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to install CLI command: {err}"),
         Locale::Zh => format!("安装 CLI 命令失败：{err}"),
@@ -59,7 +59,7 @@ pub fn cli_install_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn cli_uninstall_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn cli_uninstall_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to uninstall CLI command: {err}"),
         Locale::Zh => format!("卸载 CLI 命令失败：{err}"),
@@ -70,7 +70,7 @@ pub fn cli_uninstall_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn settings_saved(locale: Locale) -> &'static str {
+pub(crate) const fn settings_saved(locale: Locale) -> &'static str {
     pick(
         locale,
         "Settings saved",
@@ -80,7 +80,7 @@ pub const fn settings_saved(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_saved_autostart_requires_approval(
+pub(crate) const fn settings_saved_autostart_requires_approval(
     locale: Locale,
 ) -> &'static str {
     pick(
@@ -93,7 +93,10 @@ pub const fn settings_saved_autostart_requires_approval(
     )
 }
 
-pub fn settings_saved_autostart_error(err: &str, locale: Locale) -> String {
+pub(crate) fn settings_saved_autostart_error(
+    err: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Settings saved; autostart error: {err}"),
         Locale::Zh => format!("设置已保存；开机自启设置失败：{err}"),
@@ -102,7 +105,7 @@ pub fn settings_saved_autostart_error(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn testing_cli_connection(provider: &str, locale: Locale) -> String {
+pub(crate) fn testing_cli_connection(provider: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Testing {provider} CLI connection\u{2026}"),
         Locale::Zh => format!("正在测试 {provider} CLI 连接\u{2026}"),
@@ -111,7 +114,7 @@ pub fn testing_cli_connection(provider: &str, locale: Locale) -> String {
     }
 }
 
-pub fn testing_api_connection(protocol: &str, locale: Locale) -> String {
+pub(crate) fn testing_api_connection(protocol: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Testing {protocol} API connection\u{2026}"),
         Locale::Zh => format!("正在测试 {protocol} API 连接\u{2026}"),
@@ -120,7 +123,7 @@ pub fn testing_api_connection(protocol: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn api_key_cleared(locale: Locale) -> &'static str {
+pub(crate) const fn api_key_cleared(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cleared saved API key.",
@@ -130,7 +133,7 @@ pub const fn api_key_cleared(locale: Locale) -> &'static str {
     )
 }
 
-pub fn fetching_models(provider: &str, locale: Locale) -> String {
+pub(crate) fn fetching_models(provider: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Fetching {provider} models\u{2026}"),
         Locale::Zh => format!("正在获取 {provider} 模型列表\u{2026}"),
@@ -139,7 +142,7 @@ pub fn fetching_models(provider: &str, locale: Locale) -> String {
     }
 }
 
-pub fn no_models_discovered(provider: &str, locale: Locale) -> String {
+pub(crate) fn no_models_discovered(provider: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("No models discovered for {provider}"),
         Locale::Zh => format!("未发现 {provider} 可用模型"),
@@ -150,7 +153,7 @@ pub fn no_models_discovered(provider: &str, locale: Locale) -> String {
     }
 }
 
-pub fn loaded_models_with_note(
+pub(crate) fn loaded_models_with_note(
     count: usize,
     note: &str,
     locale: Locale,
@@ -163,7 +166,7 @@ pub fn loaded_models_with_note(
     }
 }
 
-pub fn loaded_models_for_provider(
+pub(crate) fn loaded_models_for_provider(
     count: usize,
     provider: &str,
     locale: Locale,
@@ -178,7 +181,11 @@ pub fn loaded_models_for_provider(
     }
 }
 
-pub fn model_speed_failed(model: &str, detail: &str, locale: Locale) -> String {
+pub(crate) fn model_speed_failed(
+    model: &str,
+    detail: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Model {model} speed test failed: {detail}"),
         Locale::Zh => format!("模型 {model} 测速失败：{detail}"),
@@ -187,7 +194,7 @@ pub fn model_speed_failed(model: &str, detail: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn fetch_models_first(locale: Locale) -> &'static str {
+pub(crate) const fn fetch_models_first(locale: Locale) -> &'static str {
     pick(
         locale,
         "Fetch models first before testing all models",
@@ -197,7 +204,7 @@ pub const fn fetch_models_first(locale: Locale) -> &'static str {
     )
 }
 
-pub fn benchmarking_models(total: usize, locale: Locale) -> String {
+pub(crate) fn benchmarking_models(total: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Benchmarking {total} models\u{2026}"),
         Locale::Zh => format!("正在测试 {total} 个模型速度\u{2026}"),
@@ -206,7 +213,7 @@ pub fn benchmarking_models(total: usize, locale: Locale) -> String {
     }
 }
 
-pub fn speed_test_finished(
+pub(crate) fn speed_test_finished(
     ok_count: usize,
     total: usize,
     locale: Locale,
@@ -221,7 +228,7 @@ pub fn speed_test_finished(
     }
 }
 
-pub const fn cannot_find_home_dir(locale: Locale) -> &'static str {
+pub(crate) const fn cannot_find_home_dir(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cannot find home directory",
@@ -231,7 +238,7 @@ pub const fn cannot_find_home_dir(locale: Locale) -> &'static str {
     )
 }
 
-pub fn running_ai_analysis(provider: &str, locale: Locale) -> String {
+pub(crate) fn running_ai_analysis(provider: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Running AI analysis via {provider}\u{2026}"),
         Locale::Zh => format!("正在通过 {provider} 运行 AI 分析\u{2026}"),
@@ -240,7 +247,7 @@ pub fn running_ai_analysis(provider: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn ai_found_no_files(locale: Locale) -> &'static str {
+pub(crate) const fn ai_found_no_files(locale: Locale) -> &'static str {
     pick(
         locale,
         "AI analysis found no reclaimable files",
@@ -250,7 +257,7 @@ pub const fn ai_found_no_files(locale: Locale) -> &'static str {
     )
 }
 
-pub fn ai_proposed_items(count: usize, locale: Locale) -> String {
+pub(crate) fn ai_proposed_items(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("AI proposed {count} candidate items for review"),
         Locale::Zh => format!("AI 提出了 {count} 个待审核清理项"),
@@ -261,11 +268,11 @@ pub fn ai_proposed_items(count: usize, locale: Locale) -> String {
     }
 }
 
-pub fn ai_analysis_error(err: &str, locale: Locale) -> String {
+pub(crate) fn ai_analysis_error(err: &str, locale: Locale) -> String {
     format_ai_failure_summary(err, locale)
 }
 
-pub fn power_saved(label: &str, locale: Locale) -> String {
+pub(crate) fn power_saved(label: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{label} from the next scan; r rescans now"),
         Locale::Zh => format!("自下次扫描生效：{label}；按 r 立即重扫"),
@@ -276,7 +283,11 @@ pub fn power_saved(label: &str, locale: Locale) -> String {
     }
 }
 
-pub fn power_save_failed(label: &str, err: &str, locale: Locale) -> String {
+pub(crate) fn power_save_failed(
+    label: &str,
+    err: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => {
             format!(
@@ -291,7 +302,7 @@ pub fn power_save_failed(label: &str, err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn power_no_dir(label: &str, locale: Locale) -> String {
+pub(crate) fn power_no_dir(label: &str, locale: Locale) -> String {
     match locale {
         Locale::En => {
             format!(
@@ -308,7 +319,9 @@ pub fn power_no_dir(label: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn title_confirm_remote_connect(locale: Locale) -> &'static str {
+pub(crate) const fn title_confirm_remote_connect(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum \u{00b7} Confirm Remote SSH Connection",
@@ -318,7 +331,7 @@ pub const fn title_confirm_remote_connect(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn invalid_general_number(locale: Locale) -> &'static str {
+pub(crate) const fn invalid_general_number(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter valid positive integers for default depth and SSH lease.",
@@ -328,7 +341,7 @@ pub const fn invalid_general_number(locale: Locale) -> &'static str {
     )
 }
 
-pub fn invalid_webhook_config(err: &str, locale: Locale) -> String {
+pub(crate) fn invalid_webhook_config(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Invalid webhook settings: {err}"),
         Locale::Zh => {
@@ -343,7 +356,7 @@ pub fn invalid_webhook_config(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_profile_saved(alias: &str, locale: Locale) -> String {
+pub(crate) fn ssh_profile_saved(alias: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Saved SSH server `{alias}`"),
         Locale::Zh => format!(
@@ -358,7 +371,7 @@ pub fn ssh_profile_saved(alias: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_profile_deleted(alias: &str, locale: Locale) -> String {
+pub(crate) fn ssh_profile_deleted(alias: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Deleted SSH server `{alias}`"),
         Locale::Zh => format!(
@@ -373,7 +386,7 @@ pub fn ssh_profile_deleted(alias: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_profile_save_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn ssh_profile_save_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to save SSH server: {err}"),
         Locale::Zh => format!(
@@ -388,7 +401,7 @@ pub fn ssh_profile_save_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_profile_delete_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn ssh_profile_delete_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to delete SSH server: {err}"),
         Locale::Zh => format!(
@@ -403,7 +416,11 @@ pub fn ssh_profile_delete_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_connect_failed(alias: &str, err: &str, locale: Locale) -> String {
+pub(crate) fn ssh_connect_failed(
+    alias: &str,
+    err: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Failed to connect to `{alias}`: {err}"),
         Locale::Zh => format!(
@@ -418,7 +435,7 @@ pub fn ssh_connect_failed(alias: &str, err: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn ssh_secret_required(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_secret_required(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter a password or private key for this authentication mode.",
@@ -428,7 +445,7 @@ pub const fn ssh_secret_required(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ssh_invalid_port(locale: Locale) -> &'static str {
+pub(crate) const fn ssh_invalid_port(locale: Locale) -> &'static str {
     pick(
         locale,
         "SSH port must be a number between 1 and 65535.",
@@ -438,7 +455,7 @@ pub const fn ssh_invalid_port(locale: Locale) -> &'static str {
     )
 }
 
-pub fn ssh_invalid_input(err: &str, locale: Locale) -> String {
+pub(crate) fn ssh_invalid_input(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Invalid SSH server settings: {err}"),
         Locale::Zh => {
@@ -457,7 +474,7 @@ pub fn ssh_invalid_input(err: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn remote_identity_changed(locale: Locale) -> &'static str {
+pub(crate) const fn remote_identity_changed(locale: Locale) -> &'static str {
     pick(
         locale,
         "Remote identity changed; previous marks were cleared.",
@@ -467,7 +484,7 @@ pub const fn remote_identity_changed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cannot_remove_root(locale: Locale) -> &'static str {
+pub(crate) const fn cannot_remove_root(locale: Locale) -> &'static str {
     pick(
         locale,
         "the scanned root cannot be removed; open a directory first",
@@ -477,7 +494,7 @@ pub const fn cannot_remove_root(locale: Locale) -> &'static str {
     )
 }
 
-pub fn goes_with_marked(
+pub(crate) fn goes_with_marked(
     target: &str,
     ancestor: &str,
     locale: Locale,
@@ -502,7 +519,11 @@ pub fn goes_with_marked(
     }
 }
 
-pub fn covers_marks_inside(path: &str, count: usize, locale: Locale) -> String {
+pub(crate) fn covers_marks_inside(
+    path: &str,
+    count: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => {
             let s = if count == 1 { "" } else { "s" };
@@ -518,7 +539,7 @@ pub fn covers_marks_inside(path: &str, count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn nothing_is_marked(locale: Locale) -> &'static str {
+pub(crate) const fn nothing_is_marked(locale: Locale) -> &'static str {
     pick(
         locale,
         "nothing is marked",
@@ -528,7 +549,7 @@ pub const fn nothing_is_marked(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn not_while_restarting(locale: Locale) -> &'static str {
+pub(crate) const fn not_while_restarting(locale: Locale) -> &'static str {
     pick(
         locale,
         "not while restarting as administrator",
@@ -538,7 +559,7 @@ pub const fn not_while_restarting(locale: Locale) -> &'static str {
     )
 }
 
-pub fn nothing_matches(needle: &str, locale: Locale) -> String {
+pub(crate) fn nothing_matches(needle: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("nothing here matches {needle}"),
         Locale::Zh => format!("当前目录中没有匹配 {needle} 的项目"),
@@ -547,7 +568,7 @@ pub fn nothing_matches(needle: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn nothing_to_save(locale: Locale) -> &'static str {
+pub(crate) const fn nothing_to_save(locale: Locale) -> &'static str {
     pick(
         locale,
         "nothing to save",
@@ -557,7 +578,11 @@ pub const fn nothing_to_save(locale: Locale) -> &'static str {
     )
 }
 
-pub fn saved_paths_to(count: usize, path: &str, locale: Locale) -> String {
+pub(crate) fn saved_paths_to(
+    count: usize,
+    path: &str,
+    locale: Locale,
+) -> String {
     let paths = path_count(count, locale);
     match locale {
         Locale::En => format!("saved {paths} to {path}"),
@@ -567,7 +592,11 @@ pub fn saved_paths_to(count: usize, path: &str, locale: Locale) -> String {
     }
 }
 
-pub fn could_not_save_path(path: &str, err: &str, locale: Locale) -> String {
+pub(crate) fn could_not_save_path(
+    path: &str,
+    err: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("could not save {path}: {err}"),
         Locale::Zh => format!("无法保存 {path}：{err}"),
@@ -576,7 +605,7 @@ pub fn could_not_save_path(path: &str, err: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn nothing_to_copy(locale: Locale) -> &'static str {
+pub(crate) const fn nothing_to_copy(locale: Locale) -> &'static str {
     pick(
         locale,
         "nothing to copy",
@@ -586,7 +615,7 @@ pub const fn nothing_to_copy(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn copied_delete_script(locale: Locale) -> &'static str {
+pub(crate) const fn copied_delete_script(locale: Locale) -> &'static str {
     pick(
         locale,
         "copied delete script; previews by default, checks host before deletion",
@@ -596,7 +625,7 @@ pub const fn copied_delete_script(locale: Locale) -> &'static str {
     )
 }
 
-pub fn copied_agent_prompt(
+pub(crate) fn copied_agent_prompt(
     count: usize,
     bytes: &str,
     locale: Locale,
@@ -616,7 +645,7 @@ pub fn copied_agent_prompt(
     }
 }
 
-pub fn no_longer_on_disk(path: &str, locale: Locale) -> String {
+pub(crate) fn no_longer_on_disk(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{path} is no longer on disk"),
         Locale::Zh => format!("{path} 已不在磁盘上"),
@@ -625,7 +654,7 @@ pub fn no_longer_on_disk(path: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn stopping_after_current(locale: Locale) -> &'static str {
+pub(crate) const fn stopping_after_current(locale: Locale) -> &'static str {
     pick(
         locale,
         "stopping after the current item",
@@ -635,7 +664,7 @@ pub const fn stopping_after_current(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mark_something_first(locale: Locale) -> &'static str {
+pub(crate) const fn mark_something_first(locale: Locale) -> &'static str {
     pick(
         locale,
         "mark something first: space marks the selected tile",
@@ -645,7 +674,7 @@ pub const fn mark_something_first(locale: Locale) -> &'static str {
     )
 }
 
-pub fn still_not_admin(err: &str, locale: Locale) -> String {
+pub(crate) fn still_not_admin(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("still not an administrator: {err}"),
         Locale::Zh => format!("仍未获得管理员权限：{err}"),
@@ -654,7 +683,7 @@ pub fn still_not_admin(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn ssh_space_checked_healthy(
+pub(crate) fn ssh_space_checked_healthy(
     alias: &str,
     free: &str,
     total: &str,
@@ -677,7 +706,7 @@ pub fn ssh_space_checked_healthy(
     }
 }
 
-pub fn ssh_space_checked_below(
+pub(crate) fn ssh_space_checked_below(
     alias: &str,
     free: &str,
     total: &str,
@@ -700,7 +729,7 @@ pub fn ssh_space_checked_below(
     }
 }
 
-pub fn ssh_check_space_failed(
+pub(crate) fn ssh_check_space_failed(
     alias: &str,
     err: &str,
     locale: Locale,
@@ -719,7 +748,11 @@ pub fn ssh_check_space_failed(
     }
 }
 
-pub fn ssh_ai_analyze_failed(alias: &str, err: &str, locale: Locale) -> String {
+pub(crate) fn ssh_ai_analyze_failed(
+    alias: &str,
+    err: &str,
+    locale: Locale,
+) -> String {
     let kind = classify_ai_failure(err);
     let detail = clean_ai_failure_reason(err);
     let msg = if detail.is_empty() {
@@ -792,7 +825,7 @@ pub fn ssh_ai_analyze_failed(alias: &str, err: &str, locale: Locale) -> String {
     truncate_preserving_trace(&msg, MAX_AI_FAILURE_SUMMARY_CHARS)
 }
 
-pub fn webhook_saved(name: &str, locale: Locale) -> String {
+pub(crate) fn webhook_saved(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Saved webhook `{name}`"),
         Locale::Zh => {
@@ -805,7 +838,7 @@ pub fn webhook_saved(name: &str, locale: Locale) -> String {
     }
 }
 
-pub fn webhook_deleted(name: &str, locale: Locale) -> String {
+pub(crate) fn webhook_deleted(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Deleted webhook `{name}`"),
         Locale::Zh => {
@@ -818,7 +851,7 @@ pub fn webhook_deleted(name: &str, locale: Locale) -> String {
     }
 }
 
-pub fn webhook_test_succeeded(name: &str, locale: Locale) -> String {
+pub(crate) fn webhook_test_succeeded(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Test webhook sent to `{name}`"),
         Locale::Zh => format!(
@@ -833,7 +866,11 @@ pub fn webhook_test_succeeded(name: &str, locale: Locale) -> String {
     }
 }
 
-pub fn webhook_test_failed(name: &str, err: &str, locale: Locale) -> String {
+pub(crate) fn webhook_test_failed(
+    name: &str,
+    err: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Webhook test failed for `{name}`: {err}"),
         Locale::Zh => format!(
@@ -848,7 +885,7 @@ pub fn webhook_test_failed(name: &str, err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn webhook_save_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn webhook_save_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to save webhook: {err}"),
         Locale::Zh => {
@@ -863,7 +900,7 @@ pub fn webhook_save_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn script_generate_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn script_generate_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to generate cleanup script: {err}"),
         Locale::Zh => {
@@ -880,7 +917,10 @@ pub fn script_generate_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn script_launched_in_terminal(alias: &str, locale: Locale) -> String {
+pub(crate) fn script_launched_in_terminal(
+    alias: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => {
             format!("Opened terminal to run cleanup script for `{alias}`")
@@ -897,7 +937,7 @@ pub fn script_launched_in_terminal(alias: &str, locale: Locale) -> String {
     }
 }
 
-pub fn script_launch_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn script_launch_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to open terminal for script: {err}"),
         Locale::Zh => {
@@ -914,7 +954,7 @@ pub fn script_launch_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn script_reveal_failed(err: &str, locale: Locale) -> String {
+pub(crate) fn script_reveal_failed(err: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Failed to reveal script file: {err}"),
         Locale::Zh => {
@@ -931,7 +971,7 @@ pub fn script_reveal_failed(err: &str, locale: Locale) -> String {
     }
 }
 
-pub fn script_discarded(alias: &str, locale: Locale) -> String {
+pub(crate) fn script_discarded(alias: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Discarded pending cleanup script for `{alias}`"),
         Locale::Zh => format!(
@@ -946,7 +986,7 @@ pub fn script_discarded(alias: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn update_command_copied(locale: Locale) -> &'static str {
+pub(crate) const fn update_command_copied(locale: Locale) -> &'static str {
     pick(
         locale,
         "Upgrade command copied to clipboard",
@@ -956,7 +996,7 @@ pub const fn update_command_copied(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_command_launched(locale: Locale) -> &'static str {
+pub(crate) const fn update_command_launched(locale: Locale) -> &'static str {
     pick(
         locale,
         "Opened terminal to run upgrade command",
@@ -966,7 +1006,7 @@ pub const fn update_command_launched(locale: Locale) -> &'static str {
     )
 }
 
-pub fn update_command_launch_failed_copied(
+pub(crate) fn update_command_launch_failed_copied(
     err: &str,
     locale: Locale,
 ) -> String {
@@ -987,7 +1027,9 @@ pub fn update_command_launch_failed_copied(
     }
 }
 
-pub const fn refreshing_cloud_entitlement(locale: Locale) -> &'static str {
+pub(crate) const fn refreshing_cloud_entitlement(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Refreshing Ruum Cloud entitlement\u{2026}",
@@ -997,7 +1039,9 @@ pub const fn refreshing_cloud_entitlement(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_entitlement_refreshed(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_entitlement_refreshed(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Ruum Cloud entitlement and models updated",
@@ -1007,7 +1051,9 @@ pub const fn cloud_entitlement_refreshed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_no_available_models_blocked(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_no_available_models_blocked(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Current models require Cloud Pro or a redemption code.",
@@ -1017,7 +1063,7 @@ pub const fn cloud_no_available_models_blocked(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn testing_cloud_connection(locale: Locale) -> &'static str {
+pub(crate) const fn testing_cloud_connection(locale: Locale) -> &'static str {
     pick(
         locale,
         "Checking Ruum Cloud entitlement and models\u{2026}",
@@ -1027,7 +1073,7 @@ pub const fn testing_cloud_connection(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_payment_succeeded(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_payment_succeeded(locale: Locale) -> &'static str {
     pick(
         locale,
         "Ruum Cloud Pro activated! Available models refreshed.",
@@ -1037,7 +1083,7 @@ pub const fn cloud_payment_succeeded(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_payment_succeeded_notif_title(
+pub(crate) const fn cloud_payment_succeeded_notif_title(
     locale: Locale,
 ) -> &'static str {
     pick(
@@ -1049,7 +1095,9 @@ pub const fn cloud_payment_succeeded_notif_title(
     )
 }
 
-pub const fn cloud_payment_still_pending(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_payment_still_pending(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Payment not confirmed yet. Complete payment and try again.",
@@ -1059,7 +1107,7 @@ pub const fn cloud_payment_still_pending(locale: Locale) -> &'static str {
     )
 }
 
-pub fn ai_detection_complete(
+pub(crate) fn ai_detection_complete(
     cli_installed: usize,
     acp_installed: usize,
     locale: Locale,
@@ -1081,7 +1129,7 @@ pub fn ai_detection_complete(
     }
 }
 
-pub fn ai_provision_succeeded(spec: &str, locale: Locale) -> String {
+pub(crate) fn ai_provision_succeeded(spec: &str, locale: Locale) -> String {
     match locale {
         Locale::En => {
             format!("Synced read-only Ruum MCP configuration for `{spec}`.")

@@ -661,7 +661,7 @@ where
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::significant_drop_tightening,
         reason = "Condvar::wait_timeout consumes the MutexGuard atomically while waiting"
     )]

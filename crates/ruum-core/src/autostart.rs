@@ -581,7 +581,6 @@ mod tests {
     #[derive(Default)]
     struct MockRunner {
         calls: Mutex<Vec<(PathBuf, Vec<String>)>>,
-        fail_on: Mutex<Option<String>>,
         query_success: Mutex<bool>,
     }
 
@@ -610,16 +609,7 @@ mod tests {
             self.calls
                 .lock()
                 .unwrap()
-                .push((program.to_path_buf(), arg_strings.clone()));
-            if let Some(ref needle) = *self.fail_on.lock().unwrap()
-                && arg_strings.iter().any(|a| a.contains(needle))
-            {
-                return Ok(CommandOutput {
-                    status_code: 1,
-                    stdout: String::new(),
-                    stderr: "mock failure".to_owned(),
-                });
-            }
+                .push((program.to_path_buf(), arg_strings));
             if program == Path::new("reg")
                 && args.first().copied() == Some("query")
             {

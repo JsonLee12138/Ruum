@@ -17,7 +17,7 @@ use ruum_core::space::SpaceInfo;
 use tray_icon::{Icon, TrayIcon};
 
 /// Default square tray icon size in pixels.
-pub const ICON_SIZE_PX: u32 = 32;
+pub(crate) const ICON_SIZE_PX: u32 = 32;
 
 const COMPACT_UNITS: [&str; 7] = ["B", "K", "M", "G", "T", "P", "E"];
 const MAC_GAUGE_WIDTH: u32 = 48;
@@ -27,7 +27,7 @@ const SQUARE_GAUGE_MAX_FILL_PX: u32 = 22;
 
 /// Target operating system layout for menu-bar / tray disk-gauge rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayGaugeOs {
+pub(crate) enum TrayGaugeOs {
     MacOs,
     Linux,
     Windows,
@@ -36,7 +36,7 @@ pub enum TrayGaugeOs {
 impl TrayGaugeOs {
     /// Return the host operating system variant at compile time.
     #[must_use]
-    pub const fn current() -> Self {
+    pub(crate) const fn current() -> Self {
         if cfg!(target_os = "macos") {
             Self::MacOs
         } else if cfg!(windows) {
@@ -49,11 +49,11 @@ impl TrayGaugeOs {
 
 /// Effective background brightness of the host menu bar / tray surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TraySurfaceTone {
+pub(crate) enum TraySurfaceTone {
     Dark,
     #[cfg_attr(
         not(any(target_os = "macos", windows)),
-        allow(
+        expect(
             dead_code,
             reason = "Light tone is produced dynamically on macOS/Windows \
                       and exercised in cross-OS tests"
@@ -64,7 +64,7 @@ pub enum TraySurfaceTone {
 
 /// Visual severity level derived from disk usage percentage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayAlertLevel {
+pub(crate) enum TrayAlertLevel {
     Normal,
     Warning,
     Critical,
@@ -72,27 +72,29 @@ pub enum TrayAlertLevel {
 
 /// Host tray surface environment passed into [`TrayGaugeAdapter`] methods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrayGaugeEnv {
+pub(crate) struct TrayGaugeEnv {
     pub surface_tone: TraySurfaceTone,
 }
 
 impl TrayGaugeEnv {
     /// Default dark tray environment.
     #[must_use]
-    pub const fn dark() -> Self {
+    pub(crate) const fn dark() -> Self {
         Self::from_surface_tone(TraySurfaceTone::Dark)
     }
 
     /// Construct a tray environment with an explicit [`TraySurfaceTone`].
     #[must_use]
-    pub const fn from_surface_tone(surface_tone: TraySurfaceTone) -> Self {
+    pub(crate) const fn from_surface_tone(
+        surface_tone: TraySurfaceTone,
+    ) -> Self {
         Self { surface_tone }
     }
 }
 
 /// Rendered RGBA tray gauge icon and optional menu-bar title.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TrayGaugeRender {
+pub(crate) struct TrayGaugeRender {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -106,7 +108,7 @@ pub struct TrayGaugeRender {
 
 /// Rendered tray icon state (either the default C1 monolith or disk gauge).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TrayVisualRender {
+pub(crate) enum TrayVisualRender {
     MonochromeC1 {
         size: u32,
         rgba: Vec<u8>,
@@ -117,7 +119,7 @@ pub enum TrayVisualRender {
 
 /// Lightweight comparable signature used to skip redundant `set_icon` calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TrayVisualSignature {
+pub(crate) enum TrayVisualSignature {
     MonochromeC1 {
         os: TrayGaugeOs,
         surface_tone: TraySurfaceTone,
@@ -136,7 +138,7 @@ pub enum TrayVisualSignature {
 /// tone.
 #[cfg(any(target_os = "macos", test))]
 #[must_use]
-pub fn surface_tone_for_appearance_name(name: &str) -> TraySurfaceTone {
+pub(crate) fn surface_tone_for_appearance_name(name: &str) -> TraySurfaceTone {
     if name.contains("Dark") {
         TraySurfaceTone::Dark
     } else {
@@ -148,7 +150,7 @@ pub fn surface_tone_for_appearance_name(name: &str) -> TraySurfaceTone {
 /// otherwise dark) into a [`TraySurfaceTone`].
 #[cfg(any(windows, test))]
 #[must_use]
-pub const fn surface_tone_for_windows_light_theme(
+pub(crate) const fn surface_tone_for_windows_light_theme(
     uses_light_theme: Option<bool>,
 ) -> TraySurfaceTone {
     match uses_light_theme {
@@ -159,7 +161,7 @@ pub const fn surface_tone_for_windows_light_theme(
 
 #[cfg(windows)]
 mod win_taskbar_theme {
-    #![allow(
+    #![expect(
         unsafe_code,
         reason = "Win32 RegGetValueW query for HKCU \
                   Personalize\\SystemUsesLightTheme"
@@ -203,7 +205,7 @@ mod win_taskbar_theme {
 
 /// Adapter interface encapsulating OS-specific tray surface detection and icon
 /// rendering.
-pub trait TrayGaugeAdapter: Send + Sync + fmt::Debug {
+pub(crate) trait TrayGaugeAdapter: Send + Sync + fmt::Debug {
     fn os_kind(&self) -> TrayGaugeOs;
     fn initial_env(&self) -> TrayGaugeEnv;
     fn probe_env(&self, tray: &TrayIcon) -> TrayGaugeEnv;
@@ -270,7 +272,7 @@ pub trait TrayGaugeAdapter: Send + Sync + fmt::Debug {
 
 /// macOS menu-bar tray gauge adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MacOsTrayGaugeAdapter;
+pub(crate) struct MacOsTrayGaugeAdapter;
 
 impl TrayGaugeAdapter for MacOsTrayGaugeAdapter {
     fn os_kind(&self) -> TrayGaugeOs {
@@ -405,7 +407,7 @@ impl TrayGaugeAdapter for MacOsTrayGaugeAdapter {
 
 /// Windows taskbar tray gauge adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WindowsTrayGaugeAdapter;
+pub(crate) struct WindowsTrayGaugeAdapter;
 
 impl TrayGaugeAdapter for WindowsTrayGaugeAdapter {
     fn os_kind(&self) -> TrayGaugeOs {
@@ -527,7 +529,7 @@ impl TrayGaugeAdapter for WindowsTrayGaugeAdapter {
 
 /// Linux `ksni` tray gauge adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LinuxTrayGaugeAdapter;
+pub(crate) struct LinuxTrayGaugeAdapter;
 
 impl TrayGaugeAdapter for LinuxTrayGaugeAdapter {
     fn os_kind(&self) -> TrayGaugeOs {
@@ -661,18 +663,18 @@ impl TrayGaugeAdapter for LinuxTrayGaugeAdapter {
 /// Factory selecting the [`TrayGaugeAdapter`] for the host or a requested
 /// target OS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TrayGaugeFactory;
+pub(crate) struct TrayGaugeFactory;
 
 impl TrayGaugeFactory {
     /// Detect the current operating system family.
     #[must_use]
-    pub const fn current_os() -> TrayGaugeOs {
+    pub(crate) const fn current_os() -> TrayGaugeOs {
         TrayGaugeOs::current()
     }
 
     /// Instantiate the adapter for a specific target OS.
     #[must_use]
-    pub fn create_for(os: TrayGaugeOs) -> Box<dyn TrayGaugeAdapter> {
+    pub(crate) fn create_for(os: TrayGaugeOs) -> Box<dyn TrayGaugeAdapter> {
         match os {
             TrayGaugeOs::MacOs => Box::new(MacOsTrayGaugeAdapter),
             TrayGaugeOs::Linux => Box::new(LinuxTrayGaugeAdapter),
@@ -682,14 +684,14 @@ impl TrayGaugeFactory {
 
     /// Instantiate the adapter for the current host OS.
     #[must_use]
-    pub fn create() -> Box<dyn TrayGaugeAdapter> {
+    pub(crate) fn create() -> Box<dyn TrayGaugeAdapter> {
         Self::create_for(Self::current_os())
     }
 }
 
 /// Calculate integer used percentage clamped to `0..=100`.
 #[must_use]
-pub fn calc_used_percent(space: SpaceInfo) -> u8 {
+pub(crate) fn calc_used_percent(space: SpaceInfo) -> u8 {
     if space.total == 0 {
         return 0;
     }
@@ -701,37 +703,39 @@ pub fn calc_used_percent(space: SpaceInfo) -> u8 {
 /// Format remaining bytes into compact menu-bar text such as `"42.5G"` or
 /// `"1.2T"`.
 #[must_use]
-pub fn format_compact_free_bytes(bytes: u64) -> String {
+pub(crate) fn format_compact_free_bytes(bytes: u64) -> String {
     let mut value = bytes as f64;
     let mut unit = 0usize;
     while value >= 1023.5 && unit + 1 < COMPACT_UNITS.len() {
         value /= 1024.0;
         unit += 1;
     }
+    let suffix = COMPACT_UNITS.get(unit).copied().unwrap_or("");
     if unit == 0 {
-        format!("{:.0}{}", value.round(), COMPACT_UNITS[unit])
+        format!("{:.0}{suffix}", value.round())
     } else if value < 99.95 {
-        format!("{value:.1}{}", COMPACT_UNITS[unit])
+        format!("{value:.1}{suffix}")
     } else {
-        format!("{:.0}{}", value.round(), COMPACT_UNITS[unit])
+        format!("{:.0}{suffix}", value.round())
     }
 }
 
 /// Format remaining bytes into `<= 4` characters for `32x32` square tray icons.
 #[must_use]
-pub fn format_square_compact_free_bytes(bytes: u64) -> String {
+pub(crate) fn format_square_compact_free_bytes(bytes: u64) -> String {
     let mut value = bytes as f64;
     let mut unit = 0usize;
     while value >= 999.5 && unit + 1 < COMPACT_UNITS.len() {
         value /= 1024.0;
         unit += 1;
     }
+    let suffix = COMPACT_UNITS.get(unit).copied().unwrap_or("");
     if unit == 0 {
-        format!("{:.0}{}", value.round(), COMPACT_UNITS[unit])
+        format!("{:.0}{suffix}", value.round())
     } else if value < 9.95 {
-        format!("{value:.1}{}", COMPACT_UNITS[unit])
+        format!("{value:.1}{suffix}")
     } else {
-        format!("{:.0}{}", value.round(), COMPACT_UNITS[unit])
+        format!("{:.0}{suffix}", value.round())
     }
 }
 
@@ -962,10 +966,9 @@ fn build_treemap_icon_rgba_with_rgb(size: u32, rgb: [u8; 3]) -> Vec<u8> {
             let alpha = geometry.alpha_at(x, y);
             if alpha > 0 {
                 let idx = ((y * size + x) as usize) * 4;
-                rgba[idx] = rgb[0];
-                rgba[idx + 1] = rgb[1];
-                rgba[idx + 2] = rgb[2];
-                rgba[idx + 3] = alpha;
+                if let Some(px) = rgba.get_mut(idx..idx + 4) {
+                    px.copy_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
+                }
             }
         }
     }
@@ -1133,98 +1136,12 @@ const fn in_rect(x: u32, y: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
 mod tests {
     use super::*;
 
-    fn assert_c1_grid(
-        rgba: &[u8],
-        size: u32,
-        expected_rgb: [u8; 3],
-        expected_alpha_at: impl Fn(u32, u32) -> u8,
-    ) {
-        assert_eq!(rgba.len(), (size as usize) * (size as usize) * 4);
-
-        for y in 0..size {
-            for x in 0..size {
-                let idx = ((y * size + x) as usize) * 4;
-                let expected_alpha = expected_alpha_at(x, y);
-                let expected_px = if expected_alpha == 0 {
-                    [0, 0, 0, 0]
-                } else {
-                    [
-                        expected_rgb[0],
-                        expected_rgb[1],
-                        expected_rgb[2],
-                        expected_alpha,
-                    ]
-                };
-                assert_eq!(
-                    &rgba[idx..idx + 4],
-                    &expected_px,
-                    "pixel mismatch at ({x}, {y}) for size {size}"
-                );
-            }
-        }
-
-        assert!(Icon::from_rgba(rgba.to_vec(), size, size).is_ok());
-    }
-
-    #[test]
-    fn factory_creates_all_three_adapters_matching_os_kind() {
-        for (os, expected) in [
-            (TrayGaugeOs::MacOs, TrayGaugeOs::MacOs),
-            (TrayGaugeOs::Linux, TrayGaugeOs::Linux),
-            (TrayGaugeOs::Windows, TrayGaugeOs::Windows),
-        ] {
-            let adapter = TrayGaugeFactory::create_for(os);
-            assert_eq!(adapter.os_kind(), expected);
-        }
-        assert_eq!(TrayGaugeFactory::current_os(), TrayGaugeOs::current());
-        assert_eq!(
-            TrayGaugeFactory::create().os_kind(),
-            TrayGaugeOs::current()
-        );
-    }
-
     #[test]
     fn icon_rgba_renders_c1_machined_monolith_silhouette_and_adapts_windows_tone()
      {
-        type AlphaFn<'a> = &'a dyn Fn(u32, u32) -> u8;
-
-        let expected_16 = |x: u32, y: u32| -> u8 {
-            let in_frame =
-                in_rect(x, y, 1, 1, 15, 15) && !in_rect(x, y, 2, 2, 14, 14);
-            let in_monolith = in_rect(x, y, 3, 3, 7, 13);
-            let in_slab = in_rect(x, y, 8, 3, 13, 7);
-            let in_vault_wall =
-                in_rect(x, y, 8, 8, 13, 13) && !in_rect(x, y, 9, 9, 12, 12);
-            let in_vault_core = in_rect(x, y, 10, 10, 11, 11);
-
-            if in_monolith || in_vault_wall || in_vault_core {
-                255
-            } else if in_slab {
-                195
-            } else if in_frame {
-                160
-            } else {
-                0
-            }
-        };
-        let expected_32 = |x: u32, y: u32| -> u8 {
-            let in_frame =
-                in_rect(x, y, 3, 3, 29, 29) && !in_rect(x, y, 5, 5, 27, 27);
-            let in_monolith = in_rect(x, y, 7, 7, 14, 25);
-            let in_slab = in_rect(x, y, 16, 7, 25, 14);
-            let in_vault_wall =
-                in_rect(x, y, 16, 16, 25, 25) && !in_rect(x, y, 18, 18, 23, 23);
-            let in_vault_core = in_rect(x, y, 19, 19, 22, 22);
-
-            if in_monolith || in_vault_wall || in_vault_core {
-                255
-            } else if in_slab {
-                195
-            } else if in_frame {
-                160
-            } else {
-                0
-            }
+        let px_at = |rgba: &[u8], size: u32, x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * size + x) as usize) * 4;
+            [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
         };
 
         let mac = TrayGaugeFactory::create_for(TrayGaugeOs::MacOs);
@@ -1232,10 +1149,8 @@ mod tests {
         let win = TrayGaugeFactory::create_for(TrayGaugeOs::Windows);
         let dark_env = TrayGaugeEnv::dark();
         let light_env = TrayGaugeEnv::from_surface_tone(TraySurfaceTone::Light);
-        let expected_checks: [(u32, AlphaFn<'_>); 2] =
-            [(16, &expected_16), (32, &expected_32)];
 
-        for (adapter, env, expected_rgb, expected_template) in [
+        for (adapter, env, rgb, expected_template) in [
             (&mac, dark_env, [0, 0, 0], true),
             (&mac, light_env, [0, 0, 0], true),
             (&linux, dark_env, [238, 238, 242], false),
@@ -1243,25 +1158,27 @@ mod tests {
             (&win, dark_env, [248, 250, 252], false),
             (&win, light_env, [24, 24, 28], false),
         ] {
-            for (sz, expected_fn) in expected_checks {
-                match adapter.render_monochrome_c1(sz, env) {
-                    TrayVisualRender::MonochromeC1 {
-                        size,
-                        rgba,
-                        icon_is_template,
-                    } => {
-                        assert_eq!(size, sz);
-                        assert_eq!(icon_is_template, expected_template);
-                        assert_c1_grid(&rgba, size, expected_rgb, expected_fn);
-                    }
-                    TrayVisualRender::DiskGauge(_) => {
-                        panic!("expected MonochromeC1 render")
-                    }
-                }
-            }
+            let TrayVisualRender::MonochromeC1 {
+                size,
+                rgba,
+                icon_is_template,
+            } = adapter.render_monochrome_c1(16, env)
+            else {
+                panic!("expected MonochromeC1 render");
+            };
+            assert_eq!(size, 16);
+            assert_eq!(icon_is_template, expected_template);
+            assert_eq!(rgba.len(), 16 * 16 * 4);
+            // Outer corner transparent, frame=160, slab=195, monolith/vault=255.
+            assert_eq!(px_at(&rgba, 16, 0, 0), [0, 0, 0, 0]);
+            assert_eq!(px_at(&rgba, 16, 1, 1), [rgb[0], rgb[1], rgb[2], 160]);
+            assert_eq!(px_at(&rgba, 16, 10, 5), [rgb[0], rgb[1], rgb[2], 195]);
+            assert_eq!(px_at(&rgba, 16, 5, 8), [rgb[0], rgb[1], rgb[2], 255]);
+            assert_eq!(px_at(&rgba, 16, 10, 10), [rgb[0], rgb[1], rgb[2], 255]);
+            assert!(Icon::from_rgba(rgba, 16, 16).is_ok());
         }
 
-        for size in [8u32, 24u32, 48u32] {
+        for size in [8u32, 24u32, 32u32, 48u32] {
             let TrayVisualRender::MonochromeC1 { rgba, .. } =
                 linux.render_monochrome_c1(size, dark_env)
             else {

@@ -92,7 +92,7 @@ use crate::treemap_view::{Mosaic, TileDeco};
 
 /// What a tile's colour says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ColorMode {
+pub(crate) enum ColorMode {
     /// The kind of data it is.
     #[default]
     Kind,
@@ -102,7 +102,7 @@ pub enum ColorMode {
 
 /// A trail crumb's sibling menu, open.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CrumbMenu {
+pub(crate) struct CrumbMenu {
     /// Crumbs of the directory whose children are listed.
     pub parent: Vec<usize>,
     /// The listed child the crumb stands for.
@@ -113,7 +113,7 @@ pub struct CrumbMenu {
 
 /// One row of a sibling menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sibling {
+pub(crate) struct Sibling {
     /// Index among the parent's children.
     pub index: usize,
     pub name: String,
@@ -123,11 +123,11 @@ pub struct Sibling {
 }
 
 /// Rows a sibling menu lists; the rest are counted.
-pub const SIBLING_ROWS: usize = 24;
+pub(crate) const SIBLING_ROWS: usize = 24;
 
 /// One step of the trail.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Crumb {
+pub(crate) enum Crumb {
     /// A directory above the scanned root: going there scans only what is
     /// new at that level.
     Above(PathBuf),
@@ -137,14 +137,14 @@ pub enum Crumb {
 
 /// The side panel's width in rem: default and limits. In rem, so interface
 /// zoom scales it with everything it holds.
-pub const PANEL_REMS: f32 = 23.0;
-pub const PANEL_MIN_REMS: f32 = 17.0;
-pub const PANEL_MAX_REMS: f32 = 44.0;
+pub(crate) const PANEL_REMS: f32 = 23.0;
+pub(crate) const PANEL_MIN_REMS: f32 = 17.0;
+pub(crate) const PANEL_MAX_REMS: f32 = 44.0;
 
 /// The panel width, in rem, for its left edge at `pointer_x` in a window
 /// `viewport` pixels wide: between its limits, and never so wide that the
 /// mosaic is squeezed below the panel's own minimum.
-pub fn panel_width(pointer_x: f32, viewport: f32, rem: f32) -> f32 {
+pub(crate) fn panel_width(pointer_x: f32, viewport: f32, rem: f32) -> f32 {
     let width = (viewport - pointer_x) / rem;
     let max =
         (viewport / rem - PANEL_MIN_REMS).clamp(PANEL_MIN_REMS, PANEL_MAX_REMS);
@@ -156,7 +156,7 @@ const INSIGHT_LIMIT: usize = 6;
 
 /// Which screen the app is showing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Screen {
+pub(crate) enum Screen {
     /// Walk the treemap and mark what should go.
     #[default]
     Explore,
@@ -182,7 +182,7 @@ pub enum Screen {
 /// All viewport geometry stays in the base space of an unzoomed layout, so pan
 /// and zoom never require a re-layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct View {
+pub(crate) struct View {
     pub scale: f32,
     pub origin_x: f32,
     pub origin_y: f32,
@@ -195,18 +195,18 @@ impl Default for View {
 }
 
 impl View {
-    pub const IDENTITY: Self = Self {
+    pub(crate) const IDENTITY: Self = Self {
         scale: 1.0,
         origin_x: 0.0,
         origin_y: 0.0,
     };
-    pub const MIN_SCALE: f32 = 1.0;
+    pub(crate) const MIN_SCALE: f32 = 1.0;
     /// Past this, zooming again descends into whatever is under the cursor
     /// instead of magnifying further: the continuous "keep zooming and you are
     /// inside" gesture, with a breadcrumb to walk back out.
-    pub const MAX_SCALE: f32 = 5.0;
+    pub(crate) const MAX_SCALE: f32 = 5.0;
 
-    pub fn project(&self, rect: Rect) -> Rect {
+    pub(crate) fn project(&self, rect: Rect) -> Rect {
         Rect::new(
             (rect.x - self.origin_x) * self.scale,
             (rect.y - self.origin_y) * self.scale,
@@ -216,7 +216,7 @@ impl View {
     }
 
     /// Viewport point to base-space point.
-    pub fn unproject(&self, x: f32, y: f32) -> (f32, f32) {
+    pub(crate) fn unproject(&self, x: f32, y: f32) -> (f32, f32) {
         (
             x / self.scale + self.origin_x,
             y / self.scale + self.origin_y,
@@ -227,7 +227,13 @@ impl View {
     ///
     /// The base point under `(x, y)` stays put, which is what makes a wheel
     /// zoom feel pointed at the tile rather than at the window.
-    pub fn zoomed_at(&self, x: f32, y: f32, factor: f32, ceiling: f32) -> Self {
+    pub(crate) fn zoomed_at(
+        &self,
+        x: f32,
+        y: f32,
+        factor: f32,
+        ceiling: f32,
+    ) -> Self {
         let scale = (self.scale * factor).clamp(Self::MIN_SCALE, ceiling);
         let (base_x, base_y) = self.unproject(x, y);
         Self {
@@ -238,7 +244,7 @@ impl View {
     }
 
     /// The scale at which `rect` exactly fits the viewport.
-    pub fn fit_scale(rect: Rect, area: Size<Pixels>) -> f32 {
+    pub(crate) fn fit_scale(rect: Rect, area: Size<Pixels>) -> f32 {
         let width = area.width.as_f32().max(1.0);
         let height = area.height.as_f32().max(1.0);
         if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -248,7 +254,7 @@ impl View {
     }
 
     /// The region of the base layout the viewport currently shows.
-    pub fn visible_base(&self, area: Size<Pixels>) -> Rect {
+    pub(crate) fn visible_base(&self, area: Size<Pixels>) -> Rect {
         let width = area.width.as_f32().max(1.0);
         let height = area.height.as_f32().max(1.0);
         Rect::new(
@@ -260,7 +266,7 @@ impl View {
     }
 
     /// Keep the viewport inside the layout: no empty margins, ever.
-    pub fn clamped(self, area: Size<Pixels>) -> Self {
+    pub(crate) fn clamped(self, area: Size<Pixels>) -> Self {
         let width = area.width.as_f32();
         let height = area.height.as_f32();
         let max_x = (width - width / self.scale).max(0.0);
@@ -283,7 +289,7 @@ impl View {
 /// what makes "zoom in and descend" read as one motion: the newly visible
 /// level is always larger than it was a moment ago, never smaller.
 #[derive(Clone, Copy, Debug)]
-pub struct LayoutTransition {
+pub(crate) struct LayoutTransition {
     /// The region in the old frame, in viewport coordinates.
     src: Rect,
     /// The same region in the new frame, in viewport coordinates.
@@ -364,7 +370,7 @@ struct LayoutKey {
 /// Kept as absolute paths, not crumbs: a re-scan or a widening renumbers the
 /// tree, and crumbs would then silently point at other directories.
 #[derive(Clone, Debug, Default)]
-pub struct History {
+pub(crate) struct History {
     pub back: Vec<PathBuf>,
     pub forward: Vec<PathBuf>,
 }
@@ -375,7 +381,7 @@ const HISTORY_DEPTH: usize = 100;
 
 /// Result of the removal run, summarised for the final screen.
 #[derive(Clone, Debug, Default)]
-pub struct RunSummary {
+pub(crate) struct RunSummary {
     pub total: usize,
     pub removed: u64,
     pub bytes: u64,
@@ -393,7 +399,7 @@ pub enum DockerGroupKind {
 /// Interactive dialog state shown after generating a deterministic remote
 /// cleanup script.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GeneratedScriptDialog {
+pub(crate) struct GeneratedScriptDialog {
     pub profile_id: String,
     pub alias: String,
     pub script_path: PathBuf,
@@ -601,7 +607,7 @@ impl Drop for CleanupConfirmModal {
 }
 
 #[must_use]
-pub const fn docker_target_matches_group(
+pub(crate) const fn docker_target_matches_group(
     target: &DockerCleanTarget,
     group: DockerGroupKind,
 ) -> bool {
@@ -617,7 +623,7 @@ pub const fn docker_target_matches_group(
 }
 
 #[must_use]
-pub fn docker_short_id(id: &str) -> String {
+pub(crate) fn docker_short_id(id: &str) -> String {
     id.strip_prefix("sha256:")
         .unwrap_or(id)
         .chars()
@@ -717,7 +723,7 @@ fn selected_docker_bytes_in(
 /// Build item-level Docker confirmation checkboxes and optional permission hint
 /// from a [`DockerProbeStatus`].
 #[must_use]
-pub fn build_docker_confirm_items(
+pub(crate) fn build_docker_confirm_items(
     docker: &DockerProbeStatus,
     ai_recommended: &[DockerCleanTarget],
     locale: crate::i18n::Locale,
@@ -848,7 +854,7 @@ pub fn build_docker_confirm_items(
 
 /// Build a standalone confirmation request from a saved AI cleanup proposal.
 #[cfg(test)]
-pub fn proposal_confirm_request(
+pub(crate) fn proposal_confirm_request(
     root: PathBuf,
     proposal: &ruum_core::watchdog_config::CleanupProposal,
     locale: crate::i18n::Locale,
@@ -863,7 +869,7 @@ pub fn proposal_confirm_request(
 
 /// Build a standalone confirmation request from a saved local AI cleanup
 /// proposal and live [`DockerProbeStatus`].
-pub fn proposal_confirm_request_with_docker(
+pub(crate) fn proposal_confirm_request_with_docker(
     root: PathBuf,
     proposal: &ruum_core::watchdog_config::CleanupProposal,
     docker: &DockerProbeStatus,
@@ -894,7 +900,7 @@ pub fn proposal_confirm_request_with_docker(
 
 /// Build a standalone confirmation request from a remote SSH AI proposal.
 #[cfg(test)]
-pub fn remote_proposal_confirm_request(
+pub(crate) fn remote_proposal_confirm_request(
     root: PathBuf,
     alias: &str,
     proposal: &ruum_core::watchdog_config::CleanupProposal,
@@ -911,7 +917,7 @@ pub fn remote_proposal_confirm_request(
 
 /// Build a standalone confirmation request from a remote SSH AI proposal and
 /// snapshot [`DockerProbeStatus`].
-pub fn remote_proposal_confirm_request_with_docker(
+pub(crate) fn remote_proposal_confirm_request_with_docker(
     root: PathBuf,
     alias: &str,
     proposal: &ruum_core::watchdog_config::CleanupProposal,
@@ -1026,7 +1032,7 @@ impl Drop for RemoteConnectConfirmModal {
 
 /// Category tab shown in the Zed-style left sidebar of `Screen::Settings`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SettingsCategory {
+pub(crate) enum SettingsCategory {
     #[default]
     General,
     Watchdog,
@@ -1038,7 +1044,7 @@ pub enum SettingsCategory {
 
 /// UI state machine for in-app update checks, downloads, and installation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum UpdateUiState {
+pub(crate) enum UpdateUiState {
     #[default]
     Idle,
     Checking,
@@ -1069,7 +1075,7 @@ pub enum UpdateUiState {
 impl UpdateUiState {
     /// Return the associated [`UpdateCheckResult`] metadata when present.
     #[must_use]
-    pub const fn info(&self) -> Option<&Arc<UpdateCheckResult>> {
+    pub(crate) const fn info(&self) -> Option<&Arc<UpdateCheckResult>> {
         match self {
             Self::Available { info }
             | Self::Downloading { info, .. }
@@ -1082,7 +1088,7 @@ impl UpdateUiState {
 
     /// Return whether an available update version was explicitly skipped.
     #[must_use]
-    pub fn is_skipped(&self, settings: &UpdateSettings) -> bool {
+    pub(crate) fn is_skipped(&self, settings: &UpdateSettings) -> bool {
         match self {
             Self::Available { info } => {
                 settings.skipped_version.as_deref()
@@ -1100,7 +1106,10 @@ impl UpdateUiState {
 
     /// Whether the left icon rail should reveal the dedicated update button.
     #[must_use]
-    pub fn should_show_rail_entry(&self, settings: &UpdateSettings) -> bool {
+    pub(crate) fn should_show_rail_entry(
+        &self,
+        settings: &UpdateSettings,
+    ) -> bool {
         match self {
             Self::Available { .. } => !self.is_skipped(settings),
             Self::Downloading { .. }
@@ -1115,7 +1124,7 @@ impl UpdateUiState {
 
     /// Return the active unskipped version string for tray menu updates.
     #[must_use]
-    pub fn available_version_if_unskipped(
+    pub(crate) fn available_version_if_unskipped(
         &self,
         settings: &UpdateSettings,
     ) -> Option<&str> {
@@ -1128,7 +1137,7 @@ impl UpdateUiState {
 
     /// Whether the first-seen-per-version non-blocking banner should display.
     #[must_use]
-    pub fn should_show_banner(
+    pub(crate) fn should_show_banner(
         &self,
         settings: &UpdateSettings,
         dismissed_version: Option<&str>,
@@ -1147,7 +1156,7 @@ impl UpdateUiState {
     /// Whether opening `Check for Updates` should show the update modal
     /// immediately instead of jumping to `Settings::Updates` to re-check.
     #[must_use]
-    pub fn should_open_modal_directly(
+    pub(crate) fn should_open_modal_directly(
         &self,
         settings: &UpdateSettings,
     ) -> bool {
@@ -1167,7 +1176,7 @@ impl UpdateUiState {
 
 /// Choice presented in the first-run AI setup modal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AiSetupChoice {
+pub(crate) enum AiSetupChoice {
     RuumCloud,
     CustomApi,
     LocalCli,
@@ -1175,7 +1184,7 @@ pub enum AiSetupChoice {
 
 /// Deferred user action paused until first-run AI onboarding finishes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PendingAiSetupAction {
+pub(crate) enum PendingAiSetupAction {
     LocalAnalysis,
     SshAnalysis { profile_id: String },
     EnableWatchdogAutoAnalyze,
@@ -1183,7 +1192,7 @@ pub enum PendingAiSetupAction {
 
 /// State for the first-run 3-choice AI setup onboarding modal.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AiSetupChoiceModalState {
+pub(crate) struct AiSetupChoiceModalState {
     pub pending_action: PendingAiSetupAction,
 }
 
@@ -1194,7 +1203,7 @@ const CLOUD_REFRESH_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// Active step inside `CloudBillingModal`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BillingModalStep {
+pub(crate) enum BillingModalStep {
     #[default]
     SelectPlan,
     Checkout,
@@ -1202,7 +1211,7 @@ pub enum BillingModalStep {
 
 /// State for the Ruum Cloud pass billing & Alipay QR checkout modal.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BillingModalState {
+pub(crate) struct BillingModalState {
     pub step: BillingModalStep,
     pub plans: Option<BillingPlansSnapshot>,
     pub loading_plans: bool,
@@ -1235,7 +1244,7 @@ fn is_alipay_qr_wrapper_page(raw: &str) -> bool {
 /// `purchase_qr_code` is empty, or when `purchase_qr_code` is Alipay's hosted
 /// `mobilecodec.alipay.com/show.htm` wrapper page (preventing nested QR scans).
 #[must_use]
-pub fn select_billing_qr_payload(
+pub(crate) fn select_billing_qr_payload(
     purchase_url: Option<&str>,
     purchase_qr_code: Option<&str>,
 ) -> Option<String> {
@@ -1260,7 +1269,9 @@ pub fn select_billing_qr_payload(
 
 /// Official Ruum support / donation anchor URL for `locale`.
 #[must_use]
-pub const fn ruum_support_url(locale: crate::i18n::Locale) -> &'static str {
+pub(crate) const fn ruum_support_url(
+    locale: crate::i18n::Locale,
+) -> &'static str {
     match locale {
         crate::i18n::Locale::En => "https://ruum.jsonlee12138.com/#support",
         crate::i18n::Locale::Zh => "https://ruum.jsonlee12138.com/zh/#support",
@@ -1276,7 +1287,7 @@ pub const fn ruum_support_url(locale: crate::i18n::Locale) -> &'static str {
 /// `file:`). Under `#[cfg(test)]`, loopback `http://` (`127.0.0.1`,
 /// `localhost`, `[::1]`) is also allowed for offline test stubs.
 #[must_use]
-pub fn select_safe_billing_browser_url(
+pub(crate) fn select_safe_billing_browser_url(
     purchase_url: Option<&str>,
     purchase_qr_code: Option<&str>,
 ) -> Option<String> {
@@ -1315,7 +1326,7 @@ const fn is_loopback_host(host: Option<&url::Host<&str>>) -> bool {
 
 /// Format a UTC Unix timestamp in seconds as `YYYY-MM-DD`.
 #[must_use]
-pub fn format_unix_date_ymd(secs: u64) -> String {
+pub(crate) fn format_unix_date_ymd(secs: u64) -> String {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     // Howard Hinnant's civil-from-days conversion (proleptic Gregorian).
     let z = days + 719_468;
@@ -1333,7 +1344,7 @@ pub fn format_unix_date_ymd(secs: u64) -> String {
 
 /// Detect whether a formatted error indicates missing/exhausted cloud payment.
 #[must_use]
-pub fn is_cloud_payment_required_message(err: &str) -> bool {
+pub(crate) fn is_cloud_payment_required_message(err: &str) -> bool {
     err.contains("ENTITLEMENT_PAYMENT_REQUIRED")
         || err.contains("INFERENCE_MODEL_NOT_ALLOWED")
         || err.contains("Free trial exhausted or Cloud Pro expired")
@@ -1348,14 +1359,14 @@ pub fn is_cloud_payment_required_message(err: &str) -> bool {
 
 /// Unique key identifying a host tab in the Explore top bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum HostTabKey {
+pub(crate) enum HostTabKey {
     #[default]
     Local,
     Ssh(String),
 }
 
 /// Per-tab Explore session snapshot preserved across host tab switches.
-pub struct ExploreSessionSnapshot {
+pub(crate) struct ExploreSessionSnapshot {
     pub root_path: PathBuf,
     pub scan_root: PathBuf,
     pub tree: Option<Arc<Node>>,
@@ -1493,23 +1504,23 @@ impl Default for ExploreSessionSnapshot {
 
 impl ExploreSessionSnapshot {
     #[must_use]
-    pub const fn is_scanning_local(&self) -> bool {
+    pub(crate) const fn is_scanning_local(&self) -> bool {
         self.scan.is_some() || self.joined_local_scan.is_some()
     }
 
     #[must_use]
-    pub const fn is_scanning_remote(&self) -> bool {
+    pub(crate) const fn is_scanning_remote(&self) -> bool {
         self.remote_scan.is_some() || self.joined_remote_scan.is_some()
     }
 
     #[must_use]
-    pub const fn is_scanning_any(&self) -> bool {
+    pub(crate) const fn is_scanning_any(&self) -> bool {
         self.is_scanning_local() || self.is_scanning_remote()
     }
 }
 
 /// A host tab entry in the Explore top bar.
-pub struct ExploreHostTab {
+pub(crate) struct ExploreHostTab {
     pub key: HostTabKey,
     pub label: String,
     pub session: Option<ExploreSessionSnapshot>,
@@ -1518,7 +1529,7 @@ pub struct ExploreHostTab {
 /// Draft form state for the Settings page, isolated from committed config
 /// until the user explicitly saves.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WatchdogSettingsDraft {
+pub(crate) struct WatchdogSettingsDraft {
     pub power_preset: crate::power::PowerEfficiency,
     pub apparent_size: bool,
     pub include_hidden: bool,
@@ -1544,7 +1555,7 @@ impl Default for WatchdogSettingsDraft {
 
 impl WatchdogSettingsDraft {
     #[must_use]
-    pub fn from_configs(app: &AppSettings, ai: &AiConfig) -> Self {
+    pub(crate) fn from_configs(app: &AppSettings, ai: &AiConfig) -> Self {
         Self {
             power_preset: crate::power::PowerEfficiency::parse(
                 &app.power_preset,
@@ -1570,7 +1581,7 @@ impl WatchdogSettingsDraft {
     /// Resolve effective runtime family from explicit `runtime_kind` or
     /// legacy `ai_provider`.
     #[must_use]
-    pub const fn effective_runtime_kind(&self) -> AiRuntimeKind {
+    pub(crate) const fn effective_runtime_kind(&self) -> AiRuntimeKind {
         if let Some(kind) = self.runtime_kind {
             return kind;
         }
@@ -1585,7 +1596,7 @@ impl WatchdogSettingsDraft {
 
     /// Resolve effective `ai-dock` preset/spec identifier.
     #[must_use]
-    pub fn effective_spec_id(&self) -> &str {
+    pub(crate) fn effective_spec_id(&self) -> &str {
         let trimmed = self.spec_id.trim();
         if !trimmed.is_empty() {
             return trimmed;
@@ -1607,7 +1618,7 @@ impl WatchdogSettingsDraft {
 
     /// Whether the draft currently selects built-in Ruum Cloud.
     #[must_use]
-    pub fn is_ruum_cloud(&self) -> bool {
+    pub(crate) fn is_ruum_cloud(&self) -> bool {
         self.effective_runtime_kind() == AiRuntimeKind::Adk
             && (self.ai_provider == AiCliProvider::RuumCloud
                 || self.spec_id.trim() == "ruum-cloud")
@@ -1647,7 +1658,7 @@ fn display_ai_config_label(
 }
 
 /// Everything the app knows and everything it can do.
-pub struct Ruum {
+pub(crate) struct Ruum {
     /// Active UI locale (`En`, `Zh`, `Ja`, `Ko`).
     pub locale: crate::i18n::Locale,
     /// The directory the tree was scanned from.
@@ -2094,7 +2105,7 @@ fn open_db_for_background(db_path: Option<&Path>) -> Option<StorageDb> {
     }
 }
 
-pub const fn is_usable_ai_report_checked(
+pub(crate) const fn is_usable_ai_report_checked(
     report: &ruum_core::ai::DetectionReport,
     require_version: bool,
 ) -> bool {
@@ -2107,7 +2118,7 @@ pub const fn is_usable_ai_report_checked(
     }
 }
 
-pub const fn is_usable_ai_report(
+pub(crate) const fn is_usable_ai_report(
     report: &ruum_core::ai::DetectionReport,
 ) -> bool {
     is_usable_ai_report_checked(report, !cfg!(test))
@@ -2115,7 +2126,7 @@ pub const fn is_usable_ai_report(
 
 impl Ruum {
     #[cfg(test)]
-    pub fn new(
+    pub(crate) fn new(
         root_path: PathBuf,
         options: ScanOptions,
         depth: u32,
@@ -2125,7 +2136,7 @@ impl Ruum {
     }
 
     #[cfg(test)]
-    pub fn open(
+    pub(crate) fn open(
         root_path: PathBuf,
         options: ScanOptions,
         depth: u32,
@@ -2167,7 +2178,7 @@ impl Ruum {
 
     /// Startup without a scan: discovering roots is not consent to walk one.
     #[cfg(test)]
-    pub fn choose(
+    pub(crate) fn choose(
         options: ScanOptions,
         depth: u32,
         remote: Option<String>,
@@ -2195,7 +2206,7 @@ impl Ruum {
         )
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "internal window bootstrap passes launch flags and shared store"
     )]
@@ -2630,7 +2641,7 @@ impl Ruum {
     /// screens a tree it already has instead of waiting on a real one. A
     /// feature that opens an archived scan would use this too.
     #[cfg(test)]
-    pub fn with_tree(
+    pub(crate) fn with_tree(
         root_path: PathBuf,
         tree: Node,
         options: ScanOptions,
@@ -2661,7 +2672,11 @@ impl Ruum {
 
     /// Scan a different root from scratch. Marks are kept; a mark outside
     /// the new root is shown as kept back, never removed.
-    pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<'_, Self>) {
+    pub(crate) fn set_root(
+        &mut self,
+        root: PathBuf,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.remote.is_some() {
             self.root_path = root;
             self.remote_disk = false;
@@ -2703,7 +2718,11 @@ impl Ruum {
     /// Memoized: the tree already measured is handed to the walk and reused
     /// where it is reached, so only what is new at the wider level is read,
     /// and the current view stays on screen until the wider tree lands.
-    pub fn widen_to(&mut self, above: PathBuf, cx: &mut Context<'_, Self>) {
+    pub(crate) fn widen_to(
+        &mut self,
+        above: PathBuf,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.remote.is_some() {
             self.set_root(above, cx);
             return;
@@ -2814,7 +2833,7 @@ impl Ruum {
     }
 
     /// Reload saved SSH server cards from `ruum.db` (metadata only, zero keychain).
-    pub fn reload_ssh_profiles(&mut self) {
+    pub(crate) fn reload_ssh_profiles(&mut self) {
         if let Some(db) = self.open_existing_db()
             && let Ok(profiles) = db.list_ssh_profiles()
         {
@@ -2823,7 +2842,7 @@ impl Ruum {
     }
 
     /// Enqueue an MCP remote SSH connection confirmation request.
-    pub fn enqueue_remote_connect_confirm(
+    pub(crate) fn enqueue_remote_connect_confirm(
         &mut self,
         request: RemoteConnectConfirmRequest,
         responder: Option<
@@ -2844,7 +2863,10 @@ impl Ruum {
     }
 
     /// Approve the active remote SSH connection modal and promote any queued next request.
-    pub fn approve_remote_connect(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn approve_remote_connect(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if let Some(mut modal) = self.remote_connect_confirm.take() {
             let _ = modal.approve();
         }
@@ -2852,7 +2874,7 @@ impl Ruum {
     }
 
     /// Deny the active remote SSH connection modal and promote any queued next request.
-    pub fn deny_remote_connect(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn deny_remote_connect(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(mut modal) = self.remote_connect_confirm.take() {
             let _ = modal.deny();
         }
@@ -2870,7 +2892,7 @@ impl Ruum {
     }
 
     /// Switch primary screen from the icon rail or app menu shortcuts.
-    pub fn navigate_rail(
+    pub(crate) fn navigate_rail(
         &mut self,
         target: Screen,
         cx: &mut Context<'_, Self>,
@@ -2963,7 +2985,7 @@ impl Ruum {
 
     /// `V` / breadcrumb root click: open the directory & mount picker modal
     /// in the current window aligned with the active host tab (local or SSH).
-    pub fn open_volumes(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_volumes(&mut self, cx: &mut Context<'_, Self>) {
         if self.run.is_some()
             || matches!(self.screen, Screen::Review | Screen::Running)
         {
@@ -2990,7 +3012,7 @@ impl Ruum {
 
     /// Open the directory & mount picker modal for a remote SSH profile using
     /// read-only `RemoteRoots::discover_with_session` (without probing/scanning).
-    pub fn open_remote_volumes_modal(
+    pub(crate) fn open_remote_volumes_modal(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -3083,7 +3105,7 @@ impl Ruum {
 
     /// Discover local mounts and volumes without probing or depending on any
     /// active remote SSH session.
-    pub fn load_local_volumes(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn load_local_volumes(&mut self, cx: &mut Context<'_, Self>) {
         if !self.volumes_open {
             return;
         }
@@ -3144,7 +3166,7 @@ impl Ruum {
         cx.notify();
     }
 
-    pub fn prepare_picker_inputs(
+    pub(crate) fn prepare_picker_inputs(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3171,7 +3193,7 @@ impl Ruum {
     /// Guards both `Change` and `PressEnter` against active IME composition
     /// (`marked_text_range().is_some()`, equivalent to `isComposing`) so CJK
     /// preedit keystrokes never filter prematurely or close the box.
-    pub fn prepare_find_input(
+    pub(crate) fn prepare_find_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3289,7 +3311,11 @@ impl Ruum {
 
     /// Whether the Explore inline filter input currently has an active IME
     /// composition (marked text range).
-    pub fn is_find_composing(&self, window: &mut Window, cx: &mut App) -> bool {
+    pub(crate) fn is_find_composing(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         use gpui_kit::EntityInputHandler as _;
 
         self.find_input.as_ref().is_some_and(|input| {
@@ -3302,7 +3328,7 @@ impl Ruum {
     /// Move keyboard focus into `find_input` without double-triggering
     /// `BlinkCursor` (`window.focus` fires `on_focus` once instead of toggling
     /// cursor visibility off via `InputState::focus`).
-    pub fn focus_find_input(
+    pub(crate) fn focus_find_input(
         &mut self,
         select_all: bool,
         window: &mut Window,
@@ -3322,14 +3348,14 @@ impl Ruum {
 
     /// Whether the Explore inline name-filter input currently owns focus.
     #[must_use]
-    pub fn is_find_focused(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn is_find_focused(&self, window: &Window, cx: &App) -> bool {
         self.find_input.as_ref().is_some_and(|input| {
             input.read(cx).focus_handle(cx).is_focused(window)
         })
     }
 
     /// Open the Explore inline filter box and immediately move focus into it.
-    pub fn open_find_input(
+    pub(crate) fn open_find_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3340,7 +3366,7 @@ impl Ruum {
     }
 
     /// Clear the Explore inline filter query and return focus to the treemap.
-    pub fn clear_find_input(
+    pub(crate) fn clear_find_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3354,7 +3380,7 @@ impl Ruum {
     }
 
     /// Whether any text input currently owns keyboard focus.
-    pub fn is_editing(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn is_editing(&self, window: &Window, cx: &App) -> bool {
         let inputs = [
             &self.find_input,
             &self.picker_path,
@@ -3390,7 +3416,7 @@ impl Ruum {
 
     /// Probe CLI registration status off the UI thread. Local Docker is probed
     /// concurrently via [`Self::refresh_local_docker`].
-    pub fn probe_system_statuses(cx: &Context<'_, Self>) {
+    pub(crate) fn probe_system_statuses(cx: &Context<'_, Self>) {
         if cfg!(test) {
             return;
         }
@@ -3413,7 +3439,7 @@ impl Ruum {
     }
 
     /// Refresh local Docker daemon & usage status off the UI thread.
-    pub fn refresh_local_docker(cx: &Context<'_, Self>) {
+    pub(crate) fn refresh_local_docker(cx: &Context<'_, Self>) {
         if cfg!(test) {
             return;
         }
@@ -3433,7 +3459,10 @@ impl Ruum {
 
     /// Refresh local Docker status from `Screen::Docker` (uses mock runner
     /// under tests).
-    pub fn refresh_local_docker_now(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn refresh_local_docker_now(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.local_docker_probing {
             return;
         }
@@ -3468,7 +3497,7 @@ impl Ruum {
     }
 
     /// Refresh Docker metrics for the active remote SSH tab via a remote scan.
-    pub fn refresh_remote_docker(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn refresh_remote_docker(&mut self, cx: &mut Context<'_, Self>) {
         if self.remote.is_none() || self.docker_probing {
             return;
         }
@@ -3486,11 +3515,14 @@ impl Ruum {
     /// Return whether the local Docker daemon is currently running and probed
     /// as [`DockerProbeStatus::Available`].
     #[must_use]
-    pub const fn has_local_docker_daemon(&self) -> bool {
+    pub(crate) const fn has_local_docker_daemon(&self) -> bool {
         matches!(self.local_docker, DockerProbeStatus::Available(_))
     }
 
-    pub fn apply_local_docker_status(&mut self, status: DockerProbeStatus) {
+    pub(crate) fn apply_local_docker_status(
+        &mut self,
+        status: DockerProbeStatus,
+    ) {
         self.local_docker = status;
         self.sync_local_docker_defaults();
         if self.has_local_docker_daemon() {
@@ -3522,13 +3554,16 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn local_docker_status(&self) -> DockerProbeStatus {
+    pub(crate) fn local_docker_status(&self) -> DockerProbeStatus {
         self.local_docker.clone()
     }
 
     /// Open the centered remote Docker inspection & script modal for the active
     /// remote SSH tab.
-    pub fn open_remote_docker_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_remote_docker_modal(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.remote.is_none()
             || !matches!(self.docker, DockerProbeStatus::Available(_))
             || self.run.is_some()
@@ -3547,7 +3582,10 @@ impl Ruum {
     }
 
     /// Close the remote Docker modal and return focus to the root view.
-    pub fn close_remote_docker_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_remote_docker_modal(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !self.remote_docker_modal_open {
             return;
         }
@@ -3557,13 +3595,13 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn local_docker_items(
+    pub(crate) fn local_docker_items(
         &self,
     ) -> (Vec<DockerConfirmItem>, Option<String>) {
         build_docker_confirm_items(&self.local_docker, &[], self.locale)
     }
 
-    pub fn sync_local_docker_defaults(&mut self) {
+    pub(crate) fn sync_local_docker_defaults(&mut self) {
         sync_docker_defaults_for(
             &self.local_docker,
             &mut self.local_docker_checked,
@@ -3572,18 +3610,21 @@ impl Ruum {
         );
     }
 
-    pub fn ensure_local_docker_initialized(&mut self) {
+    pub(crate) fn ensure_local_docker_initialized(&mut self) {
         if !self.local_docker_initialized {
             self.sync_local_docker_defaults();
         }
     }
 
-    pub fn toggle_local_docker_target(&mut self, target: &DockerCleanTarget) {
+    pub(crate) fn toggle_local_docker_target(
+        &mut self,
+        target: &DockerCleanTarget,
+    ) {
         self.ensure_local_docker_initialized();
         toggle_docker_target_in(&mut self.local_docker_checked, target);
     }
 
-    pub fn select_all_local_docker(&mut self) {
+    pub(crate) fn select_all_local_docker(&mut self) {
         self.ensure_local_docker_initialized();
         select_all_docker_in(
             &self.local_docker,
@@ -3592,12 +3633,12 @@ impl Ruum {
         );
     }
 
-    pub fn select_none_local_docker(&mut self) {
+    pub(crate) fn select_none_local_docker(&mut self) {
         self.local_docker_checked.clear();
         self.local_docker_initialized = true;
     }
 
-    pub fn toggle_local_docker_group(&mut self, group: DockerGroupKind) {
+    pub(crate) fn toggle_local_docker_group(&mut self, group: DockerGroupKind) {
         self.ensure_local_docker_initialized();
         toggle_docker_group_in(
             &self.local_docker,
@@ -3608,7 +3649,9 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn selected_local_docker_targets(&self) -> Vec<DockerCleanTarget> {
+    pub(crate) fn selected_local_docker_targets(
+        &self,
+    ) -> Vec<DockerCleanTarget> {
         selected_docker_targets_in(
             &self.local_docker,
             &self.local_docker_checked,
@@ -3616,7 +3659,7 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn selected_local_docker_bytes(&self) -> u64 {
+    pub(crate) fn selected_local_docker_bytes(&self) -> u64 {
         selected_docker_bytes_in(
             &self.local_docker,
             &self.local_docker_checked,
@@ -3625,13 +3668,13 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn review_docker_items(
+    pub(crate) fn review_docker_items(
         &self,
     ) -> (Vec<DockerConfirmItem>, Option<String>) {
         build_docker_confirm_items(&self.docker, &[], self.locale)
     }
 
-    pub fn sync_review_docker_defaults(&mut self) {
+    pub(crate) fn sync_review_docker_defaults(&mut self) {
         sync_docker_defaults_for(
             &self.docker,
             &mut self.review_docker_checked,
@@ -3640,18 +3683,21 @@ impl Ruum {
         );
     }
 
-    pub fn ensure_review_docker_initialized(&mut self) {
+    pub(crate) fn ensure_review_docker_initialized(&mut self) {
         if !self.review_docker_initialized {
             self.sync_review_docker_defaults();
         }
     }
 
-    pub fn toggle_review_docker_target(&mut self, target: &DockerCleanTarget) {
+    pub(crate) fn toggle_review_docker_target(
+        &mut self,
+        target: &DockerCleanTarget,
+    ) {
         self.ensure_review_docker_initialized();
         toggle_docker_target_in(&mut self.review_docker_checked, target);
     }
 
-    pub fn select_all_review_docker(&mut self) {
+    pub(crate) fn select_all_review_docker(&mut self) {
         self.ensure_review_docker_initialized();
         select_all_docker_in(
             &self.docker,
@@ -3660,12 +3706,15 @@ impl Ruum {
         );
     }
 
-    pub fn select_none_review_docker(&mut self) {
+    pub(crate) fn select_none_review_docker(&mut self) {
         self.review_docker_checked.clear();
         self.review_docker_initialized = true;
     }
 
-    pub fn toggle_review_docker_group(&mut self, group: DockerGroupKind) {
+    pub(crate) fn toggle_review_docker_group(
+        &mut self,
+        group: DockerGroupKind,
+    ) {
         self.ensure_review_docker_initialized();
         toggle_docker_group_in(
             &self.docker,
@@ -3676,12 +3725,14 @@ impl Ruum {
     }
 
     #[must_use]
-    pub fn selected_review_docker_targets(&self) -> Vec<DockerCleanTarget> {
+    pub(crate) fn selected_review_docker_targets(
+        &self,
+    ) -> Vec<DockerCleanTarget> {
         selected_docker_targets_in(&self.docker, &self.review_docker_checked)
     }
 
     #[must_use]
-    pub fn selected_review_docker_bytes(&self) -> u64 {
+    pub(crate) fn selected_review_docker_bytes(&self) -> u64 {
         selected_docker_bytes_in(
             &self.docker,
             &self.review_docker_checked,
@@ -3690,7 +3741,7 @@ impl Ruum {
     }
 
     /// Re-read watchdog persistent state and latest AI proposal from `ruum.db`.
-    pub fn reload_watchdog_state(&mut self) {
+    pub(crate) fn reload_watchdog_state(&mut self) {
         if let Some(db) = self.open_existing_db() {
             if let Ok(wd) = db.watchdog()
                 && let Ok(st) = wd.load_state()
@@ -3722,7 +3773,7 @@ impl Ruum {
 
     /// Switch the active left-sidebar category on the Settings page without
     /// discarding unsaved draft edits.
-    pub fn set_settings_category(
+    pub(crate) fn set_settings_category(
         &mut self,
         category: SettingsCategory,
         cx: &mut Context<'_, Self>,
@@ -3735,13 +3786,13 @@ impl Ruum {
     }
 
     /// Toggle the Webhook Setup Tutorial & JSON Payload Guide card.
-    pub fn toggle_webhook_guide(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn toggle_webhook_guide(&mut self, cx: &mut Context<'_, Self>) {
         self.webhook_guide_open = !self.webhook_guide_open;
         cx.notify();
     }
 
     /// Reload saved webhook endpoints from `ruum.db`.
-    pub fn reload_webhooks(&mut self) {
+    pub(crate) fn reload_webhooks(&mut self) {
         if let Some(db) = self.open_existing_db() {
             if let Ok(list) = db.list_webhooks() {
                 self.webhooks = list;
@@ -3753,7 +3804,7 @@ impl Ruum {
     }
 
     /// Open the inline webhook form to add a new endpoint.
-    pub fn open_add_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_add_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
         self.webhook_form_open = true;
         self.webhook_form_editing_id = None;
         self.webhook_form_enabled = true;
@@ -3763,7 +3814,7 @@ impl Ruum {
     }
 
     /// Open the inline webhook form populated from an existing endpoint.
-    pub fn open_edit_webhook_form(
+    pub(crate) fn open_edit_webhook_form(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -3781,7 +3832,7 @@ impl Ruum {
     }
 
     /// Close the inline webhook form without saving.
-    pub fn close_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
         self.webhook_form_open = false;
         self.webhook_form_editing_id = None;
         self.webhook_form_error = None;
@@ -3790,7 +3841,7 @@ impl Ruum {
     }
 
     /// Sync inline webhook form text inputs from the editing endpoint or defaults.
-    pub fn sync_webhook_form_inputs(
+    pub(crate) fn sync_webhook_form_inputs(
         &self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -3828,7 +3879,7 @@ impl Ruum {
     }
 
     /// Validate and save the inline webhook endpoint form to `ruum.db`.
-    pub fn save_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn save_webhook_form(&mut self, cx: &mut Context<'_, Self>) {
         let name = self
             .webhook_input_name
             .as_ref()
@@ -3951,7 +4002,7 @@ impl Ruum {
     }
 
     /// Toggle whether a saved webhook endpoint is enabled.
-    pub fn toggle_webhook_enabled(
+    pub(crate) fn toggle_webhook_enabled(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -3985,7 +4036,7 @@ impl Ruum {
     }
 
     /// Delete a saved webhook endpoint from `ruum.db`.
-    pub fn delete_webhook_endpoint(
+    pub(crate) fn delete_webhook_endpoint(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -4024,7 +4075,7 @@ impl Ruum {
     }
 
     /// Send a test POST payload to a configured webhook endpoint off UI thread.
-    pub fn test_webhook_endpoint_now(
+    pub(crate) fn test_webhook_endpoint_now(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -4079,7 +4130,7 @@ impl Ruum {
     /// Reload all Settings sections (`app_settings`, `watchdog_config`,
     /// `webhook_endpoints`, `ai_config`) from `ruum.db`, reset draft, and
     /// schedule text input synchronization.
-    pub fn reload_watchdog_config_and_prepare_settings(&mut self) {
+    pub(crate) fn reload_watchdog_config_and_prepare_settings(&mut self) {
         if let Some(db) = self.open_existing_db() {
             if let Ok(app_s) = db.load_app_settings() {
                 self.app_settings = app_s;
@@ -4113,7 +4164,7 @@ impl Ruum {
     }
 
     /// Write all Settings text inputs from committed config structs.
-    pub fn sync_watchdog_inputs_from_config(
+    pub(crate) fn sync_watchdog_inputs_from_config(
         &self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -4173,7 +4224,7 @@ impl Ruum {
     }
 
     /// Initialize text input entities for the Settings page if absent.
-    pub fn ensure_watchdog_inputs(
+    pub(crate) fn ensure_watchdog_inputs(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -4347,7 +4398,7 @@ impl Ruum {
     }
 
     /// Initialize the Settings `RedeemCodeControl` input entity if absent.
-    pub fn ensure_cloud_settings_redeem_input(
+    pub(crate) fn ensure_cloud_settings_redeem_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -4359,7 +4410,7 @@ impl Ruum {
     }
 
     /// Clear the redemption code input after a successful redemption.
-    pub fn clear_cloud_redeem_inputs(
+    pub(crate) fn clear_cloud_redeem_inputs(
         &self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -4466,17 +4517,17 @@ impl Ruum {
 
     /// Switch the active UI locale in tests.
     #[cfg(test)]
-    pub const fn set_locale(&mut self, locale: crate::i18n::Locale) {
+    pub(crate) const fn set_locale(&mut self, locale: crate::i18n::Locale) {
         self.locale = locale;
     }
 
     /// Current resolved window title.
-    pub fn window_title(&self) -> &str {
+    pub(crate) fn window_title(&self) -> &str {
         &self.window_title
     }
 
     /// Show a floating toast notification that auto-dismisses after 4 seconds.
-    pub fn push_toast(
+    pub(crate) fn push_toast(
         &mut self,
         message: impl Into<String>,
         status: Status,
@@ -4504,7 +4555,7 @@ impl Ruum {
     }
 
     /// Dismiss the active floating toast notification immediately.
-    pub fn dismiss_toast(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn dismiss_toast(&mut self, cx: &mut Context<'_, Self>) {
         self.toast_epoch = self.toast_epoch.wrapping_add(1);
         if self.notice.take().is_some() {
             cx.notify();
@@ -4535,7 +4586,7 @@ impl Ruum {
     }
 
     /// Switch the configured AI CLI provider and reset stale model/speed state.
-    pub fn set_watchdog_provider(
+    pub(crate) fn set_watchdog_provider(
         &mut self,
         provider: ruum_core::watchdog_config::AiCliProvider,
         cx: &mut Context<'_, Self>,
@@ -4573,7 +4624,7 @@ impl Ruum {
     }
 
     /// Switch top-level AI runtime tier (`Ruum Cloud | API | ACP | CLI`).
-    pub fn set_ai_runtime_mode(
+    pub(crate) fn set_ai_runtime_mode(
         &mut self,
         runtime: AiRuntimeKind,
         cloud: bool,
@@ -4648,7 +4699,7 @@ impl Ruum {
     }
 
     /// Select a concrete CLI or ACP specification within the current tier.
-    pub fn set_ai_spec_id(
+    pub(crate) fn set_ai_spec_id(
         &mut self,
         spec_id: impl Into<String>,
         cx: &mut Context<'_, Self>,
@@ -4679,7 +4730,7 @@ impl Ruum {
     }
 
     /// Toggle the ACP session lifetime mode (`OneShot` vs `Persistent`).
-    pub fn set_acp_session_mode(
+    pub(crate) fn set_acp_session_mode(
         &mut self,
         mode: AcpSessionModeSetting,
         cx: &mut Context<'_, Self>,
@@ -4751,7 +4802,7 @@ impl Ruum {
     }
 
     /// Refresh local CLI and ACP installation status via `ai-dock::LocalDetector`.
-    pub fn detect_local_ai_tools(
+    pub(crate) fn detect_local_ai_tools(
         &mut self,
         notify_toast: bool,
         cx: &Context<'_, Self>,
@@ -4825,7 +4876,7 @@ impl Ruum {
     }
 
     /// Probe whether Ruum MCP is provisioned for the active CLI/ACP target.
-    pub fn check_ai_provision_status(&mut self, cx: &Context<'_, Self>) {
+    pub(crate) fn check_ai_provision_status(&mut self, cx: &Context<'_, Self>) {
         if cfg!(test) {
             return;
         }
@@ -4855,7 +4906,7 @@ impl Ruum {
     }
 
     /// Synchronize Ruum's read-only MCP config into the selected CLI/ACP tool.
-    pub fn provision_ai_mcp(&mut self, cx: &Context<'_, Self>) {
+    pub(crate) fn provision_ai_mcp(&mut self, cx: &Context<'_, Self>) {
         if self.ai_provisioning {
             return;
         }
@@ -4906,21 +4957,23 @@ impl Ruum {
 
     /// Parse cached Ruum Cloud entitlement from `cloud_state.entitlement_json`.
     #[must_use]
-    pub fn cached_cloud_entitlement(&self) -> Option<EntitlementSnapshot> {
+    pub(crate) fn cached_cloud_entitlement(
+        &self,
+    ) -> Option<EntitlementSnapshot> {
         let raw = self.cloud_state.entitlement_json.as_deref()?;
         serde_json::from_str::<EntitlementSnapshot>(raw).ok()
     }
 
     /// Parse cached Ruum Cloud billing plans from `cloud_state.plans_json`.
     #[must_use]
-    pub fn cached_cloud_plans(&self) -> Option<BillingPlansSnapshot> {
+    pub(crate) fn cached_cloud_plans(&self) -> Option<BillingPlansSnapshot> {
         let raw = self.cloud_state.plans_json.as_deref()?;
         serde_json::from_str::<BillingPlansSnapshot>(raw).ok()
     }
 
     /// Parse cached Ruum Cloud virtual models from `cloud_state.models_json`.
     #[must_use]
-    pub fn cached_cloud_models(&self) -> Vec<CloudVirtualModel> {
+    pub(crate) fn cached_cloud_models(&self) -> Vec<CloudVirtualModel> {
         let Some(raw) = self.cloud_state.models_json.as_deref() else {
             return Vec::new();
         };
@@ -4937,7 +4990,7 @@ impl Ruum {
     }
 
     /// Reload cached `cloud_state` from `SQLite` without touching keychain/network.
-    pub fn reload_cloud_state(&mut self) {
+    pub(crate) fn reload_cloud_state(&mut self) {
         if let Some(db) = self.open_existing_db()
             && let Ok(cloud) = db.load_cloud_state()
         {
@@ -4949,7 +5002,7 @@ impl Ruum {
     ///
     /// Only clears a selected `Some(id)` back to `None` when `models` is
     /// non-empty and no available model matches `id`.
-    pub fn sync_selected_cloud_model(&mut self) {
+    pub(crate) fn sync_selected_cloud_model(&mut self) {
         let models = self.cached_cloud_models();
         if models.is_empty() {
             return;
@@ -5001,13 +5054,16 @@ impl Ruum {
 
     /// Select `Auto (Recommended)` (`None`) for Ruum Cloud and persist to
     /// both `cloud_state.selected_model_id` and `ai_config.model`.
-    pub fn select_cloud_model_auto(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn select_cloud_model_auto(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.persist_cloud_model_selection(None, cx);
     }
 
     /// Select an available Ruum Cloud virtual model and persist to both
     /// `cloud_state.selected_model_id` and `ai_config.model`.
-    pub fn select_cloud_model(
+    pub(crate) fn select_cloud_model(
         &mut self,
         model_id: &str,
         cx: &mut Context<'_, Self>,
@@ -5022,7 +5078,7 @@ impl Ruum {
 
     /// Fetch Ruum Cloud virtual models off the UI thread, reload `cloud_state`,
     /// validate current selection (preserving `Auto`), and toast the outcome.
-    pub fn fetch_cloud_models(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn fetch_cloud_models(&mut self, cx: &mut Context<'_, Self>) {
         if self.cloud_fetching_models {
             return;
         }
@@ -5092,7 +5148,7 @@ impl Ruum {
     }
 
     /// Set Watchdog auto-analyze, gating first-run onboarding on `!setup_completed`.
-    pub fn set_watchdog_ai_auto_analyze(
+    pub(crate) fn set_watchdog_ai_auto_analyze(
         &mut self,
         enabled: bool,
         cx: &mut Context<'_, Self>,
@@ -5112,7 +5168,7 @@ impl Ruum {
     }
 
     /// Toggle Watchdog auto-analyze from the Settings checkbox.
-    pub fn toggle_watchdog_ai_auto_analyze(
+    pub(crate) fn toggle_watchdog_ai_auto_analyze(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -5122,7 +5178,10 @@ impl Ruum {
 
     /// Dismiss the first-run AI setup modal without marking `setup_completed`
     /// or touching keychain/network.
-    pub fn cancel_ai_setup_choice(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn cancel_ai_setup_choice(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.ai_setup_choice_modal.take().is_some() {
             self.focus_request = Some(FocusTarget::Root);
             cx.notify();
@@ -5131,7 +5190,7 @@ impl Ruum {
 
     /// Confirm an onboarding backend choice, persist `setup_completed = true`,
     /// and resume the deferred action.
-    pub fn confirm_ai_setup_choice(
+    pub(crate) fn confirm_ai_setup_choice(
         &mut self,
         choice: AiSetupChoice,
         cx: &mut Context<'_, Self>,
@@ -5200,13 +5259,13 @@ impl Ruum {
     }
 
     /// Open the localized official support / donation section in the browser.
-    pub fn open_support_website(&self, cx: &App) {
+    pub(crate) fn open_support_website(&self, cx: &App) {
         cx.open_url(ruum_support_url(self.locale));
     }
 
     /// Open the Ruum Cloud pass billing modal, hydrating cached plans at 0ms
     /// when available while silently refreshing plans in the background.
-    pub fn open_billing_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_billing_modal(&mut self, cx: &mut Context<'_, Self>) {
         let now_secs = current_unix_secs();
         if let Some(ent) = self.cached_cloud_entitlement()
             && ent.is_alipay_active_at(now_secs)
@@ -5261,7 +5320,7 @@ impl Ruum {
     }
 
     /// Retry loading Ruum Cloud billing plans for the active modal.
-    pub fn retry_billing_plans(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn retry_billing_plans(&mut self, cx: &mut Context<'_, Self>) {
         let Some(modal) = self.billing_modal.as_mut() else {
             return;
         };
@@ -5344,7 +5403,7 @@ impl Ruum {
     }
 
     /// Close the Ruum Cloud billing modal and invalidate any active poll loop.
-    pub fn close_billing_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_billing_modal(&mut self, cx: &mut Context<'_, Self>) {
         self.billing_modal_epoch = self.billing_modal_epoch.wrapping_add(1);
         if self.billing_modal.take().is_some() {
             self.focus_request = Some(FocusTarget::Root);
@@ -5353,7 +5412,7 @@ impl Ruum {
     }
 
     /// Select a SKU card in Step 1 (`SelectPlan`) without triggering any network call.
-    pub fn select_billing_sku(
+    pub(crate) fn select_billing_sku(
         &mut self,
         sku_id: String,
         cx: &mut Context<'_, Self>,
@@ -5373,7 +5432,7 @@ impl Ruum {
 
     /// Confirm the selected SKU in Step 1 (`SelectPlan`) and advance to Step 2
     /// (`Checkout`), creating the purchase order.
-    pub fn confirm_billing_plan(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn confirm_billing_plan(&mut self, cx: &mut Context<'_, Self>) {
         let Some(sku_id) = self
             .billing_modal
             .as_ref()
@@ -5392,7 +5451,7 @@ impl Ruum {
     }
 
     /// Return from QR checkout view (`Checkout`) to SKU plan selection (`SelectPlan`).
-    pub fn back_to_billing_plans(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn back_to_billing_plans(&mut self, cx: &mut Context<'_, Self>) {
         self.billing_modal_epoch = self.billing_modal_epoch.wrapping_add(1);
         let epoch = self.billing_modal_epoch;
         if let Some(modal) = self.billing_modal.as_mut() {
@@ -5413,7 +5472,7 @@ impl Ruum {
 
     /// Create a purchase order for `sku_id`, either unlocking immediately on
     /// `ALLOW` or entering QR checkout + 3s non-blocking polling.
-    pub fn purchase_billing_sku(
+    pub(crate) fn purchase_billing_sku(
         &mut self,
         sku_id: String,
         cx: &mut Context<'_, Self>,
@@ -5524,7 +5583,7 @@ impl Ruum {
     }
 
     /// Open the validated HTTPS billing checkout URL in the system browser.
-    pub fn open_billing_browser_url(&self, cx: &App) {
+    pub(crate) fn open_billing_browser_url(&self, cx: &App) {
         let Some(order) = self
             .billing_modal
             .as_ref()
@@ -5542,7 +5601,10 @@ impl Ruum {
 
     /// Manually check `?refresh=1` from the QR checkout view using the shared
     /// refresh lock so it does not collide with automatic 3s polling.
-    pub fn refresh_billing_order_status(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn refresh_billing_order_status(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.cloud_refreshing {
             return;
         }
@@ -5781,7 +5843,7 @@ impl Ruum {
     /// Submit a redemption code from AI Settings, guarding against empty
     /// submissions and concurrent double-submits, then refreshing `/v1/models`
     /// and syncing `cloud_state` on success.
-    pub fn submit_redeem_code(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn submit_redeem_code(&mut self, cx: &mut Context<'_, Self>) {
         if self.redeem_submitting {
             return;
         }
@@ -5894,7 +5956,10 @@ impl Ruum {
 
     /// Refresh Ruum Cloud entitlement (`?refresh=1`) and virtual models off the
     /// UI thread using an epoch guard and shared mutex lock.
-    pub fn refresh_cloud_entitlement(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn refresh_cloud_entitlement(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.cloud_refreshing {
             return;
         }
@@ -5977,7 +6042,7 @@ impl Ruum {
 
     /// Switch the direct API wire protocol and update uncustomized default URLs
     /// and placeholders without overwriting user-entered custom URLs.
-    pub fn set_watchdog_api_protocol(
+    pub(crate) fn set_watchdog_api_protocol(
         &mut self,
         protocol: ApiProtocol,
         window: &mut Window,
@@ -6022,7 +6087,7 @@ impl Ruum {
 
     /// Clear the draft API key input and delete any stored direct API key in
     /// `LazyCredentialStore` (zero keychain calls when no encrypted file exists).
-    pub fn clear_watchdog_api_key(
+    pub(crate) fn clear_watchdog_api_key(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -6073,7 +6138,7 @@ impl Ruum {
     }
 
     /// Populate the model override input from a discovered model choice.
-    pub fn select_watchdog_model(
+    pub(crate) fn select_watchdog_model(
         &mut self,
         model_id: &str,
         window: &mut Window,
@@ -6105,7 +6170,7 @@ impl Ruum {
 
     /// Switch and persist the UI theme mode (`System` / `Light` / `Dark`)
     /// immediately without restarting.
-    pub fn set_theme_mode(
+    pub(crate) fn set_theme_mode(
         &mut self,
         mode: ThemeMode,
         window: &Window,
@@ -6131,7 +6196,7 @@ impl Ruum {
 
     /// Save all Settings sections (General, Watchdog, Webhook, AI) to `ruum.db`,
     /// echo normalized values, update runtime cache, and sync OS service.
-    pub fn save_watchdog_settings(
+    pub(crate) fn save_watchdog_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -6512,7 +6577,7 @@ impl Ruum {
     }
 
     /// Install or update the `ruum` CLI command in `PATH` off the UI thread.
-    pub fn install_or_update_cli(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn install_or_update_cli(&mut self, cx: &mut Context<'_, Self>) {
         if self.cli_updating {
             return;
         }
@@ -6572,7 +6637,7 @@ impl Ruum {
     }
 
     /// Uninstall the `ruum` CLI command from `PATH` off the UI thread.
-    pub fn uninstall_ruum_cli(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn uninstall_ruum_cli(&mut self, cx: &mut Context<'_, Self>) {
         if self.cli_updating {
             return;
         }
@@ -6650,7 +6715,7 @@ impl Ruum {
     }
 
     /// Open the centered software update card modal.
-    pub fn open_update_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_update_modal(&mut self, cx: &mut Context<'_, Self>) {
         self.crumb_menu = None;
         self.power_menu = None;
         self.show_help = false;
@@ -6661,7 +6726,7 @@ impl Ruum {
 
     /// Close the centered software update card modal without cancelling an
     /// active background download.
-    pub fn close_update_modal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_update_modal(&mut self, cx: &mut Context<'_, Self>) {
         if self.update_modal_open {
             self.update_modal_open = false;
             self.focus_request = Some(FocusTarget::Root);
@@ -6671,7 +6736,7 @@ impl Ruum {
 
     /// Dismiss the first-seen-per-version non-blocking banner for the current
     /// update version.
-    pub fn dismiss_update_banner(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn dismiss_update_banner(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(info) = self.update_state.info() {
             self.update_banner_dismissed_version =
                 Some(info.latest_version.clone());
@@ -6681,7 +6746,7 @@ impl Ruum {
     }
 
     /// Apply a completed update check result onto `Ruum` and `AppRuntime`.
-    pub fn apply_update_check_outcome(
+    pub(crate) fn apply_update_check_outcome(
         &mut self,
         outcome: Result<(UpdateSettings, UpdateCheckResult), String>,
         cx: &mut Context<'_, Self>,
@@ -6717,7 +6782,7 @@ impl Ruum {
     }
 
     /// Trigger an immediate update check off the UI thread.
-    pub fn check_for_updates_now(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn check_for_updates_now(&mut self, cx: &mut Context<'_, Self>) {
         if matches!(
             self.update_state,
             UpdateUiState::Checking
@@ -6774,7 +6839,7 @@ impl Ruum {
 
     /// Start downloading and verifying the selected update asset after explicit
     /// user action (`Download & Update`).
-    pub fn start_update_download(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn start_update_download(&mut self, cx: &mut Context<'_, Self>) {
         let Some(info) = self.update_state.info().cloned() else {
             return;
         };
@@ -6911,7 +6976,10 @@ impl Ruum {
     }
 
     /// Cancel an active update download and return to `Available`.
-    pub fn cancel_update_download(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn cancel_update_download(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if let Some(cancel) = self.update_download_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -6926,7 +6994,7 @@ impl Ruum {
 
     /// Apply a verified downloaded update package and quit when restart is
     /// required.
-    pub fn apply_ready_update(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn apply_ready_update(&mut self, cx: &mut Context<'_, Self>) {
         let UpdateUiState::ReadyToInstall {
             info,
             artifact_path,
@@ -6999,7 +7067,7 @@ impl Ruum {
     }
 
     /// Skip the currently offered update version and persist to `ruum.db`.
-    pub fn skip_update_version(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn skip_update_version(&mut self, cx: &mut Context<'_, Self>) {
         let Some(version) =
             self.update_state.info().map(|i| i.latest_version.clone())
         else {
@@ -7016,7 +7084,7 @@ impl Ruum {
     }
 
     /// Enable or disable opt-in beta updates (beta + newer stable) and persist.
-    pub fn set_update_include_beta(
+    pub(crate) fn set_update_include_beta(
         &mut self,
         include_beta: bool,
         cx: &mut Context<'_, Self>,
@@ -7030,7 +7098,7 @@ impl Ruum {
     /// Update the preferred release policy (`Stable` = stable only,
     /// `Beta` = allow beta pre-releases alongside newer stable releases) and
     /// persist.
-    pub fn set_update_channel(
+    pub(crate) fn set_update_channel(
         &mut self,
         channel: UpdateChannel,
         cx: &mut Context<'_, Self>,
@@ -7053,7 +7121,7 @@ impl Ruum {
     }
 
     /// Toggle automatic background update checking and persist.
-    pub fn set_update_auto_check(
+    pub(crate) fn set_update_auto_check(
         &mut self,
         auto_check: bool,
         cx: &mut Context<'_, Self>,
@@ -7068,7 +7136,7 @@ impl Ruum {
     }
 
     /// Toggle sending the anonymous `UUIDv4` install ID and persist.
-    pub fn set_update_send_client_id(
+    pub(crate) fn set_update_send_client_id(
         &mut self,
         send_client_id: bool,
         cx: &mut Context<'_, Self>,
@@ -7083,7 +7151,7 @@ impl Ruum {
     }
 
     /// Copy the recommended CLI or package-manager upgrade command.
-    pub fn copy_update_command(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn copy_update_command(&mut self, cx: &mut Context<'_, Self>) {
         let Some(cmd) =
             self.update_state.info().map(|i| i.upgrade_command.clone())
         else {
@@ -7099,7 +7167,7 @@ impl Ruum {
 
     /// Launch the recommended upgrade command in a visible native terminal,
     /// falling back to clipboard copy with an error toast if launching fails.
-    pub fn run_update_command_in_terminal(
+    pub(crate) fn run_update_command_in_terminal(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -7197,7 +7265,7 @@ impl Ruum {
     /// Resolve the release page URL for the current update state, falling
     /// back to the repository releases index when no manifest is present.
     #[must_use]
-    pub fn resolved_update_release_url(&self) -> String {
+    pub(crate) fn resolved_update_release_url(&self) -> String {
         let fallback =
             format!("https://github.com/{DEFAULT_GITHUB_REPO}/releases");
         self.update_state
@@ -7207,7 +7275,7 @@ impl Ruum {
     }
 
     /// Open the validated GitHub Release page in the system browser.
-    pub fn open_update_release_page(&self, cx: &App) {
+    pub(crate) fn open_update_release_page(&self, cx: &App) {
         let raw_url = self.resolved_update_release_url();
         if let Ok(parsed) = validate_update_url(&raw_url) {
             cx.open_url(parsed.as_str());
@@ -7215,7 +7283,7 @@ impl Ruum {
     }
 
     /// Test AI CLI connectivity off the UI thread (separate from model fetch).
-    pub fn test_watchdog_ai_cli(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn test_watchdog_ai_cli(&mut self, cx: &mut Context<'_, Self>) {
         if self.watchdog_testing {
             return;
         }
@@ -7290,7 +7358,7 @@ impl Ruum {
     }
 
     /// Discover available models from the selected AI CLI provider.
-    pub fn fetch_watchdog_models(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn fetch_watchdog_models(&mut self, cx: &mut Context<'_, Self>) {
         if self.watchdog_fetching_models {
             return;
         }
@@ -7387,7 +7455,7 @@ impl Ruum {
     }
 
     /// Measure response latency in milliseconds for a chosen or configured model.
-    pub fn benchmark_watchdog_model(
+    pub(crate) fn benchmark_watchdog_model(
         &mut self,
         model_override: Option<String>,
         cx: &mut Context<'_, Self>,
@@ -7461,7 +7529,7 @@ impl Ruum {
     }
 
     /// Cancels all in-flight batch model speed probes cleanly without error toast.
-    pub fn benchmark_cancel(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn benchmark_cancel(&mut self, cx: &mut Context<'_, Self>) {
         self.watchdog_benchmark_epoch =
             self.watchdog_benchmark_epoch.saturating_add(1);
         if let Some(token) = self.benchmark_cancel_token.take() {
@@ -7473,7 +7541,7 @@ impl Ruum {
 
     /// Benchmark latency concurrently for available/discovered models, streaming
     /// live per-row updates as each probe finishes.
-    pub fn benchmark_all_watchdog_models(
+    pub(crate) fn benchmark_all_watchdog_models(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -7836,7 +7904,7 @@ impl Ruum {
     /// this window or the shared [`AppRuntime`] (e.g. triggered from tray or
     /// background watchdog).
     #[must_use]
-    pub fn is_local_ai_analyzing(&self, cx: &App) -> bool {
+    pub(crate) fn is_local_ai_analyzing(&self, cx: &App) -> bool {
         self.watchdog_analyzing || crate::is_local_ai_job_active(cx)
     }
 
@@ -7844,7 +7912,7 @@ impl Ruum {
     ///
     /// Re-triggering while a local analysis is active supersedes and cancels
     /// the prior in-flight request (Option B event-keyed auto-cancel).
-    pub fn run_ai_analysis_now(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn run_ai_analysis_now(&mut self, cx: &mut Context<'_, Self>) {
         if self.is_local_ai_analyzing(cx) {
             return;
         }
@@ -8181,7 +8249,7 @@ impl Ruum {
     }
 
     /// Open confirmation window for the most recently saved local proposal.
-    pub fn open_last_proposal(&self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_last_proposal(&self, cx: &mut Context<'_, Self>) {
         let Some(proposal) = &self.ai_proposal else {
             return;
         };
@@ -8220,7 +8288,7 @@ impl Ruum {
 
     /// Remove confirmed/cleaned paths and Docker targets from the local AI
     /// proposal.
-    pub fn prune_local_ai_proposal_targets(
+    pub(crate) fn prune_local_ai_proposal_targets(
         &mut self,
         cleaned_paths: &[PathBuf],
         cleaned_docker: &[DockerCleanTarget],
@@ -8237,7 +8305,7 @@ impl Ruum {
     // ── SSH Server Cards & Credentials ────────────────────────────────────
 
     /// Open the inline SSH server form to add a new profile.
-    pub fn open_add_ssh_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_add_ssh_form(&mut self, cx: &mut Context<'_, Self>) {
         self.ssh_form_open = true;
         self.ssh_form_editing_id = None;
         self.ssh_form_auth_mode = ruum_core::storage::AuthMode::PrivateKey;
@@ -8248,7 +8316,11 @@ impl Ruum {
 
     /// Open the inline SSH server form populated with an existing profile.
     /// Does not read the OS keychain.
-    pub fn open_edit_ssh_form(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_edit_ssh_form(
+        &mut self,
+        id: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(profile) =
             self.ssh_profiles.iter().find(|p| p.id == id).cloned()
         else {
@@ -8263,7 +8335,7 @@ impl Ruum {
     }
 
     /// Close the inline SSH server form without saving.
-    pub fn close_ssh_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_ssh_form(&mut self, cx: &mut Context<'_, Self>) {
         self.ssh_form_open = false;
         self.ssh_form_editing_id = None;
         self.ssh_form_error = None;
@@ -8277,7 +8349,7 @@ impl Ruum {
     }
 
     /// Switch authentication mode inside the SSH server form.
-    pub fn set_ssh_form_auth_mode(
+    pub(crate) fn set_ssh_form_auth_mode(
         &mut self,
         mode: ruum_core::storage::AuthMode,
         cx: &mut Context<'_, Self>,
@@ -8288,7 +8360,7 @@ impl Ruum {
     }
 
     /// Ensure the SSH form `InputState` entities exist and sync if dirty.
-    pub fn ensure_ssh_form_inputs(
+    pub(crate) fn ensure_ssh_form_inputs(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -8486,7 +8558,7 @@ impl Ruum {
     }
 
     /// Validate and save the SSH server profile to `SQLite` + encrypted store.
-    pub fn save_ssh_profile_form(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn save_ssh_profile_form(&mut self, cx: &mut Context<'_, Self>) {
         let alias = Self::read_ssh_input(self.ssh_input_alias.as_ref(), cx);
         let host = Self::read_ssh_input(self.ssh_input_host.as_ref(), cx);
         let port_raw = Self::read_ssh_input(self.ssh_input_port.as_ref(), cx);
@@ -8662,7 +8734,7 @@ impl Ruum {
     }
 
     /// Delete an SSH server profile (credential first, then `SQLite` row).
-    pub fn delete_ssh_profile_card(
+    pub(crate) fn delete_ssh_profile_card(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -8938,7 +9010,7 @@ impl Ruum {
 
     /// Activate an existing Explore host tab (`Local` or `Ssh(id)`), preserving
     /// every other tab's scanned tree and session state.
-    pub fn switch_host_tab(
+    pub(crate) fn switch_host_tab(
         &mut self,
         key: HostTabKey,
         cx: &mut Context<'_, Self>,
@@ -8956,7 +9028,10 @@ impl Ruum {
         if self.active_host_tab != key {
             let is_local = key == HostTabKey::Local;
             self.save_active_tab_snapshot();
-            let snap = self.host_tabs[target_idx].session.take();
+            let Some(tab) = self.host_tabs.get_mut(target_idx) else {
+                return;
+            };
+            let snap = tab.session.take();
             self.active_host_tab = key;
             if let Some(snap) = snap {
                 self.restore_session(snap, cx);
@@ -8974,7 +9049,7 @@ impl Ruum {
 
     /// Close a remote SSH host tab, cancelling any in-flight scan and
     /// dropping its `SshSession`. `HostTabKey::Local` can never be closed.
-    pub fn close_host_tab(
+    pub(crate) fn close_host_tab(
         &mut self,
         key: &HostTabKey,
         cx: &mut Context<'_, Self>,
@@ -9000,8 +9075,11 @@ impl Ruum {
             self.active_ssh_profile_id = None;
             self.host_tabs.remove(pos);
             let next_idx = pos.min(self.host_tabs.len().saturating_sub(1));
-            let next_key = self.host_tabs[next_idx].key.clone();
-            let snap = self.host_tabs[next_idx].session.take();
+            let Some(tab) = self.host_tabs.get_mut(next_idx) else {
+                return;
+            };
+            let next_key = tab.key.clone();
+            let snap = tab.session.take();
             self.active_host_tab = next_key.clone();
             if let Some(snap) = snap {
                 self.restore_session(snap, cx);
@@ -9031,7 +9109,7 @@ impl Ruum {
 
     /// Report whether an SSH profile currently has an active scan in its tab.
     #[must_use]
-    pub fn is_ssh_profile_scanning(&self, id: &str) -> bool {
+    pub(crate) fn is_ssh_profile_scanning(&self, id: &str) -> bool {
         let key = HostTabKey::Ssh(id.to_owned());
         if self.active_host_tab == key {
             return self.is_scanning_remote();
@@ -9124,7 +9202,7 @@ impl Ruum {
 
     /// Connect to a saved SSH profile on-demand (or activate its existing tab
     /// if already connected), preserving other tabs' session state.
-    pub fn connect_ssh_profile(
+    pub(crate) fn connect_ssh_profile(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -9135,7 +9213,7 @@ impl Ruum {
     /// Connect to a saved SSH profile at `override_root` (or the profile's
     /// configured `default_path`, defaulting to `~`), switching to
     /// `Screen::Explore` and starting the scan.
-    pub fn connect_ssh_profile_at(
+    pub(crate) fn connect_ssh_profile_at(
         &mut self,
         id: &str,
         override_root: Option<PathBuf>,
@@ -9154,9 +9232,9 @@ impl Ruum {
             let has_live_state = if self.active_host_tab == target_key {
                 self.tree.is_some() || self.is_scanning_remote()
             } else {
-                self.host_tabs[existing_idx]
-                    .session
-                    .as_ref()
+                self.host_tabs
+                    .get(existing_idx)
+                    .and_then(|t| t.session.as_ref())
                     .is_some_and(|s| s.tree.is_some() || s.is_scanning_remote())
             };
             if has_live_state {
@@ -9215,9 +9293,10 @@ impl Ruum {
             self.save_active_tab_snapshot();
             if let Some(idx) =
                 self.host_tabs.iter().position(|t| t.key == target_key)
+                && let Some(tab) = self.host_tabs.get_mut(idx)
             {
-                let _ = self.host_tabs[idx].session.take();
-                self.host_tabs[idx].label.clone_from(&profile.alias);
+                let _ = tab.session.take();
+                tab.label.clone_from(&profile.alias);
             } else {
                 self.host_tabs.push(ExploreHostTab {
                     key: target_key.clone(),
@@ -9243,7 +9322,7 @@ impl Ruum {
 
     /// Pre-flight check remote disk space for a saved SSH profile off the UI
     /// thread and update its cached summary in `ruum.db`.
-    pub fn check_ssh_profile_space(
+    pub(crate) fn check_ssh_profile_space(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -9374,7 +9453,7 @@ impl Ruum {
     ///
     /// Re-triggering the same SSH profile while an analysis is already in
     /// flight is ignored while leaving Local and other SSH profiles untouched.
-    pub fn analyze_ssh_profile(
+    pub(crate) fn analyze_ssh_profile(
         &mut self,
         id: &str,
         cx: &mut Context<'_, Self>,
@@ -9821,7 +9900,7 @@ impl Ruum {
         .detach();
     }
 
-    pub fn choose_picker_path(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn choose_picker_path(&mut self, cx: &mut Context<'_, Self>) {
         let raw = self
             .picker_path
             .as_ref()
@@ -9838,7 +9917,7 @@ impl Ruum {
     }
 
     /// Pick a remote directory or mount for an SSH profile and start scanning.
-    pub fn choose_remote_root(
+    pub(crate) fn choose_remote_root(
         &mut self,
         profile_id: &str,
         path: &Path,
@@ -9866,7 +9945,7 @@ impl Ruum {
     }
 
     /// Pick a local directory or mount and activate the Local Explore tab.
-    pub fn choose_source_root(
+    pub(crate) fn choose_source_root(
         &mut self,
         mut path: PathBuf,
         cx: &mut Context<'_, Self>,
@@ -9927,7 +10006,7 @@ impl Ruum {
     }
 
     /// Closing cancels discovery, not the scan already on screen.
-    pub fn close_volumes(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn close_volumes(&mut self, cx: &mut Context<'_, Self>) {
         self.volume_epoch += 1;
         self.volumes_loading = false;
         self.volumes_open = false;
@@ -9939,7 +10018,7 @@ impl Ruum {
         cx.notify();
     }
 
-    pub fn choose_volume(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn choose_volume(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(point) = self
             .volumes
             .get(self.volume_highlight)
@@ -9956,7 +10035,7 @@ impl Ruum {
     }
 
     /// Move the highlight in the open picker, wrapping at the ends.
-    pub fn move_volume_highlight(
+    pub(crate) fn move_volume_highlight(
         &mut self,
         step: i32,
         cx: &mut Context<'_, Self>,
@@ -9979,7 +10058,7 @@ impl Ruum {
 
     /// `g`: the whole disk. Widens when the disk is above the scanned root,
     /// and goes to its top when it already is the root.
-    pub fn go_to_disk(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_to_disk(&mut self, cx: &mut Context<'_, Self>) {
         let Some(disk) = self.disk_root.clone() else {
             return;
         };
@@ -9999,7 +10078,7 @@ impl Ruum {
     }
 
     /// Ask git about `path` once, off the UI thread, if it is a checkout.
-    pub fn ensure_git(&mut self, path: &Path, cx: &Context<'_, Self>) {
+    pub(crate) fn ensure_git(&mut self, path: &Path, cx: &Context<'_, Self>) {
         if self.remote.is_some()
             || self.git.contains_key(path)
             || self.git_pending.contains(path)
@@ -10046,7 +10125,7 @@ impl Ruum {
     /// Stop the walk in progress. A partial tree is never shown as if it
     /// were the whole one: a first scan leaves the panel saying it stopped,
     /// and a widening scan leaves the tree it started from on screen.
-    pub fn cancel_scan(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn cancel_scan(&mut self, cx: &mut Context<'_, Self>) {
         self.scan_preview = None;
         if self.remote_scan.take().is_some()
             || self.joined_remote_scan.take().is_some()
@@ -10093,7 +10172,7 @@ impl Ruum {
 
     /// Changing resource policy leaves the current scan and result intact;
     /// rescan, navigation to a new root and restart use the new fixed budget.
-    pub fn set_power_efficiency(
+    pub(crate) fn set_power_efficiency(
         &mut self,
         preset: crate::power::PowerEfficiency,
         cx: &mut Context<'_, Self>,
@@ -10140,7 +10219,7 @@ impl Ruum {
     }
 
     /// Open the Power Efficiency menu on the current preset, or close it.
-    pub fn toggle_power_menu(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn toggle_power_menu(&mut self, cx: &mut Context<'_, Self>) {
         use crate::power::PowerEfficiency;
         self.power_menu = if self.power_menu.is_some() {
             None
@@ -10151,7 +10230,9 @@ impl Ruum {
             (0..=current)
                 .rev()
                 .find(|&index| {
-                    PowerEfficiency::ALL[index].available(self.cpu_threads)
+                    PowerEfficiency::ALL
+                        .get(index)
+                        .is_some_and(|p| p.available(self.cpu_threads))
                 })
                 .or(Some(0))
         };
@@ -10166,8 +10247,12 @@ impl Ruum {
             return false;
         };
         let cpus = self.cpu_threads;
-        let offered: Vec<usize> = (0..PowerEfficiency::ALL.len())
-            .filter(|&index| PowerEfficiency::ALL[index].available(cpus))
+        let offered: Vec<usize> = PowerEfficiency::ALL
+            .iter()
+            .enumerate()
+            .filter_map(|(index, preset)| {
+                preset.available(cpus).then_some(index)
+            })
             .collect();
         let step = |forward: bool| {
             let next = if forward {
@@ -10183,10 +10268,9 @@ impl Ruum {
             "home" => self.power_menu = offered.first().copied(),
             "end" => self.power_menu = offered.last().copied(),
             "enter" | "space" => {
-                self.set_power_efficiency(
-                    PowerEfficiency::ALL[highlighted],
-                    cx,
-                );
+                if let Some(&preset) = PowerEfficiency::ALL.get(highlighted) {
+                    self.set_power_efficiency(preset, cx);
+                }
             }
             "escape" => self.power_menu = None,
             _ => {
@@ -10201,13 +10285,13 @@ impl Ruum {
 
     /// Start a forced fresh scan, invalidating cached snapshots and superseding
     /// any obsolete in-flight worker for this root.
-    pub fn start_scan(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn start_scan(&mut self, cx: &mut Context<'_, Self>) {
         self.begin_scan(true, cx);
     }
 
     /// Start or reuse a scan for the current root without cancelling an
     /// already-running scan for the same root.
-    pub fn start_scan_reusable(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn start_scan_reusable(&mut self, cx: &mut Context<'_, Self>) {
         self.begin_scan(false, cx);
     }
 
@@ -11044,46 +11128,46 @@ impl Ruum {
     // ── navigation ──────────────────────────────────────────────────────
 
     #[must_use]
-    pub const fn is_scanning_local(&self) -> bool {
+    pub(crate) const fn is_scanning_local(&self) -> bool {
         self.scan.is_some() || self.joined_local_scan.is_some()
     }
 
     #[must_use]
-    pub const fn is_scanning_remote(&self) -> bool {
+    pub(crate) const fn is_scanning_remote(&self) -> bool {
         self.remote_scan.is_some() || self.joined_remote_scan.is_some()
     }
 
     #[must_use]
-    pub const fn is_scanning_any(&self) -> bool {
+    pub(crate) const fn is_scanning_any(&self) -> bool {
         self.is_scanning_local() || self.is_scanning_remote()
     }
 
-    pub const fn is_indexing(&self) -> bool {
+    pub(crate) const fn is_indexing(&self) -> bool {
         self.is_scanning_any()
     }
 
-    pub fn tree(&self) -> Option<&Node> {
+    pub(crate) fn tree(&self) -> Option<&Node> {
         self.tree.as_deref()
     }
 
     /// The node the treemap is currently rooted at.
-    pub fn current(&self) -> Option<&Node> {
+    pub(crate) fn current(&self) -> Option<&Node> {
         self.tree
             .as_ref()
             .and_then(|tree| tree.resolve(&self.crumbs))
     }
 
-    pub fn node_at(&self, crumbs: &[usize]) -> Option<&Node> {
+    pub(crate) fn node_at(&self, crumbs: &[usize]) -> Option<&Node> {
         self.tree.as_ref().and_then(|tree| tree.resolve(crumbs))
     }
 
-    pub fn path_at(&self, crumbs: &[usize]) -> Option<PathBuf> {
+    pub(crate) fn path_at(&self, crumbs: &[usize]) -> Option<PathBuf> {
         let tree = self.tree.as_ref()?;
         Some(path_of(&self.root_path, tree, crumbs))
     }
 
     /// Path of the directory currently drawn.
-    pub fn current_path(&self) -> PathBuf {
+    pub(crate) fn current_path(&self) -> PathBuf {
         self.path_at(&self.crumbs)
             .unwrap_or_else(|| self.root_path.clone())
     }
@@ -11091,7 +11175,7 @@ impl Ruum {
     /// Breadcrumb labels from the scanned root to the current directory.
     /// The trail, from `/`: the directories above the scanned root, which
     /// widen the scan, then the root and the path into the tree.
-    pub fn breadcrumbs(&self) -> Vec<(String, Crumb)> {
+    pub(crate) fn breadcrumbs(&self) -> Vec<(String, Crumb)> {
         let mut trail: Vec<(String, Crumb)> = self
             .root_path
             .ancestors()
@@ -11120,7 +11204,7 @@ impl Ruum {
 
     /// The children of `parent`, largest first, for a sibling menu, and how
     /// many more there are beyond [`SIBLING_ROWS`].
-    pub fn siblings(&self, parent: &[usize]) -> (Vec<Sibling>, usize) {
+    pub(crate) fn siblings(&self, parent: &[usize]) -> (Vec<Sibling>, usize) {
         let metric = self.options.metric;
         let Some(node) = self.node_at(parent) else {
             return (Vec::new(), 0);
@@ -11144,7 +11228,7 @@ impl Ruum {
     }
 
     /// Open the sibling menu for the crumb at `crumbs` (not the root).
-    pub fn open_crumb_menu(
+    pub(crate) fn open_crumb_menu(
         &mut self,
         crumbs: &[usize],
         cx: &mut Context<'_, Self>,
@@ -11167,7 +11251,7 @@ impl Ruum {
 
     /// Go to a sibling: into it when it is a directory, beside it (selected)
     /// when it is a file.
-    pub fn choose_sibling(
+    pub(crate) fn choose_sibling(
         &mut self,
         parent: &[usize],
         index: usize,
@@ -11224,7 +11308,7 @@ impl Ruum {
 
     /// Descend into the selected tile, or into the largest child of the
     /// current root when nothing is selected.
-    pub fn descend(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn descend(&mut self, cx: &mut Context<'_, Self>) {
         let target = match self.selected.clone() {
             // Enter what is selected, however deep: a directory opens itself,
             // a file opens the directory holding it.
@@ -11232,7 +11316,9 @@ impl Ruum {
                 if self.node_at(&selected).is_some_and(Node::is_dir) {
                     selected
                 } else {
-                    selected[..selected.len() - 1].to_vec()
+                    selected
+                        .split_last()
+                        .map_or_else(Vec::new, |(_, parent)| parent.to_vec())
                 }
             }
             // Nothing below the root is selected: the largest entry.
@@ -11294,7 +11380,7 @@ impl Ruum {
     /// Where a drawn directory's contents sit: its tile below the name band.
     /// This, not the whole tile, is the region its children occupy, so it is
     /// what a transition into or out of it has to map.
-    pub fn tile_body(&mut self, crumbs: &[usize]) -> Option<Rect> {
+    pub(crate) fn tile_body(&mut self, crumbs: &[usize]) -> Option<Rect> {
         let tile =
             self.layout()?.iter().find(|tile| tile.crumbs() == crumbs)?;
         Some(match tile.header {
@@ -11315,7 +11401,7 @@ impl Ruum {
         let root = self.crumbs.len();
         (root + 1..=hovered.len())
             .rev()
-            .map(|length| hovered[..length].to_vec())
+            .filter_map(|length| hovered.get(..length).map(<[usize]>::to_vec))
             .find(|crumbs| {
                 self.node_at(crumbs).is_some_and(|node| {
                     node.is_dir() && !node.children.is_empty()
@@ -11325,7 +11411,7 @@ impl Ruum {
 
     /// Ascend to the parent directory, keeping the directory we came from in
     /// view so the motion reads as zooming out.
-    pub fn ascend(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn ascend(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(parent_crumbs) = self.parent_crumbs() {
             self.ascend_to(parent_crumbs, cx);
         }
@@ -11356,11 +11442,15 @@ impl Ruum {
     }
 
     /// The crumbs of the parent of the current root, if any.
-    pub fn parent_crumbs(&self) -> Option<Vec<usize>> {
+    pub(crate) fn parent_crumbs(&self) -> Option<Vec<usize>> {
         if self.crumbs.is_empty() {
             None
         } else {
-            Some(self.crumbs[..self.crumbs.len() - 1].to_vec())
+            Some(
+                self.crumbs
+                    .split_last()
+                    .map_or_else(Vec::new, |(_, parent)| parent.to_vec()),
+            )
         }
     }
 
@@ -11368,7 +11458,11 @@ impl Ruum {
     ///
     /// A jump can skip several levels, so there is no single region to move:
     /// it lands immediately, the way selecting a folder does.
-    pub fn go_to(&mut self, crumbs: Vec<usize>, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_to(
+        &mut self,
+        crumbs: Vec<usize>,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.crumb_menu = None;
         // A reveal in the directory on screen goes nowhere.
         if crumbs != self.crumbs {
@@ -11414,22 +11508,22 @@ impl Ruum {
     }
 
     /// Whether `<` would go anywhere: what drives its button's disabled state.
-    pub fn can_go_back(&self) -> bool {
+    pub(crate) fn can_go_back(&self) -> bool {
         self.history_target(true).is_some()
     }
 
     /// Whether `>` would go anywhere.
-    pub fn can_go_forward(&self) -> bool {
+    pub(crate) fn can_go_forward(&self) -> bool {
         self.history_target(false).is_some()
     }
 
     /// `<`: the directory on screen before this one.
-    pub fn go_back(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_back(&mut self, cx: &mut Context<'_, Self>) {
         self.step_history(true, cx);
     }
 
     /// `>`: undo a `<`.
-    pub fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
         self.step_history(false, cx);
     }
 
@@ -11438,7 +11532,10 @@ impl Ruum {
     /// after a widening that was superseded; it is skipped rather than spend
     /// a click on nothing. Every other entry resolves, being pruned whenever
     /// a tree lands.
-    pub fn history_target(&self, back: bool) -> Option<(usize, Vec<usize>)> {
+    pub(crate) fn history_target(
+        &self,
+        back: bool,
+    ) -> Option<(usize, Vec<usize>)> {
         self.tree.as_ref()?;
         let stack = if back {
             &self.history.back
@@ -11496,8 +11593,14 @@ impl Ruum {
 
     /// Show `crumbs` in its directory, selected: what a "worth a look" row
     /// or a found name does.
-    pub fn reveal(&mut self, crumbs: Vec<usize>, cx: &mut Context<'_, Self>) {
-        let parent = crumbs[..crumbs.len().saturating_sub(1)].to_vec();
+    pub(crate) fn reveal(
+        &mut self,
+        crumbs: Vec<usize>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let parent = crumbs
+            .split_last()
+            .map_or_else(Vec::new, |(_, rest)| rest.to_vec());
         self.go_to(parent, cx);
         self.selected = Some(crumbs);
         self.pointer_active = false;
@@ -11505,7 +11608,7 @@ impl Ruum {
     }
 
     /// Select the tile at `crumbs` without changing the root.
-    pub fn select(
+    pub(crate) fn select(
         &mut self,
         crumbs: Option<Vec<usize>>,
         cx: &mut Context<'_, Self>,
@@ -11517,7 +11620,7 @@ impl Ruum {
     /// Move the selection geometrically, falling back to the parent at an edge.
     /// The tile a key acts on: under the pointer if the pointer moved last,
     /// otherwise the keyboard selection.
-    pub fn action_target(&self) -> Option<Vec<usize>> {
+    pub(crate) fn action_target(&self) -> Option<Vec<usize>> {
         if self.pointer_active {
             self.hovered.clone().or_else(|| self.selected.clone())
         } else {
@@ -11542,7 +11645,7 @@ impl Ruum {
         self.pointer_active = false;
     }
 
-    pub fn move_selection(
+    pub(crate) fn move_selection(
         &mut self,
         direction: Direction,
         cx: &mut Context<'_, Self>,
@@ -11599,7 +11702,11 @@ impl Ruum {
 
     /// Select the next sibling by rank, which is next-largest by the active
     /// metric. Scanning a directory for space is exactly this walk.
-    pub fn cycle_sibling(&mut self, step: isize, cx: &mut Context<'_, Self>) {
+    pub(crate) fn cycle_sibling(
+        &mut self,
+        step: isize,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.pointer_active = false;
         let siblings = self.ranked_siblings();
         if siblings.is_empty() {
@@ -11618,7 +11725,7 @@ impl Ruum {
             None if step >= 0 => 0,
             None => siblings.len() - 1,
         };
-        self.select(Some(siblings[next].clone()), cx);
+        self.select(siblings.get(next).cloned(), cx);
     }
 
     fn ranked_siblings(&self) -> Vec<Vec<usize>> {
@@ -11628,7 +11735,9 @@ impl Ruum {
                 if selected.len() <= self.crumbs.len() {
                     self.crumbs.clone()
                 } else {
-                    selected[..selected.len() - 1].to_vec()
+                    selected
+                        .split_last()
+                        .map_or_else(Vec::new, |(_, parent)| parent.to_vec())
                 }
             },
         );
@@ -11645,7 +11754,7 @@ impl Ruum {
     }
 
     /// Mark or unmark the current selection.
-    pub fn toggle_mark_selected(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn toggle_mark_selected(&mut self, cx: &mut Context<'_, Self>) {
         let Some(crumbs) = self.selected.clone() else {
             return;
         };
@@ -11666,7 +11775,7 @@ impl Ruum {
     /// its contents with it: marking a directory absorbs the marks already
     /// inside it, and a path inside a marked directory cannot be marked or
     /// kept on its own — it says which mark it goes with instead.
-    pub fn toggle_mark(
+    pub(crate) fn toggle_mark(
         &mut self,
         crumbs: &[usize],
         cx: &mut Context<'_, Self>,
@@ -11722,7 +11831,7 @@ impl Ruum {
     }
 
     /// The marked directory `path` is inside, if any; never `path` itself.
-    pub fn marked_ancestor(&self, path: &Path) -> Option<PathBuf> {
+    pub(crate) fn marked_ancestor(&self, path: &Path) -> Option<PathBuf> {
         self.marks
             .items()
             .iter()
@@ -11731,7 +11840,7 @@ impl Ruum {
             .min_by_key(|ancestor| ancestor.as_os_str().len())
     }
 
-    pub fn target_at(&self, crumbs: &[usize]) -> Option<Target> {
+    pub(crate) fn target_at(&self, crumbs: &[usize]) -> Option<Target> {
         let node = self.node_at(crumbs)?;
         let path = self.path_at(crumbs)?;
         Some(Target {
@@ -11742,12 +11851,12 @@ impl Ruum {
         })
     }
 
-    pub fn unmark(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
+    pub(crate) fn unmark(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
         self.marks.remove(path);
         cx.notify();
     }
 
-    pub fn clear_marks(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn clear_marks(&mut self, cx: &mut Context<'_, Self>) {
         self.marks.clear();
         self.notice = None;
         cx.notify();
@@ -11775,7 +11884,7 @@ impl Ruum {
     /// Enter the Review screen, automatically choosing Permanent mode when
     /// every marked local path is blocked in Trash mode (such as items already
     /// in the trash) yet valid for Permanent cleanup.
-    pub fn open_review(&mut self) {
+    pub(crate) fn open_review(&mut self) {
         if self.remote.is_none()
             && self.plan_in_mode(RemovalMode::Trash).is_empty()
             && !self.plan_in_mode(RemovalMode::Permanent).is_empty()
@@ -11786,7 +11895,7 @@ impl Ruum {
     }
 
     /// Open the review screen if anything is marked, or show a reminder notice.
-    pub fn open_review_or_notice(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn open_review_or_notice(&mut self, cx: &mut Context<'_, Self>) {
         if self.marks.is_empty() {
             self.notice = Some((
                 crate::i18n::messages::mark_something_first(self.locale).into(),
@@ -11801,7 +11910,7 @@ impl Ruum {
     /// Resolve the [`ToolCleanerAdapter`] and [`ToolCleanerEnv`] for the active
     /// local or remote session without touching the filesystem.
     #[must_use]
-    pub fn tool_cleaner_context(
+    pub(crate) fn tool_cleaner_context(
         &self,
     ) -> (Box<dyn ToolCleanerAdapter>, ToolCleanerEnv) {
         if self.remote.is_some() {
@@ -11844,7 +11953,10 @@ impl Ruum {
 
     /// Match a single path against supported native cache cleanup commands.
     #[must_use]
-    pub fn match_tool_cleaner(&self, path: &Path) -> Option<ToolCleanSpec> {
+    pub(crate) fn match_tool_cleaner(
+        &self,
+        path: &Path,
+    ) -> Option<ToolCleanSpec> {
         let (adapter, env) = self.tool_cleaner_context();
         adapter.match_path(path, &env)
     }
@@ -11852,7 +11964,7 @@ impl Ruum {
     /// Count how many planned targets match a native cleanup command (and whether
     /// any of them use `prune` semantics).
     #[must_use]
-    pub fn native_tool_stats(&self, plan: &Plan) -> (usize, bool) {
+    pub(crate) fn native_tool_stats(&self, plan: &Plan) -> (usize, bool) {
         let (adapter, env) = self.tool_cleaner_context();
         let mut count = 0_usize;
         let mut has_prune = false;
@@ -11868,7 +11980,7 @@ impl Ruum {
     }
 
     /// The plan the review screen shows and the removal runs.
-    pub fn plan(&self) -> Plan {
+    pub(crate) fn plan(&self) -> Plan {
         if self.remote.is_some() {
             // Never judge remote paths against this machine's filesystem.
             // This is an export selection, not an executable removal plan.
@@ -11898,7 +12010,7 @@ impl Ruum {
     /// Runs once per render, before the paint callbacks: painting then only has
     /// to draw, and the marked/hidden/selected state of every tile is decided
     /// here, where the tree and the marks are both at hand.
-    pub fn prepare(&mut self) -> Mosaic {
+    pub(crate) fn prepare(&mut self) -> Mosaic {
         let metric = self.options.metric;
         let view = self.view;
         let hovered = self.hovered.clone();
@@ -11949,8 +12061,11 @@ impl Ruum {
             // Everything inside a marked directory goes with it, so it is
             // drawn marked too.
             let is_covered = !marked.is_empty()
-                && (1..crumbs.len())
-                    .any(|length| marked.contains(&crumbs[..length]));
+                && (1..crumbs.len()).any(|length| {
+                    crumbs
+                        .get(..length)
+                        .is_some_and(|prefix| marked.contains(prefix))
+                });
             decorations.push(TileDeco {
                 rect: self.animated_rect(tile.rect),
                 depth: tile.depth,
@@ -12021,11 +12136,7 @@ impl Ruum {
     }
 
     /// Crumbs for an absolute path, if the tree still contains it.
-    #[allow(
-        clippy::unnecessary_wraps,
-        reason = "a marked path may have been removed from the tree already"
-    )]
-    pub fn crumbs_for_path(&self, path: &Path) -> Option<Vec<usize>> {
+    pub(crate) fn crumbs_for_path(&self, path: &Path) -> Option<Vec<usize>> {
         // The path is relative to the scanned root, so the walk starts there,
         // not at the directory currently drawn.
         let relative = path.strip_prefix(&self.root_path).ok()?;
@@ -12045,7 +12156,7 @@ impl Ruum {
     }
 
     /// Tiles for the current root and viewport size, computed once per change.
-    pub fn layout(&mut self) -> Option<&[Tile]> {
+    pub(crate) fn layout(&mut self) -> Option<&[Tile]> {
         // A 17 px band at the default rem, scaled so zoom keeps the band's
         // relationship to the label inside it.
         self.layout_options.header = HEADER_REMS * self.rem;
@@ -12092,7 +12203,7 @@ impl Ruum {
 
     /// Base-space rect of the tile at `crumbs`, if it is currently drawn.
     #[cfg(test)]
-    pub fn tile_rect(&mut self, crumbs: &[usize]) -> Option<Rect> {
+    pub(crate) fn tile_rect(&mut self, crumbs: &[usize]) -> Option<Rect> {
         self.layout()?
             .iter()
             .find(|tile| tile.crumbs() == crumbs)
@@ -12100,7 +12211,7 @@ impl Ruum {
     }
 
     /// The deepest tile under a viewport point.
-    pub fn tile_at(&mut self, x: f32, y: f32) -> Option<Vec<usize>> {
+    pub(crate) fn tile_at(&mut self, x: f32, y: f32) -> Option<Vec<usize>> {
         let (base_x, base_y) = self.view.unproject(x, y);
         let tiles = self.layout()?;
         hit(tiles, base_x, base_y).map(|tile| tile.crumbs().to_vec())
@@ -12116,7 +12227,7 @@ impl Ruum {
     /// continuous: at the moment the level changes, the tiles inside the
     /// directory are already as large as they will be, so entering makes them
     /// grow rather than shrink.
-    pub fn zoom_at(
+    pub(crate) fn zoom_at(
         &mut self,
         x: f32,
         y: f32,
@@ -12160,14 +12271,18 @@ impl Ruum {
         cx.notify();
     }
 
-    pub fn reset_view(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn reset_view(&mut self, cx: &mut Context<'_, Self>) {
         self.view = View::default();
         cx.notify();
     }
 
     /// Change how many levels are drawn, which is the other meaning of zoom in
     /// a treemap: seeing further in without changing what is on screen.
-    pub fn adjust_depth(&mut self, step: i32, cx: &mut Context<'_, Self>) {
+    pub(crate) fn adjust_depth(
+        &mut self,
+        step: i32,
+        cx: &mut Context<'_, Self>,
+    ) {
         let depth = (self.layout_options.max_depth.cast_signed() + step)
             .clamp(1, 6) as u32;
         self.layout_options.max_depth = depth;
@@ -12175,7 +12290,7 @@ impl Ruum {
         cx.notify();
     }
 
-    pub fn toggle_metric(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn toggle_metric(&mut self, cx: &mut Context<'_, Self>) {
         // Children are ordered by the metric, so every crumb moves. Keep the
         // paths and find them again in the reordered tree.
         let directory = self.current_path();
@@ -12184,13 +12299,10 @@ impl Ruum {
         if let Some(tree) = &self.tree {
             let mut tree = (**tree).clone();
             ruum_core::tree::aggregate(&mut tree, self.options.metric);
-            discard(self.tree.replace(Arc::new(tree)));
-            let metric = self.options.metric;
-            self.marks.refresh(
-                &self.root_path,
-                self.tree.as_ref().unwrap(),
-                metric,
-            );
+            let tree = Arc::new(tree);
+            self.marks
+                .refresh(&self.root_path, &tree, self.options.metric);
+            discard(self.tree.replace(tree));
         }
         self.crumbs = self.crumbs_for_path(&directory).unwrap_or_default();
         self.selected = selected.and_then(|path| self.crumbs_for_path(&path));
@@ -12205,7 +12317,11 @@ impl Ruum {
 
     /// The Size | Files | Age choice: what areas measure, and what colour
     /// says. Age keeps areas by size, since age has no area of its own.
-    pub fn set_mode(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+    pub(crate) fn set_mode(
+        &mut self,
+        index: usize,
+        cx: &mut Context<'_, Self>,
+    ) {
         let (metric, color) = match index {
             1 => (Metric::Files, ColorMode::Kind),
             2 => (Metric::Bytes, ColorMode::Age),
@@ -12219,7 +12335,7 @@ impl Ruum {
     }
 
     /// The Size | Files | Age choice currently on.
-    pub const fn mode_index(&self) -> usize {
+    pub(crate) const fn mode_index(&self) -> usize {
         match (self.color_mode, self.options.metric) {
             (ColorMode::Age, _) => 2,
             (ColorMode::Kind, Metric::Files) => 1,
@@ -12232,7 +12348,7 @@ impl Ruum {
     /// The review screen's commit: move to the trash at once, or ask first for
     /// a permanent deletion, which cannot be undone. On remote tabs, generates
     /// a deterministic `.sh` script for marked file targets.
-    pub fn commit(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn commit(&mut self, cx: &mut Context<'_, Self>) {
         if self.remote.is_some() {
             self.generate_remote_cleanup_script(cx);
             return;
@@ -12252,14 +12368,14 @@ impl Ruum {
     }
 
     /// The alert dialog's `Delete`.
-    pub fn confirm_delete(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn confirm_delete(&mut self, cx: &mut Context<'_, Self>) {
         self.confirm_open = false;
         self.focus_request = Some(FocusTarget::Root);
         self.begin_removal(cx);
     }
 
     /// The alert dialog's `Cancel`, or Escape.
-    pub fn cancel_delete(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn cancel_delete(&mut self, cx: &mut Context<'_, Self>) {
         self.confirm_open = false;
         self.focus_request = Some(FocusTarget::Root);
         cx.notify();
@@ -12267,7 +12383,7 @@ impl Ruum {
 
     /// Move focus if something asked for it. Called wherever a window is in
     /// hand: the key listener and the click listeners.
-    pub fn apply_focus(
+    pub(crate) fn apply_focus(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -12297,7 +12413,7 @@ impl Ruum {
     /// `ctrl =`, `ctrl -` and `ctrl 0`: interface zoom. Changes the window's
     /// `rem`, which every size in this app is expressed in, so hierarchy and
     /// spacing keep their proportions at every step.
-    pub fn zoom_interface(
+    pub(crate) fn zoom_interface(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -12318,7 +12434,9 @@ impl Ruum {
             "0" => 2,
             _ => return false,
         };
-        window.set_rem_size(px(crate::ui::BASE_REM * steps[next]));
+        if let Some(&step) = steps.get(next) {
+            window.set_rem_size(px(crate::ui::BASE_REM * step));
+        }
         self.cache = None;
         true
     }
@@ -12345,7 +12463,7 @@ impl Ruum {
         ruum_core::removal::spawn(plan, self.removal_mode)
     }
 
-    pub fn begin_removal(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn begin_removal(&mut self, cx: &mut Context<'_, Self>) {
         if self.remote.is_some() {
             return;
         }
@@ -12386,7 +12504,7 @@ impl Ruum {
     }
 
     /// Execute selected local Docker cleanup targets from `Screen::Docker`.
-    pub fn commit_docker_cleanup(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn commit_docker_cleanup(&mut self, cx: &mut Context<'_, Self>) {
         let targets = self.selected_local_docker_targets();
         if targets.is_empty() {
             return;
@@ -12692,7 +12810,7 @@ impl Ruum {
 
     /// Leave [`Screen::Done`] back to its originating screen and reset the
     /// return target to [`Screen::Explore`].
-    pub fn finish_done_screen(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn finish_done_screen(&mut self, cx: &mut Context<'_, Self>) {
         let mut target = self.done_return_screen;
         if target == Screen::Docker && !self.has_local_docker_daemon() {
             target = Screen::Explore;
@@ -12796,7 +12914,7 @@ impl Ruum {
         header
     }
 
-    pub fn app_data_dir_for_scripts(&self) -> Option<PathBuf> {
+    pub(crate) fn app_data_dir_for_scripts(&self) -> Option<PathBuf> {
         self.db_path
             .as_deref()
             .and_then(|p| p.parent().filter(|d| !d.as_os_str().is_empty()))
@@ -12807,7 +12925,7 @@ impl Ruum {
     /// Generate and atomically write a deterministic `.sh` cleanup script from
     /// the current remote Review file selection, persist pending script metadata
     /// on the SSH card, and show the generated-script action dialog.
-    pub fn generate_remote_cleanup_script(
+    pub(crate) fn generate_remote_cleanup_script(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -12827,7 +12945,7 @@ impl Ruum {
     /// Generate and atomically write a deterministic `.sh` cleanup script for
     /// selected Docker items on the active SSH server from the remote Docker
     /// modal.
-    pub fn generate_remote_docker_script(
+    pub(crate) fn generate_remote_docker_script(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -12959,7 +13077,7 @@ impl Ruum {
         );
     }
 
-    pub fn present_generated_remote_script(
+    pub(crate) fn present_generated_remote_script(
         &mut self,
         profile_id: String,
         alias: String,
@@ -12980,7 +13098,7 @@ impl Ruum {
         cx.notify();
     }
 
-    pub fn close_generated_script_dialog(
+    pub(crate) fn close_generated_script_dialog(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) {
@@ -12991,7 +13109,7 @@ impl Ruum {
 
     #[cfg_attr(
         not(test),
-        allow(
+        expect(
             clippy::unused_self,
             reason = "reads terminal override fields on Ruum under cfg(test)"
         )
@@ -13023,12 +13141,12 @@ impl Ruum {
 
     #[cfg_attr(
         not(test),
-        allow(
+        expect(
             clippy::needless_pass_by_ref_mut,
             reason = "cfg(test) synchronously updates toast via &mut Context"
         )
     )]
-    pub fn execute_cleanup_script_in_terminal(
+    pub(crate) fn execute_cleanup_script_in_terminal(
         &mut self,
         profile_id: &str,
         script_path: &Path,
@@ -13114,12 +13232,12 @@ impl Ruum {
 
     #[cfg_attr(
         not(test),
-        allow(
+        expect(
             clippy::needless_pass_by_ref_mut,
             reason = "cfg(test) records terminal_launch_log on &mut self"
         )
     )]
-    pub fn reveal_cleanup_script(
+    pub(crate) fn reveal_cleanup_script(
         &mut self,
         script_path: &Path,
         cx: &mut Context<'_, Self>,
@@ -13171,7 +13289,7 @@ impl Ruum {
         }
     }
 
-    pub fn discard_ssh_pending_script(
+    pub(crate) fn discard_ssh_pending_script(
         &mut self,
         profile_id: &str,
         cx: &mut Context<'_, Self>,
@@ -13223,7 +13341,7 @@ impl Ruum {
     /// keystroke supersedes the search before it.
     /// Debounce tree filtering while typing (120 ms) so rapid keystrokes only
     /// run a single background tree walk, matching Zed/VSCode search bars.
-    pub fn schedule_refresh_matches(&mut self, cx: &Context<'_, Self>) {
+    pub(crate) fn schedule_refresh_matches(&mut self, cx: &Context<'_, Self>) {
         if cfg!(test) || self.find.trim().is_empty() {
             self.find_debounce_pending = false;
             self.refresh_matches(cx);
@@ -13248,7 +13366,7 @@ impl Ruum {
         .detach();
     }
 
-    pub fn refresh_matches(&mut self, cx: &Context<'_, Self>) {
+    pub(crate) fn refresh_matches(&mut self, cx: &Context<'_, Self>) {
         self.find_debounce_pending = false;
         self.find_epoch += 1;
         let epoch = self.find_epoch;
@@ -13288,7 +13406,7 @@ impl Ruum {
 
     /// Enter in the find field: lay out only the matches, with the largest
     /// selected so Space marks it.
-    pub fn apply_filter(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn apply_filter(&mut self, cx: &mut Context<'_, Self>) {
         self.find_open = false;
         if self.find_debounce_pending {
             self.find_debounce_pending = false;
@@ -13337,7 +13455,7 @@ impl Ruum {
     }
 
     /// Drop the find text and the filter with it.
-    pub fn clear_filter(&mut self) {
+    pub(crate) fn clear_filter(&mut self) {
         self.find_epoch += 1;
         self.finding = false;
         self.find_debounce_pending = false;
@@ -13352,7 +13470,7 @@ impl Ruum {
     // ── input ───────────────────────────────────────────────────────────
 
     /// Handle a key press.
-    pub fn on_key_down(
+    pub(crate) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
         cx: &mut Context<'_, Self>,
@@ -13363,7 +13481,7 @@ impl Ruum {
     /// Whether a menu command may replace the tree: where `r` would, not
     /// behind the confirmation, and not under the review list or a removal
     /// that is still running.
-    pub fn can_start_over(&self) -> bool {
+    pub(crate) fn can_start_over(&self) -> bool {
         self.screen == Screen::Explore
             && !self.confirm_open
             && !self.volumes_open
@@ -13372,7 +13490,7 @@ impl Ruum {
 
     /// Ask for a directory and scan it: an app opened from the Dock has no
     /// command line to name one.
-    pub fn open_folder(&self, cx: &Context<'_, Self>) {
+    pub(crate) fn open_folder(&self, cx: &Context<'_, Self>) {
         if self.remote.is_some() {
             return;
         }
@@ -13407,11 +13525,11 @@ impl Ruum {
 
     /// Save what the plan would act on as a list of paths, one per line,
     /// wherever the user chooses: for a script, or for later.
-    pub fn save_delete_list(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn save_delete_list(&mut self, cx: &mut Context<'_, Self>) {
         self.save_export(false, cx);
     }
 
-    pub fn save_delete_script(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn save_delete_script(&mut self, cx: &mut Context<'_, Self>) {
         self.save_export(true, cx);
     }
 
@@ -13494,7 +13612,7 @@ impl Ruum {
         )
     }
 
-    pub fn copy_delete_script(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn copy_delete_script(&mut self, cx: &mut Context<'_, Self>) {
         let plan = self.plan();
         if plan.is_empty() {
             self.notice = Some((
@@ -13514,7 +13632,7 @@ impl Ruum {
 
     /// Copy instructions for a coding agent to free the space by removing
     /// what the plan would act on, after checking each path.
-    pub fn copy_agent_prompt(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn copy_agent_prompt(&mut self, cx: &mut Context<'_, Self>) {
         let plan = self.plan();
         if plan.is_empty() {
             self.notice = Some((
@@ -13565,7 +13683,11 @@ impl Ruum {
     /// Show the tile a key acts on in Finder (or the file manager), selected.
     /// Reveal an explicit local `path` in the OS file manager, warning if it
     /// disappeared from disk.
-    pub fn reveal_path(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
+    pub(crate) fn reveal_path(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.remote.is_some() {
             return;
         }
@@ -13582,7 +13704,7 @@ impl Ruum {
         cx.reveal_path(path);
     }
 
-    pub fn reveal_target(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn reveal_target(&mut self, cx: &mut Context<'_, Self>) {
         if self.remote.is_some() {
             return;
         }
@@ -13922,7 +14044,7 @@ impl Ruum {
     }
 
     /// Mouse moved over the treemap.
-    pub fn on_mouse_move(
+    pub(crate) fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         cx: &mut Context<'_, Self>,
@@ -13959,7 +14081,7 @@ impl Ruum {
         }
     }
 
-    pub fn on_mouse_leave(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn on_mouse_leave(&mut self, cx: &mut Context<'_, Self>) {
         self.pointer = None;
         self.pointer_active = false;
         if self.hovered.take().is_some() {
@@ -13968,7 +14090,7 @@ impl Ruum {
     }
 
     /// Click: select, then act on a repeat click, like a file manager.
-    pub fn on_mouse_down(
+    pub(crate) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         cx: &mut Context<'_, Self>,
@@ -14036,7 +14158,7 @@ impl Ruum {
         }
     }
 
-    pub fn on_scroll_wheel(
+    pub(crate) fn on_scroll_wheel(
         &mut self,
         event: &ScrollWheelEvent,
         cx: &mut Context<'_, Self>,
@@ -14063,7 +14185,7 @@ impl Ruum {
     }
 
     /// Advance the layout transition, if one is running.
-    pub fn tick_transition(&mut self, window: &Window) {
+    pub(crate) fn tick_transition(&mut self, window: &Window) {
         if let Some(transition) = self.transition {
             let (_, running) = transition.sample(Rect::default());
             if running {
@@ -14086,7 +14208,7 @@ impl Ruum {
 
 /// A direction for geometric selection movement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
+pub(crate) enum Direction {
     Left,
     Right,
     Up,
@@ -14145,7 +14267,7 @@ impl Direction {
 
 /// A tile's label, resolved for painting.
 #[derive(Clone, Debug)]
-pub struct Label {
+pub(crate) struct Label {
     pub text: String,
     /// Base-space rectangle; the view transform is applied while painting.
     pub rect: Rect,
@@ -14183,7 +14305,10 @@ impl Ruum {
     /// accepted.
     /// Declined, nothing changes. Not while a removal runs: quitting would
     /// stop a permanent delete halfway.
-    pub fn restart_as_administrator(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn restart_as_administrator(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.remote.is_some() || self.restarting || self.run.is_some() {
             return;
         }
@@ -14226,19 +14351,19 @@ impl Ruum {
 }
 
 /// The command line that reopens `root` in `ruum-gui` after elevation.
-pub fn restart_args(root: &Path) -> Vec<std::ffi::OsString> {
+pub(crate) fn restart_args(root: &Path) -> Vec<std::ffi::OsString> {
     vec![root.as_os_str().to_owned()]
 }
 
 /// Now, in unsigned Unix seconds.
-pub fn current_unix_secs() -> u64 {
+pub(crate) fn current_unix_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 
 /// Now, in Unix seconds.
-pub fn now_seconds() -> i64 {
+pub(crate) fn now_seconds() -> i64 {
     i64::try_from(current_unix_secs()).unwrap_or(i64::MAX)
 }
 
@@ -14258,7 +14383,7 @@ const LABEL_MIN_H_REMS: f32 = 0.9375;
 
 /// How a tile stands against the find text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filtered {
+pub(crate) enum Filtered {
     /// It matches, is inside a match, or nothing is being found.
     Shown,
     /// It holds matches: its fill steps back, its name stays readable.
@@ -14269,7 +14394,7 @@ pub enum Filtered {
 
 /// Where keyboard focus should go once a window is available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusTarget {
+pub(crate) enum FocusTarget {
     /// The treemap and screens, which own every key binding.
     Root,
     /// The Explore inline name-filter input.
@@ -14323,7 +14448,7 @@ impl Render for Ruum {
 
 /// Canonical lowercase language tag sent to the update service.
 #[must_use]
-pub const fn locale_code(locale: crate::i18n::Locale) -> &'static str {
+pub(crate) const fn locale_code(locale: crate::i18n::Locale) -> &'static str {
     match locale {
         crate::i18n::Locale::En => "en",
         crate::i18n::Locale::Zh => "zh",
@@ -14340,7 +14465,7 @@ fn is_loopback_base_url(raw: &str) -> bool {
 }
 
 /// Execute a blocking signed manifest update check and persist `last_checked_at_secs`.
-pub fn run_update_check_blocking(
+pub(crate) fn run_update_check_blocking(
     db_path: Option<&Path>,
     settings: &UpdateSettings,
     install_kind: InstallKind,
@@ -14406,7 +14531,7 @@ pub fn run_update_check_blocking(
 }
 
 /// Apply an update check outcome directly to `AppRuntime` when no window is open.
-pub fn apply_update_check_to_runtime(
+pub(crate) fn apply_update_check_to_runtime(
     outcome: Result<(UpdateSettings, UpdateCheckResult), String>,
     cx: &mut App,
 ) {
@@ -14680,7 +14805,7 @@ fn apply_download_to_runtime(
 /// Run local AI analysis on an already-fetched remote [`Snapshot`] using pure
 /// in-memory tree + Docker whitelist validation.
 #[cfg(test)]
-pub fn analyze_remote_snapshot_with_runner(
+pub(crate) fn analyze_remote_snapshot_with_runner(
     ai_cfg: &ruum_core::storage::AiConfig,
     snapshot: &ruum_core::remote::Snapshot,
     now_secs: u64,
@@ -14697,7 +14822,7 @@ pub fn analyze_remote_snapshot_with_runner(
 
 /// Run local AI analysis on an already-fetched remote [`Snapshot`] with an
 /// explicit [`ruum_core::ai::AiExecutionContext`].
-pub fn analyze_remote_snapshot_with_context(
+pub(crate) fn analyze_remote_snapshot_with_context(
     ai_cfg: &ruum_core::storage::AiConfig,
     snapshot: &ruum_core::remote::Snapshot,
     now_secs: u64,
@@ -14769,7 +14894,7 @@ fn expand_local_tilde_path(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-pub fn retry_on_external_cancel<T, F>(
+pub(crate) fn retry_on_external_cancel<T, F>(
     caller_cancel: &AtomicBool,
     mut attempt: F,
 ) -> Result<T, String>
@@ -14787,7 +14912,7 @@ where
     }
 }
 
-pub fn coalesced_local_scan_with_retry(
+pub(crate) fn coalesced_local_scan_with_retry(
     coord: &crate::scan_cache::LocalScanCoordinator,
     cache_key: &Path,
     target_root: &Path,
@@ -15022,29 +15147,6 @@ mod tests {
             Direction::Right
                 .offset(&from, &Rect::new(200.0, 160.0, 20.0, 20.0))
                 > 0.0
-        );
-    }
-
-    #[test]
-    fn live_alipay_pair_selects_alipays_for_qr_and_https_for_browser() {
-        let purchase_url = "alipays://platformapi/startapp?\
-            appId=2021006180624128&page=pages/order/index?\
-            purchaseLinkId=abc";
-        let purchase_qr_code = "https://mobilecodec.alipay.com/show.htm?code=6w711231jgnqlyjvhbr7v58";
-
-        assert_eq!(
-            select_billing_qr_payload(
-                Some(purchase_url),
-                Some(purchase_qr_code),
-            ),
-            Some(purchase_url.to_owned()),
-        );
-        assert_eq!(
-            select_safe_billing_browser_url(
-                Some(purchase_url),
-                Some(purchase_qr_code),
-            ),
-            Some(purchase_qr_code.to_owned()),
         );
     }
 }

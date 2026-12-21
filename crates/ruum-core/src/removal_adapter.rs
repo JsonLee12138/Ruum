@@ -355,13 +355,11 @@ pub fn strip_windows_extended_prefix_path(path: &Path) -> PathBuf {
 
 #[cfg(windows)]
 fn eq_ascii_ci_wide(slice: &[u16], ascii_lower: &[u8]) -> bool {
-    slice.len() >= ascii_lower.len()
-        && slice[..ascii_lower.len()]
-            .iter()
-            .zip(ascii_lower)
-            .all(|(&u, &b)| {
-                u8::try_from(u).is_ok_and(|byte| byte.to_ascii_lowercase() == b)
-            })
+    slice.get(..ascii_lower.len()).is_some_and(|head| {
+        head.iter().zip(ascii_lower).all(|(&u, &b)| {
+            u8::try_from(u).is_ok_and(|byte| byte.to_ascii_lowercase() == b)
+        })
+    })
 }
 
 #[cfg(windows)]
@@ -379,18 +377,20 @@ fn strip_windows_extended_prefix_wide(path: &Path) -> PathBuf {
     if !units.starts_with(&verbatim) {
         return path.to_path_buf();
     }
-    let rest = &units[4..];
+    let Some(rest) = units.get(4..) else {
+        return path.to_path_buf();
+    };
     if eq_ascii_ci_wide(rest, b"volume{") {
         return path.to_path_buf();
     }
     let candidate = if eq_ascii_ci_wide(rest, br"unc\") {
         let mut out = vec![92_u16, 92];
-        out.extend_from_slice(&rest[4..]);
+        out.extend_from_slice(rest.get(4..).unwrap_or_default());
         out
-    } else if rest.len() >= 3
-        && wide_is_ascii_alpha(rest[0])
-        && rest[1] == u16::from(b':')
-        && rest[2] == u16::from(b'\\')
+    } else if let [drive, colon, sep, ..] = rest
+        && wide_is_ascii_alpha(*drive)
+        && *colon == u16::from(b':')
+        && *sep == u16::from(b'\\')
     {
         rest.to_vec()
     } else {
@@ -476,12 +476,12 @@ fn to_windows_extended_path_wide(path: &Path) -> PathBuf {
     let mut out = if units.starts_with(&[slash, slash]) {
         // \\server\share... -> \\?\UNC\server\share...
         let mut unc = vec![92, 92, 63, 92, 85, 78, 67, 92]; // \\?\UNC\
-        unc.extend_from_slice(&units[2..]);
+        unc.extend_from_slice(units.get(2..).unwrap_or_default());
         unc
-    } else if units.len() >= 3
-        && wide_is_ascii_alpha(units[0])
-        && units[1] == u16::from(b':')
-        && units[2] == slash
+    } else if let [drive, colon, sep, ..] = units.as_slice()
+        && wide_is_ascii_alpha(*drive)
+        && *colon == u16::from(b':')
+        && *sep == slash
     {
         let mut drive = vec![92, 92, 63, 92]; // \\?\
         drive.extend_from_slice(&units);

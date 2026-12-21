@@ -914,7 +914,9 @@ fn sha256_file(path: &Path) -> io::Result<String> {
         if n == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
+        if let Some(chunk) = buf.get(..n) {
+            hasher.update(chunk);
+        }
     }
     Ok(hex_lower(&hasher.finalize()))
 }
@@ -946,10 +948,8 @@ mod tests {
     struct MockRunner {
         calls: Mutex<Vec<RecordedCall>>,
         handlers: Mutex<VecDeque<CommandOutput>>,
-        fail_program: Option<String>,
         create_app_on_ditto: bool,
         omit_info_plist_on_ditto: bool,
-        tarball_with_install_sh: bool,
     }
 
     impl MockRunner {
@@ -973,16 +973,6 @@ mod tests {
                     .collect(),
             ));
 
-            if let Some(fail) = &self.fail_program
-                && program.to_string_lossy() == fail.as_str()
-            {
-                return Ok(CommandOutput {
-                    status_code: 1,
-                    stdout: String::new(),
-                    stderr: format!("mock {fail} failed"),
-                });
-            }
-
             if self.create_app_on_ditto
                 && program == Path::new("ditto")
                 && args.first().copied() == Some("-xk")
@@ -997,19 +987,6 @@ mod tests {
                     fs::write(app.join("Contents/Info.plist"), b"<plist/>")
                         .unwrap();
                 }
-            }
-
-            if self.tarball_with_install_sh
-                && program == Path::new("tar")
-                && let Some(idx) = args.iter().position(|a| *a == "-C")
-                && let Some(dest) = args.get(idx + 1)
-            {
-                let root = Path::new(dest).join("ruum-0.3.0-x86_64-linux");
-                fs::create_dir_all(&root).unwrap();
-                fs::write(root.join("ruum"), b"new-linux-cli").unwrap();
-                fs::write(root.join("ruum-gui"), b"new-linux-gui").unwrap();
-                fs::write(root.join("install.sh"), b"#!/bin/sh\nexit 0\n")
-                    .unwrap();
             }
 
             let next = self.handlers.lock().unwrap().pop_front();
@@ -1037,7 +1014,6 @@ mod tests {
     #[derive(Default)]
     struct MockSpawner {
         calls: Mutex<Vec<SpawnCall>>,
-        fail_spawn: bool,
     }
 
     impl MockSpawner {
@@ -1064,9 +1040,6 @@ mod tests {
                     .collect(),
                 hide_window,
             });
-            if self.fail_spawn {
-                return Err(io::Error::other("mock spawn failed"));
-            }
             Ok(())
         }
     }
@@ -1183,16 +1156,9 @@ mod tests {
     }
 
     #[test]
-    fn factory_creates_all_three_adapters_unconditionally() {
-        for os in [UpdateOs::MacOs, UpdateOs::Linux, UpdateOs::Windows] {
-            let adapter = UpdateFactory::create_for(os);
-            assert_eq!(adapter.os_kind(), os);
-        }
-    }
-
-    #[test]
     fn macos_detects_all_app_bundles_and_cli_standalone_and_development() {
         let adapter = UpdateFactory::create_for(UpdateOs::MacOs);
+        assert_eq!(adapter.os_kind(), UpdateOs::MacOs);
         let app_env = UpdateEnv {
             exe_path: PathBuf::from(
                 "/Applications/ruum.app/Contents/MacOS/ruum-gui",
@@ -1229,6 +1195,7 @@ mod tests {
     #[test]
     fn windows_detects_inno_msi_portable_cli_standalone_and_development() {
         let adapter = UpdateFactory::create_for(UpdateOs::Windows);
+        assert_eq!(adapter.os_kind(), UpdateOs::Windows);
         let dev_env = UpdateEnv {
             exe_path: PathBuf::from(r"C:\src\ruum\target\release\ruum-gui.exe"),
             ..UpdateEnv::default()
@@ -1297,6 +1264,7 @@ mod tests {
         let appimage = tmp.path().join("ruum.AppImage");
         fs::write(&appimage, b"img").unwrap();
         let adapter = UpdateFactory::create_for(UpdateOs::Linux);
+        assert_eq!(adapter.os_kind(), UpdateOs::Linux);
 
         let appimage_env = UpdateEnv {
             exe_path: PathBuf::from("/tmp/.mount_ruum/usr/bin/ruum-gui"),

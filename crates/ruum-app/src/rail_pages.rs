@@ -132,7 +132,7 @@ fn circle_icon(color: Hsla) -> Svg {
         .text_color(color)
 }
 
-pub fn action_button_with_spinner(
+pub(crate) fn action_button_with_spinner(
     id: impl Into<ElementId>,
     spin_id: impl Into<SharedString>,
     label: &'static str,
@@ -154,7 +154,7 @@ pub fn action_button_with_spinner(
         .child(label)
 }
 
-pub fn spinning_loader(
+pub(crate) fn spinning_loader(
     id: impl Into<SharedString>,
     color: Hsla,
 ) -> impl IntoElement {
@@ -286,7 +286,7 @@ fn rail_update_button(
 }
 
 /// Global left navigation rail.
-pub fn icon_rail(app: &Ruum, cx: &Context<'_, Ruum>) -> Stateful<Div> {
+pub(crate) fn icon_rail(app: &Ruum, cx: &Context<'_, Ruum>) -> Stateful<Div> {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
     let is_explore = app.screen == Screen::Explore;
@@ -1181,7 +1181,7 @@ fn ssh_profiles_card(
 }
 
 /// Full-page Remote SSH server configuration screen.
-pub fn remote_page(
+pub(crate) fn remote_page(
     app: &Ruum,
     window: &Window,
     cx: &mut Context<'_, Ruum>,
@@ -1238,7 +1238,7 @@ fn format_checked_age(
 }
 
 /// Watchdog monitor status, manual trigger, and proposal history.
-pub fn watchdog_page(
+pub(crate) fn watchdog_page(
     app: &Ruum,
     _window: &Window,
     cx: &Context<'_, Ruum>,
@@ -1688,14 +1688,12 @@ fn general_settings_section(
 ) -> AnyElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
-    let input_default_depth = app
-        .setting_input_default_depth
-        .as_ref()
-        .expect("inputs initialized");
-    let input_ssh_duration = app
-        .setting_input_ssh_duration
-        .as_ref()
-        .expect("inputs initialized");
+    let (Some(input_default_depth), Some(input_ssh_duration)) = (
+        app.setting_input_default_depth.as_ref(),
+        app.setting_input_ssh_duration.as_ref(),
+    ) else {
+        return div().into_any_element();
+    };
 
     let is_apparent = app.watchdog_draft.apparent_size;
     let is_hidden = app.watchdog_draft.include_hidden;
@@ -2010,18 +2008,13 @@ fn watchdog_settings_section(
 ) -> AnyElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
-    let input_min_free = app
-        .watchdog_input_min_free
-        .as_ref()
-        .expect("inputs initialized");
-    let input_poll_interval = app
-        .watchdog_input_poll_interval
-        .as_ref()
-        .expect("inputs initialized");
-    let input_cooldown = app
-        .watchdog_input_cooldown
-        .as_ref()
-        .expect("inputs initialized");
+    let (Some(input_min_free), Some(input_poll_interval), Some(input_cooldown)) = (
+        app.watchdog_input_min_free.as_ref(),
+        app.watchdog_input_poll_interval.as_ref(),
+        app.watchdog_input_cooldown.as_ref(),
+    ) else {
+        return div().into_any_element();
+    };
 
     dialog_popup(cx)
         .w_full()
@@ -2890,26 +2883,22 @@ fn ai_settings_section(
 ) -> AnyElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
-    let input_custom_cmd = app
-        .watchdog_input_custom_cmd
-        .as_ref()
-        .expect("inputs initialized");
-    let input_extra_args = app
-        .watchdog_input_extra_args
-        .as_ref()
-        .expect("inputs initialized");
-    let input_model = app
-        .watchdog_input_model
-        .as_ref()
-        .expect("inputs initialized");
-    let input_api_base_url = app
-        .watchdog_input_api_base_url
-        .as_ref()
-        .expect("inputs initialized");
-    let input_api_key = app
-        .watchdog_input_api_key
-        .as_ref()
-        .expect("inputs initialized");
+    let (
+        Some(input_custom_cmd),
+        Some(input_extra_args),
+        Some(input_model),
+        Some(input_api_base_url),
+        Some(input_api_key),
+    ) = (
+        app.watchdog_input_custom_cmd.as_ref(),
+        app.watchdog_input_extra_args.as_ref(),
+        app.watchdog_input_model.as_ref(),
+        app.watchdog_input_api_base_url.as_ref(),
+        app.watchdog_input_api_key.as_ref(),
+    )
+    else {
+        return div().into_any_element();
+    };
 
     let is_auto_analyze = app.watchdog_draft.ai_auto_analyze;
     let runtime_kind = app.watchdog_draft.effective_runtime_kind();
@@ -3485,7 +3474,7 @@ fn ai_settings_section(
     ai_section.into_any_element()
 }
 
-pub fn cloud_upgrade_action_label(
+pub(crate) fn cloud_upgrade_action_label(
     entitlement: Option<&ruum_core::cloud_client::EntitlementSnapshot>,
     locale: crate::i18n::Locale,
     now_secs: u64,
@@ -3497,7 +3486,7 @@ pub fn cloud_upgrade_action_label(
     }
 }
 
-pub fn cloud_entitlement_badge_label(
+pub(crate) fn cloud_entitlement_badge_label(
     entitlement: Option<&ruum_core::cloud_client::EntitlementSnapshot>,
     locale: crate::i18n::Locale,
     now_secs: u64,
@@ -3934,7 +3923,7 @@ fn cloud_auto_model_row(app: &Ruum, cx: &Context<'_, Ruum>) -> Stateful<Div> {
         .child(select_btn)
 }
 
-pub struct RedeemControlIds {
+pub(crate) struct RedeemControlIds {
     pub control: &'static str,
     pub input: &'static str,
     pub submit: &'static str,
@@ -3942,7 +3931,7 @@ pub struct RedeemControlIds {
     pub feedback: &'static str,
 }
 
-pub const SETTINGS_REDEEM_IDS: RedeemControlIds = RedeemControlIds {
+pub(crate) const SETTINGS_REDEEM_IDS: RedeemControlIds = RedeemControlIds {
     control: "cloud-settings-redeem-control",
     input: "cloud-settings-redeem-input",
     submit: "cloud-settings-redeem-btn",
@@ -3950,7 +3939,7 @@ pub const SETTINGS_REDEEM_IDS: RedeemControlIds = RedeemControlIds {
     feedback: "cloud-settings-redeem-feedback",
 };
 
-pub fn redeem_code_control(
+pub(crate) fn redeem_code_control(
     ids: &'static RedeemControlIds,
     app: &Ruum,
     input: &Entity<InputState>,
@@ -4036,10 +4025,9 @@ fn ruum_cloud_settings_card(
         .is_some_and(|e| e.is_alipay_active_at(now_secs));
     let upgrade_label =
         cloud_upgrade_action_label(entitlement.as_ref(), locale, now_secs);
-    let redeem_input = app
-        .cloud_redeem_input_settings
-        .as_ref()
-        .expect("settings redeem input initialized");
+    let Some(redeem_input) = app.cloud_redeem_input_settings.as_ref() else {
+        return div().id("cloud-settings-card");
+    };
 
     let mut card = div()
         .id("cloud-settings-card")
@@ -4395,7 +4383,7 @@ fn settings_nav_tab(
 }
 
 /// Settings configuration page with Zed/VS Code style categorized sidebar.
-pub fn settings_page(
+pub(crate) fn settings_page(
     app: &Ruum,
     window: &Window,
     cx: &mut Context<'_, Ruum>,
@@ -4554,7 +4542,7 @@ pub fn settings_page(
 }
 
 /// Standalone interactive confirmation window content for cleanup proposals.
-pub fn cleanup_confirm_view(
+pub(crate) fn cleanup_confirm_view(
     modal: &CleanupConfirmModal,
     focus: &FocusHandle,
     locale: crate::i18n::Locale,
@@ -4805,9 +4793,9 @@ pub fn cleanup_confirm_view(
             let checked_in_group = group_indices
                 .iter()
                 .filter(|&&idx| {
-                    modal.is_docker_checked(
-                        &modal.request.docker_items[idx].target,
-                    )
+                    modal.request.docker_items.get(idx).is_some_and(|item| {
+                        modal.is_docker_checked(&item.target)
+                    })
                 })
                 .count();
             let group_state = if checked_in_group == 0 {
@@ -4846,7 +4834,9 @@ pub fn cleanup_confirm_view(
                     ),
             );
             for idx in group_indices {
-                let item = &modal.request.docker_items[idx];
+                let Some(item) = modal.request.docker_items.get(idx) else {
+                    continue;
+                };
                 let is_checked = modal.is_docker_checked(&item.target);
                 let check_state = if is_checked {
                     CheckboxState::Checked
@@ -5097,7 +5087,7 @@ pub fn cleanup_confirm_view(
 }
 
 /// Shared remote SSH connection confirmation card for overlay & standalone popup.
-pub fn remote_connect_confirm_card<V: 'static>(
+pub(crate) fn remote_connect_confirm_card<V: 'static>(
     modal: &RemoteConnectConfirmModal,
     locale: crate::i18n::Locale,
     on_approve: impl Fn(&mut V, &mut Window, &mut Context<'_, V>) + 'static,
@@ -5217,7 +5207,7 @@ pub fn remote_connect_confirm_card<V: 'static>(
 
 /// Standalone interactive confirmation window content for MCP remote SSH
 /// connection prompts.
-pub fn remote_connect_confirm_view(
+pub(crate) fn remote_connect_confirm_view(
     modal: &RemoteConnectConfirmModal,
     focus: &FocusHandle,
     locale: crate::i18n::Locale,
@@ -5278,7 +5268,7 @@ pub fn remote_connect_confirm_view(
 }
 
 /// Standalone compact progress window content for cancellable background cleanup.
-pub fn cleanup_progress_view(
+pub(crate) fn cleanup_progress_view(
     snapshot: &crate::CleanupProgressSnapshot,
     focus: &FocusHandle,
     locale: crate::i18n::Locale,
@@ -5635,7 +5625,7 @@ enum DockerScope {
 
 /// Dedicated local Docker workspace (`Screen::Docker`) for inspecting usage
 /// and cleaning build cache, unused images, and stopped containers.
-pub fn docker_page(
+pub(crate) fn docker_page(
     app: &Ruum,
     _window: &Window,
     cx: &Context<'_, Ruum>,
@@ -5675,7 +5665,7 @@ pub fn docker_page(
 
 /// Centered modal overlay for inspecting remote SSH Docker usage and
 /// generating a deterministic cleanup script from `Screen::Explore`.
-pub fn remote_docker_modal(
+pub(crate) fn remote_docker_modal(
     app: &Ruum,
     cx: &Context<'_, Ruum>,
 ) -> impl IntoElement {
@@ -6194,7 +6184,7 @@ fn docker_overview_panel(
         )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "metric card renders fixed four-slot summary fields"
 )]
@@ -6460,7 +6450,7 @@ fn docker_candidates_section(
     panel.child(docker_volumes_notice_row(summary, locale, theme))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "group section helper shares parent styling and context"
 )]
@@ -7100,7 +7090,10 @@ fn update_meta_row(
 }
 
 /// Centered software update card modal (Layer 2).
-pub fn update_modal(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
+pub(crate) fn update_modal(
+    app: &Ruum,
+    cx: &Context<'_, Ruum>,
+) -> impl IntoElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
 

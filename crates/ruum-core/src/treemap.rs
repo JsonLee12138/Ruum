@@ -223,15 +223,13 @@ fn place_children(
     ranked.sort_by(|left, right| right.1.total_cmp(&left.1));
 
     let kept = ranked.len().min(options.max_children);
-    let mut values: Vec<f64> =
-        ranked[..kept].iter().map(|(_, value)| *value).collect();
-    let mut sources: Vec<Option<usize>> = ranked[..kept]
-        .iter()
-        .map(|(index, _)| Some(*index))
-        .collect();
-    let tail_count = ranked.len() - kept;
+    let (head, tail) = ranked.split_at(kept);
+    let mut values: Vec<f64> = head.iter().map(|(_, value)| *value).collect();
+    let mut sources: Vec<Option<usize>> =
+        head.iter().map(|(index, _)| Some(*index)).collect();
+    let tail_count = tail.len();
     if tail_count > 0 {
-        values.push(ranked[kept..].iter().map(|(_, value)| *value).sum());
+        values.push(tail.iter().map(|(_, value)| *value).sum());
         sources.push(None);
     }
 
@@ -244,7 +242,7 @@ fn place_children(
         if rect.w < options.min_tile || rect.h < options.min_tile {
             continue;
         }
-        let Some(index) = sources[slot] else {
+        let Some(Some(index)) = sources.get(slot).copied() else {
             out.push(Tile {
                 kind: TileKind::Others {
                     crumbs: crumbs.clone(),
@@ -257,7 +255,9 @@ fn place_children(
             continue;
         };
 
-        let child = &node.children[index];
+        let Some(child) = node.children.get(index) else {
+            continue;
+        };
         let subdividable = child.is_dir() && depth + 1 < options.max_depth;
         // A directory that is about to be subdivided claims a header band for
         // its own name. When there is no room for one it stays whole: a name
@@ -326,26 +326,41 @@ pub fn squarify(values: &[f64], area: Rect) -> Vec<Rect> {
         return rects;
     }
 
-    let mut order: Vec<usize> =
-        (0..values.len()).filter(|i| values[*i] > 0.0).collect();
-    order.sort_by(|left, right| values[*right].total_cmp(&values[*left]));
+    let mut order: Vec<usize> = values
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| (*v > 0.0).then_some(i))
+        .collect();
+    order.sort_by(|left, right| {
+        let rv = values.get(*right).copied().unwrap_or(0.0);
+        let lv = values.get(*left).copied().unwrap_or(0.0);
+        rv.total_cmp(&lv)
+    });
 
     let scale = f64::from(area.w) * f64::from(area.h) / total;
-    let areas: Vec<f64> =
-        order.iter().map(|index| values[*index] * scale).collect();
+    let areas: Vec<f64> = order
+        .iter()
+        .map(|index| values.get(*index).copied().unwrap_or(0.0) * scale)
+        .collect();
 
     let mut free = area;
     let mut start = 0;
     while start < areas.len() {
         let side = f64::from(free.w.min(free.h));
         let mut end = start + 1;
-        let mut row_sum = areas[start];
-        let mut row_worst = worst_ratio(&areas[start..end], row_sum, side);
+        let Some(mut row_sum) = areas.get(start).copied() else {
+            break;
+        };
+        let mut row_worst = areas
+            .get(start..end)
+            .map_or(f64::INFINITY, |slice| worst_ratio(slice, row_sum, side));
 
-        while end < areas.len() {
-            let candidate_sum = row_sum + areas[end];
+        while let Some(next_area) = areas.get(end).copied() {
+            let candidate_sum = row_sum + next_area;
             let candidate_worst =
-                worst_ratio(&areas[start..=end], candidate_sum, side);
+                areas.get(start..=end).map_or(f64::INFINITY, |slice| {
+                    worst_ratio(slice, candidate_sum, side)
+                });
             if candidate_worst > row_worst {
                 break;
             }
@@ -354,19 +369,27 @@ pub fn squarify(values: &[f64], area: Rect) -> Vec<Rect> {
             end += 1;
         }
 
+        let Some(row_areas) = areas.get(start..end) else {
+            break;
+        };
+        let Some(row_order) = order.get(start..end) else {
+            break;
+        };
         if free.w >= free.h {
             // A vertical strip on the left; tiles stack top to bottom.
             let strip_w = (row_sum / f64::from(free.h)) as f32;
             let strip_w = strip_w.min(free.w);
             let mut y = free.y;
-            for index in start..end {
+            for (&tile_area, &target) in row_areas.iter().zip(row_order) {
                 let height = if strip_w > 0.0 {
-                    (areas[index] / f64::from(strip_w)) as f32
+                    (tile_area / f64::from(strip_w)) as f32
                 } else {
                     0.0
                 };
                 let height = height.min(free.bottom() - y).max(0.0);
-                rects[order[index]] = Rect::new(free.x, y, strip_w, height);
+                if let Some(slot) = rects.get_mut(target) {
+                    *slot = Rect::new(free.x, y, strip_w, height);
+                }
                 y += height;
             }
             free.x += strip_w;
@@ -376,14 +399,16 @@ pub fn squarify(values: &[f64], area: Rect) -> Vec<Rect> {
             let strip_h = (row_sum / f64::from(free.w)) as f32;
             let strip_h = strip_h.min(free.h);
             let mut x = free.x;
-            for index in start..end {
+            for (&tile_area, &target) in row_areas.iter().zip(row_order) {
                 let width = if strip_h > 0.0 {
-                    (areas[index] / f64::from(strip_h)) as f32
+                    (tile_area / f64::from(strip_h)) as f32
                 } else {
                     0.0
                 };
                 let width = width.min(free.right() - x).max(0.0);
-                rects[order[index]] = Rect::new(x, free.y, width, strip_h);
+                if let Some(slot) = rects.get_mut(target) {
+                    *slot = Rect::new(x, free.y, width, strip_h);
+                }
                 x += width;
             }
             free.y += strip_h;
@@ -516,6 +541,7 @@ mod tests {
                 .rect
                 .contains(child.rect.right() - 0.5, child.rect.bottom() - 0.5)
         );
+        assert!(tiles.iter().skip(1).all(|tile| tile.header.is_none()));
     }
 
     #[test]
@@ -605,19 +631,6 @@ mod tests {
             assert!(tile.crumbs().starts_with(&[3, 1]), "{:?}", tile.crumbs());
             assert_eq!(tile.crumbs().len(), 3);
         }
-    }
-
-    #[test]
-    fn a_leaf_never_claims_a_header() {
-        let root = dir("root", vec![file("solo", 10)]);
-        let tiles = layout(
-            &root,
-            &[],
-            area(),
-            Metric::Bytes,
-            &LayoutOptions::default(),
-        );
-        assert!(tiles.iter().all(|tile| tile.header.is_none()));
     }
 
     #[test]

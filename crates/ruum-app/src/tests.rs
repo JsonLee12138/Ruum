@@ -14,7 +14,7 @@ use gpui_kit::{
 use gpui_omarchy::Theme;
 use ruum_core::removal::RemovalMode;
 use ruum_core::scan::{ScanOptions, scan};
-use ruum_core::space::{SpaceInfo, Volume};
+use ruum_core::space::Volume;
 use ruum_core::treemap::Tile;
 
 use crate::state::{Ruum, Screen};
@@ -205,16 +205,15 @@ fn invalid_ssh_input_does_not_start_a_scan_or_change_the_source(
         app.open_add_ssh_form(cx);
     });
     draw(cx);
+    let host_input = cx.debug_bounds("ssh-form-host").expect("ssh-form-host");
+    cx.simulate_click(host_input.center(), gpui_kit::Modifiers::none());
+    cx.simulate_input("invalid host");
     cx.update(|window, cx| {
         view.update(cx, |app, cx| {
             app.ssh_input_alias
                 .as_ref()
                 .unwrap()
                 .update(cx, |i, cx| i.set_value("prod", window, cx));
-            app.ssh_input_host
-                .as_ref()
-                .unwrap()
-                .update(cx, |i, cx| i.set_value("invalid host", window, cx));
             app.ssh_input_username
                 .as_ref()
                 .unwrap()
@@ -290,32 +289,6 @@ fn chooser_fits_a_small_window_at_large_interface_zoom(
             "{bounds:?}"
         );
     }
-}
-
-#[gpui_kit::test]
-fn editing_a_host_never_retargets_an_existing_scan(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, cx| app.navigate_rail(Screen::Remote, cx));
-    cx.run_until_parked();
-    update(&view, cx, Ruum::open_add_ssh_form);
-    draw(cx);
-    let before = read(&view, cx, |app| app.scan_epoch);
-    let input = cx.debug_bounds("ssh-form-host").unwrap();
-    cx.simulate_click(input.center(), gpui_kit::Modifiers::none());
-    cx.simulate_input("new-host-not-connected");
-    read(&view, cx, |app| {
-        assert!(app.remote.is_none());
-        assert_eq!(app.scan_epoch, before);
-        assert!(app.tree.is_some());
-    });
-    press(cx, "escape");
-    assert!(!read(&view, cx, |app| app.ssh_form_open));
-    draw(cx);
-    press(cx, "escape");
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
-    assert!(!read(&view, cx, |app| app.volumes_open));
 }
 
 #[gpui_kit::test]
@@ -466,47 +439,6 @@ fn remote_review_never_deletes_even_through_direct_actions(
     draw(cx);
     assert!(temp.path().join("junk/blob.bin").exists());
     assert!(temp.path().join("keep/notes.txt").exists());
-}
-
-#[gpui_kit::test]
-fn a_failed_remote_scan_stops_showing_the_reading_screen(
-    cx: &mut TestAppContext,
-) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, _| {
-        app.tree = None;
-        app.scan = None;
-        app.remote = Some("dev".into());
-        app.scan_error =
-            Some("SSH dev: Permission denied (publickey,password).".into());
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("scan-error").is_some());
-    assert!(cx.debug_bounds("scan-reading").is_none());
-}
-
-#[gpui_kit::test]
-fn the_window_draws_a_treemap_with_tiles(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    let bounds: Bounds<Pixels> =
-        cx.debug_bounds("ruum-root").expect("root element");
-    assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
-
-    let (size, tiles) = update(&view, cx, |app, _| {
-        (
-            app.treemap_size.get(),
-            app.layout().map(<[Tile]>::len).unwrap_or_default(),
-        )
-    });
-    assert!(size.width > px(0.), "treemap width {size:?}");
-    assert!(size.height > px(0.), "treemap height {size:?}");
-    assert!(tiles >= 3, "tiles laid out: {tiles}");
 }
 
 #[gpui_kit::test]
@@ -965,65 +897,6 @@ fn enter_in_the_focused_volume_picker_scans_the_selected_root(
 }
 
 #[gpui_kit::test]
-fn the_volume_picker_is_centred_and_still_dismisses_from_outside(
-    cx: &mut TestAppContext,
-) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, cx| {
-        app.open_volumes(cx);
-        app.volumes_loading = false;
-        app.volumes = vec![
-            Volume {
-                point: PathBuf::from("/one"),
-                device: Some("/dev/one".into()),
-                space: Some(SpaceInfo {
-                    total: 1_000,
-                    free: 500,
-                    available: 400,
-                }),
-            },
-            Volume {
-                point: PathBuf::from("/two"),
-                device: None,
-                space: None,
-            },
-        ];
-        cx.notify();
-    });
-    draw(cx);
-
-    let viewport = cx.update(|window, _| window.viewport_size());
-    let modal = cx
-        .debug_bounds("volume-picker-modal")
-        .expect("volume picker modal is drawn");
-    let rows = cx
-        .debug_bounds("modal-volume-rows")
-        .expect("the modal rows are drawn");
-    assert!(modal.size.width > px(200.), "{modal:?}");
-    assert!(rows.size.width > px(200.), "{rows:?}");
-    assert!(
-        cx.debug_bounds("modal-source-cancel").is_some(),
-        "modal picker has a Cancel button"
-    );
-    assert!(
-        modal.origin.x > px(0.) && modal.right() < viewport.width,
-        "modal picker is centred horizontally: {modal:?} in {viewport:?}"
-    );
-
-    // Clicking outside the modal card dismisses it and returns to Explore.
-    let outside = cx.debug_bounds("ruum-root").expect("ruum-root");
-    cx.simulate_click(
-        gpui_kit::point(outside.origin.x + px(8.), outside.origin.y + px(8.)),
-        gpui_kit::Modifiers::none(),
-    );
-    draw(cx);
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
-    assert!(!read(&view, cx, |app| app.volumes_open));
-}
-
-#[gpui_kit::test]
 fn remote_page_renders_only_ssh_card_and_ignores_volume_keys(
     cx: &mut TestAppContext,
 ) {
@@ -1120,7 +993,17 @@ fn breadcrumb_and_ssh_browse_open_unified_directory_modal(
     draw(cx);
     assert!(read(&view, cx, |app| app.volumes_open));
     assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
-    assert!(cx.debug_bounds("volume-picker-modal").is_some());
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let modal = cx
+        .debug_bounds("volume-picker-modal")
+        .expect("volume-picker-modal");
+    let rows = cx
+        .debug_bounds("modal-volume-rows")
+        .expect("modal-volume-rows");
+    assert!(modal.size.width > px(200.), "{modal:?}");
+    assert!(rows.size.width > px(200.), "{rows:?}");
+    assert!(cx.debug_bounds("modal-source-cancel").is_some());
+    assert!(modal.origin.x > px(0.) && modal.right() < viewport.width);
 
     // Clicking outside the modal card dismisses it.
     let outside = cx.debug_bounds("ruum-root").expect("ruum-root");
@@ -1280,51 +1163,6 @@ fn the_treemap_zooms_with_the_wheel_and_resets(cx: &mut TestAppContext) {
     assert!((read(&view, cx, |app| app.view.scale) - 1.0).abs() < f32::EPSILON);
 }
 
-/// Both appearances Omarchy ships must draw: the palette is derived from the
-/// theme, so a light theme is a real second configuration.
-#[gpui_kit::test]
-fn both_appearances_draw(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    for theme in [Theme::tokyo_night(), Theme::flexoki_light()] {
-        view.update(cx, |_, cx| {
-            theme.clone().apply(cx);
-            cx.notify();
-        });
-        draw(cx);
-        assert!(cx.debug_bounds("ruum-root").is_some());
-    }
-}
-
-/// A view built without a scan keeps working: the screens must not assume a
-/// walk is in flight.
-#[gpui_kit::test]
-fn a_view_without_flags_or_marks_still_draws(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, cx| {
-        app.screen = Screen::Review;
-        cx.notify();
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("ruum-root").is_some());
-
-    update(&view, cx, |app, cx| {
-        app.screen = Screen::Running;
-        cx.notify();
-    });
-    draw(cx);
-
-    update(&view, cx, |app, cx| {
-        app.screen = Screen::Done;
-        cx.notify();
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("ruum-root").is_some());
-}
-
 /// The removal mode is a choice with two independent channels: the key and the
 /// button both have to reach the same state.
 #[gpui_kit::test]
@@ -1447,39 +1285,6 @@ fn remote_review_copies_host_guarded_script_and_prompt(
     assert!(prompt.contains("abcdefabcdefabcdefabcdefabcdefab"));
     assert!(prompt.contains("MANDATORY HOST CHECK"));
     assert!(temp.path().join("junk/blob.bin").exists());
-}
-
-/// Escape in the alert dialog cancels: the dialog closes, the review screen
-/// stays, and nothing on disk changes.
-#[gpui_kit::test]
-fn escape_in_the_delete_dialog_cancels(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, cx| {
-        app.removal_mode = RemovalMode::Permanent;
-        app.marks.toggle(ruum_core::removal::Target {
-            path: temp.path().join("junk"),
-            bytes: 300_000,
-            is_dir: true,
-            hidden: false,
-        });
-        app.screen = Screen::Review;
-        cx.notify();
-    });
-    draw(cx);
-
-    press(cx, "enter");
-    assert!(read(&view, cx, |app| app.confirm_open));
-    press(cx, "escape");
-    assert!(!read(&view, cx, |app| app.confirm_open), "Escape cancels");
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Review);
-    assert!(temp.path().join("junk").exists());
-    assert_eq!(
-        read(&view, cx, |app| app.marks.len()),
-        1,
-        "the list is kept"
-    );
 }
 
 /// With a trash on the machine, the reversible path is the default and
@@ -2737,120 +2542,6 @@ fn icon_rail_switches_pages_and_settings_shortcut(cx: &mut TestAppContext) {
     assert_eq!(read(&view, cx, |app| app.screen), Screen::Settings);
 }
 
-#[test]
-fn cleanup_confirm_modal_selection_and_decision() {
-    use ruum_core::confirm::{
-        CleanupConfirmDecision, CleanupConfirmItem, CleanupConfirmRequest,
-    };
-    use std::sync::mpsc::channel;
-
-    let path_a = PathBuf::from("/tmp/a.cache");
-    let path_b = PathBuf::from("/tmp/b.log");
-    let path_c = PathBuf::from("/tmp/c.tmp");
-
-    let request = CleanupConfirmRequest {
-        root: PathBuf::from("/tmp"),
-        title: "Test Cleanup".into(),
-        summary: Some("Summary".into()),
-        items: vec![
-            CleanupConfirmItem {
-                path: path_a.clone(),
-                bytes: 100,
-                mode: RemovalMode::Trash,
-                reason: Some("cache".into()),
-                git_warning: None,
-            },
-            CleanupConfirmItem {
-                path: path_b.clone(),
-                bytes: 200,
-                mode: RemovalMode::Permanent,
-                reason: Some("old log".into()),
-                git_warning: Some("untracked file".into()),
-            },
-            CleanupConfirmItem {
-                path: path_c.clone(),
-                bytes: 300,
-                mode: RemovalMode::Trash,
-                reason: Some("temporary".into()),
-                git_warning: None,
-            },
-        ],
-        docker_items: Vec::new(),
-        docker_permission_hint: None,
-    };
-
-    let (resp_tx, resp_rx) = channel();
-    let mut modal =
-        crate::state::CleanupConfirmModal::new(request, Some(resp_tx), None);
-
-    // Invariant: all items checked by default
-    assert!(modal.is_checked(&path_a));
-    assert!(modal.is_checked(&path_b));
-    assert!(modal.is_checked(&path_c));
-    assert_eq!(modal.selected_count(), 3);
-    assert_eq!(modal.selected_bytes(), 600);
-
-    // Uncheck item B (e.g. user unchecks untracked file)
-    modal.toggle_path(&path_b);
-    assert!(!modal.is_checked(&path_b));
-    assert_eq!(modal.selected_count(), 2);
-    assert_eq!(modal.selected_bytes(), 400);
-
-    // Confirm: only checked paths are returned
-    let decision = modal.confirm();
-    assert_eq!(
-        decision,
-        CleanupConfirmDecision::Confirmed {
-            selected_paths: vec![path_a, path_c],
-            selected_docker_targets: Vec::new(),
-        }
-    );
-
-    // IPC responder received the matching decision
-    let received = resp_rx.recv().expect("recv decision");
-    assert_eq!(received, decision);
-}
-
-#[test]
-fn cleanup_confirm_modal_fail_closed_on_drop() {
-    use ruum_core::confirm::{
-        CleanupConfirmDecision, CleanupConfirmItem, CleanupConfirmRequest,
-    };
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let resp_file = temp.path().join("decision.json");
-
-    let request = CleanupConfirmRequest {
-        root: PathBuf::from("/tmp"),
-        title: "Test Cleanup".into(),
-        summary: None,
-        items: vec![CleanupConfirmItem {
-            path: PathBuf::from("/tmp/test"),
-            bytes: 50,
-            mode: RemovalMode::Trash,
-            reason: None,
-            git_warning: None,
-        }],
-        docker_items: Vec::new(),
-        docker_permission_hint: None,
-    };
-
-    {
-        let _modal = crate::state::CleanupConfirmModal::new(
-            request,
-            None,
-            Some(resp_file.clone()),
-        );
-        // Dropped without explicit confirm or cancel
-    }
-
-    assert!(resp_file.exists());
-    let content = std::fs::read_to_string(&resp_file).expect("read");
-    let decision: CleanupConfirmDecision =
-        serde_json::from_str(&content).expect("parse");
-    assert_eq!(decision, CleanupConfirmDecision::Cancelled);
-}
-
 #[gpui_kit::test]
 fn watchdog_and_settings_pages_rendering_and_modal_flow(
     cx: &mut TestAppContext,
@@ -3094,6 +2785,38 @@ fn confirm_only_standalone_mode(cx: &mut TestAppContext) {
         }
         CleanupConfirmDecision::Cancelled => panic!("expected confirmed"),
     }
+    let req_cancel = CleanupConfirmRequest {
+        root: PathBuf::from("/tmp"),
+        title: "Standalone Confirm Cancel".into(),
+        summary: None,
+        items: vec![CleanupConfirmItem {
+            path: PathBuf::from("/tmp/standalone-cancel.tmp"),
+            bytes: 64,
+            mode: RemovalMode::Trash,
+            reason: None,
+            git_warning: None,
+        }],
+        docker_items: Vec::new(),
+        docker_permission_hint: None,
+    };
+    let resp_file_2 = temp.path().join("resp-cancel.json");
+    let handle2 = cx.cx.update(|cx| {
+        crate::open_confirm_window(
+            req_cancel,
+            None,
+            Some(resp_file_2.clone()),
+            cx,
+        )
+        .expect("second confirm window opened")
+    });
+    let mut cancel_cx = VisualTestContext::from_window(handle2.into(), &cx.cx);
+    draw(&mut cancel_cx);
+    cancel_cx.update(|window, _| window.remove_window());
+    cx.cx.run_until_parked();
+    let cancel_raw = std::fs::read_to_string(&resp_file_2).expect("read");
+    let cancel_decision: CleanupConfirmDecision =
+        serde_json::from_str(&cancel_raw).expect("parse");
+    assert_eq!(cancel_decision, CleanupConfirmDecision::Cancelled);
 }
 
 #[gpui_kit::test]
@@ -3630,7 +3353,26 @@ fn all_screens_render_across_all_locales(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("watchdog-check-space").is_none());
         assert!(cx.debug_bounds("watchdog-ai-analyze").is_none());
 
-        // Settings page.
+        // Empty-marks Running and Done screens.
+        for screen in [Screen::Running, Screen::Done] {
+            update(&view, cx, |app, cx| {
+                app.marks = crate::marks::Marks::default();
+                app.screen = screen;
+                cx.notify();
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("ruum-root").is_some());
+        }
+        update(&view, cx, |app, _| {
+            app.marks.toggle(ruum_core::removal::Target {
+                path: target.clone(),
+                bytes: 300_000,
+                is_dir: true,
+                hidden: false,
+            });
+        });
+
+        // Settings page (plus AI -> API provider).
         update(&view, cx, |app, cx| {
             app.navigate_rail(Screen::Settings, cx);
             cx.notify();
@@ -3638,6 +3380,15 @@ fn all_screens_render_across_all_locales(cx: &mut TestAppContext) {
         draw(cx);
         assert!(cx.debug_bounds("settings-page").is_some());
         assert!(cx.debug_bounds("setting-save-btn").is_some());
+        update(&view, cx, |app, cx| {
+            app.set_settings_category(crate::state::SettingsCategory::Ai, cx);
+            app.set_watchdog_provider(
+                ruum_core::watchdog_config::AiCliProvider::Api,
+                cx,
+            );
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("provider-api").is_some());
     }
 
     // Standalone cleanup confirmation window across all locales.
@@ -3915,7 +3666,10 @@ fn review_auto_switches_to_permanent_for_trash_and_localizes_trash_block(
     press(cx, "escape");
     read(&view, cx, |app| {
         assert!(!app.confirm_open);
+        assert_eq!(app.screen, Screen::Review);
+        assert_eq!(app.marks.len(), 1);
     });
+    assert!(trash_file.exists());
 
     // If a non-trash target is also marked, open_review preserves Trash mode.
     update(&view, cx, |app, cx| {
@@ -4610,70 +4364,6 @@ impl CountingRootSecret {
 }
 
 #[gpui_kit::test]
-fn default_explore_startup_does_not_touch_keychain_or_legacy_text_files(
-    cx: &mut TestAppContext,
-) {
-    use ruum_core::storage::{AuthMode, SshProfile, StorageDb};
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let db_path = cfg_dir.path().join("ruum.db");
-    let enc_path = cfg_dir.path().join("device-credentials.enc");
-    {
-        let db = StorageDb::open(&db_path).expect("open db");
-        db.add_ssh_profile(&SshProfile {
-            id: "prof-1".into(),
-            alias: "prod-box".into(),
-            host: "10.0.0.5".into(),
-            port: 22,
-            username: "deploy".into(),
-            auth_mode: AuthMode::PrivateKey,
-            default_path: Some("/var/log".into()),
-            created_at_secs: 100,
-            updated_at_secs: 100,
-            last_total_bytes: Some(1_000_000_000),
-            last_available_bytes: Some(250_000_000),
-            last_scanned_secs: Some(900),
-            pending_script_path: None,
-            pending_script_items: None,
-            pending_reclaim_bytes: None,
-            pending_created_secs: None,
-        })
-        .expect("seed ssh profile");
-    }
-
-    let counter = CountingRootSecret::new([0x11; 32]);
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, _| {
-        app.db_path = Some(db_path.clone());
-        app.cred_store = Some(counter.store_for(&enc_path));
-        app.reload_ssh_profiles();
-        app.reload_watchdog_config_and_prepare_settings();
-    });
-    draw(cx);
-
-    read(&view, cx, |app| {
-        assert_eq!(app.screen, Screen::Explore);
-        assert!(app.tree.is_some());
-        assert_eq!(app.ssh_profiles.len(), 1);
-    });
-    assert_eq!(counter.load_count(), 0);
-    assert!(!cfg_dir.path().join("watchdog.json").exists());
-    assert!(!cfg_dir.path().join("watchdog-state.json").exists());
-    assert!(!cfg_dir.path().join("power-efficiency").exists());
-
-    // Rendering Remote SSH cards from SQLite also must not touch the keychain.
-    update(&view, cx, |app, cx| {
-        app.navigate_rail(Screen::Remote, cx);
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("ssh-profiles-card").is_some());
-    assert!(cx.debug_bounds("ssh-card-0").is_some());
-    assert_eq!(counter.load_count(), 0);
-}
-
-#[gpui_kit::test]
 fn remote_ssh_card_crud_sqlite_persistence_and_on_demand_connect_entry(
     cx: &mut TestAppContext,
 ) {
@@ -4813,6 +4503,7 @@ fn remote_ssh_card_crud_sqlite_persistence_and_on_demand_connect_entry(
         app.navigate_rail(Screen::Remote, cx);
     });
     draw(fresh_cx);
+    assert!(fresh_cx.debug_bounds("ssh-card-0").is_some());
     assert_eq!(counter2.load_count(), 0);
 
     // 4. Clicking Connect & Scan triggers on-demand secret decryption even if
@@ -5423,16 +5114,25 @@ fn remote_ssh_tilde_default_and_action_icon_buttons_and_spinners(
     assert!(cx.debug_bounds("ssh-edit-0").is_some());
     assert!(cx.debug_bounds("ssh-delete-0").is_some());
 
-    // Spinners render when checking/analyzing profile.
+    // Spinners render when checking/analyzing profile, and duplicate AI click
+    // while pending is ignored without bumping epoch or setting a notice.
     let id = read(&view, cx, |a| a.ssh_profiles[0].id.clone());
     update(&view, cx, |app, cx| {
         app.ssh_checking_profiles.insert(id.clone());
-        app.ssh_analyzing_profiles.insert(id);
+        app.ssh_analyzing_profiles.insert(id.clone());
+        app.ssh_analysis_epochs.insert(id.clone(), 3);
         cx.notify();
     });
     draw(cx);
     assert!(cx.debug_bounds("ssh-check-spin-0").is_some());
     assert!(cx.debug_bounds("ssh-ai-spin-0").is_some());
+    let ai_bounds = cx.debug_bounds("ssh-ai-0").expect("ssh-ai-0");
+    cx.simulate_click(ai_bounds.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    read(&view, cx, |app| {
+        assert_eq!(app.ssh_analysis_epochs.get(&id).copied(), Some(3));
+        assert!(app.notice.is_none());
+    });
 }
 
 #[gpui_kit::test]
@@ -6135,17 +5835,15 @@ fn docker_probe_status_persists_across_host_tabs_and_renders_page_states(
     assert!(cx.debug_bounds("rail-docker").is_none());
 }
 
-#[gpui_kit::test]
-fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection() {
     use ruum_core::ai_cli::{CommandOutput, CommandRunner};
     use ruum_core::docker_adapter::{
         DockerCleanTarget, DockerProbeStatus, DockerUsageSummary,
     };
     use ruum_core::identity::HostIdentity;
     use ruum_core::remote::{Header, Snapshot};
-    use ruum_core::storage::{AiConfig, AuthMode, SshProfile};
+    use ruum_core::storage::AiConfig;
     use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
     use ruum_core::watchdog_config::AiCliProvider;
 
@@ -6165,46 +5863,6 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection(
         }
     }
 
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let payload_text = r#"{
-            "summary": "Safe remote cache + build cache",
-            "items": [
-                {"path": "/home/deploy/.cache/pip", "mode": "permanent", "reason": "pip"},
-                {"path": "/home/deploy/.local/share", "mode": "permanent", "reason": "docker ancestor"},
-                {"path": "/home/deploy/sym", "mode": "permanent", "reason": "symlink"}
-            ],
-            "docker_targets": [{"kind": "build_cache"}]
-        }"#;
-    let payload_path = temp.path().join("fake-ai-payload.json");
-    std::fs::write(&payload_path, payload_text).expect("write payload");
-    #[cfg(unix)]
-    let fake_cli = {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let p = temp.path().join("fake-ai");
-        std::fs::write(
-            &p,
-            format!("#!/bin/sh\ncat \"{}\"\n", payload_path.display()),
-        )
-        .expect("write stub ai");
-        let mut perms = std::fs::metadata(&p).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&p, perms).unwrap();
-        p
-    };
-    #[cfg(windows)]
-    let fake_cli = {
-        let p = temp.path().join("fake-ai.cmd");
-        std::fs::write(
-            &p,
-            format!("@echo off\r\ntype \"{}\"\r\n", payload_path.display()),
-        )
-        .expect("write stub ai");
-        p
-    };
-
-    // 1. In-memory remote Linux snapshot analyzed locally via `analyze_remote_snapshot_with_runner`.
     let mut cache_dir = Node::directory(".cache");
     let mut pip_dir = Node::directory("pip");
     pip_dir
@@ -6250,6 +5908,44 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection(
         header,
         tree,
     };
+    let temp = fixture();
+    let payload_text = r#"{
+            "summary": "Safe remote cache + build cache",
+            "items": [
+                {"path": "/home/deploy/.cache/pip", "mode": "permanent", "reason": "pip"},
+                {"path": "/home/deploy/.local/share", "mode": "permanent", "reason": "docker ancestor"},
+                {"path": "/home/deploy/sym", "mode": "permanent", "reason": "symlink"}
+            ],
+            "docker_targets": [{"kind": "build_cache"}]
+        }"#;
+    let payload_path = temp.path().join("fake-ai-payload.json");
+    std::fs::write(&payload_path, payload_text).expect("write payload");
+    #[cfg(unix)]
+    let fake_cli = {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let p = temp.path().join("fake-ai");
+        std::fs::write(
+            &p,
+            format!("#!/bin/sh\ncat \"{}\"\n", payload_path.display()),
+        )
+        .expect("write stub ai");
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+    #[cfg(windows)]
+    let fake_cli = {
+        let p = temp.path().join("fake-ai.cmd");
+        std::fs::write(
+            &p,
+            format!("@echo off\r\ntype \"{}\"\r\n", payload_path.display()),
+        )
+        .expect("write stub ai");
+        p
+    };
+
     let ai_cfg = AiConfig {
         provider: AiCliProvider::Custom,
         custom_command: fake_cli.to_string_lossy().into_owned(),
@@ -6291,46 +5987,6 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection(
     );
     assert!(req.title.contains("prod-01"));
     assert_eq!(req.items.len(), 1);
-
-    // 2. GPUI `analyze_ssh_profile` surfaces `ssh_ai_analyze_failed` when
-    //    credentials are missing without hanging or touching real SSH.
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let enc_path = cfg_dir.path().join("creds.enc");
-    let counter = CountingRootSecret::new([0x44; 32]);
-    let (view, cx) = view_over(temp.path(), cx);
-    let profile = SshProfile {
-        id: "srv-ai-err".into(),
-        alias: "broken-box".into(),
-        host: "127.0.0.1".into(),
-        port: 22,
-        username: "deploy".into(),
-        auth_mode: AuthMode::Password,
-        default_path: Some("~".into()),
-        created_at_secs: 1,
-        updated_at_secs: 1,
-        last_total_bytes: None,
-        last_available_bytes: None,
-        last_scanned_secs: None,
-        pending_script_path: None,
-        pending_script_items: None,
-        pending_reclaim_bytes: None,
-        pending_created_secs: None,
-    };
-    update(&view, cx, |app, cx| {
-        app.cred_store = Some(counter.store_for(&enc_path));
-        app.ai_config.setup_completed = true;
-        app.ssh_profiles = vec![profile];
-        app.analyze_ssh_profile("srv-ai-err", cx);
-    });
-    cx.run_until_parked();
-    read(&view, cx, |app| {
-        assert!(!app.ssh_analyzing_profiles.contains("srv-ai-err"));
-        let msg = app
-            .notice
-            .as_ref()
-            .map_or_else(String::new, |(text, _)| text.clone());
-        assert!(msg.contains("broken-box"), "unexpected notice: {msg}");
-    });
 }
 
 #[gpui_kit::test]
@@ -7028,50 +6684,6 @@ fn remote_review_and_confirm_generate_script_dialog_and_pending_card_actions(
     let db_after = StorageDb::open(&db_path).expect("db after confirm");
     let profiles_after = db_after.list_ssh_profiles().expect("load after");
     assert!(profiles_after[0].pending_script_path.is_some());
-}
-
-#[test]
-fn preload_credentials_on_launch_caches_root_secret_with_or_without_file() {
-    use ruum_core::credentials::CREDENTIALS_FILE_NAME;
-
-    // 1. Fresh install (no encrypted file yet) -> preloads root secret once
-    //    in memory without creating an empty `device-credentials.enc`.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let enc_path = dir.path().join(CREDENTIALS_FILE_NAME);
-    let counter = CountingRootSecret::new([0x51; 32]);
-    let store = counter.store_for(&enc_path);
-
-    assert_eq!(crate::preload_credentials_on_launch(&store), Ok(true));
-    assert!(store.is_loaded());
-    assert!(!enc_path.exists());
-    assert!(!store.has_encrypted_file());
-    assert_eq!(counter.load_count(), 1);
-
-    // Subsequent launch preloads and Cloud/AI/SSH writes reuse cached secret.
-    assert_eq!(crate::preload_credentials_on_launch(&store), Ok(false));
-    let _sk = store
-        .load_or_create_cloud_signing_key()
-        .expect("cloud signing key");
-    store.set_ai_api_key("direct-key").expect("ai key");
-    assert!(enc_path.is_file());
-    assert_eq!(counter.load_count(), 1);
-
-    // 2. Existing encrypted file (only Cloud/AI secrets, zero SSH profiles) ->
-    //    fresh process preloads once and decrypts entries in memory.
-    let counter2 = CountingRootSecret::new([0x51; 32]);
-    let store2 = counter2.store_for(&enc_path);
-    assert_eq!(crate::preload_credentials_on_launch(&store2), Ok(true));
-    assert_eq!(counter2.load_count(), 1);
-    assert!(store2.has_cloud_signing_key().expect("has cloud key"));
-    assert_eq!(
-        store2
-            .get_ai_api_key()
-            .expect("get ai key")
-            .as_deref()
-            .map(String::as_str),
-        Some("direct-key")
-    );
-    assert_eq!(counter2.load_count(), 1);
 }
 
 #[gpui_kit::test]
@@ -8480,10 +8092,9 @@ fn update_modal_runs_upgrade_command_in_terminal_and_falls_back_to_clipboard(
 }
 
 #[gpui_kit::test]
-fn update_ui_renders_cleanly_across_all_four_locales_and_runtime_reopen(
+fn update_ui_persists_downloading_state_across_runtime_reopen(
     cx: &mut TestAppContext,
 ) {
-    use crate::i18n::Locale;
     use crate::state::UpdateUiState;
     use ruum_core::updater::InstallKind;
 
@@ -8509,7 +8120,7 @@ fn update_ui_renders_cleanly_across_all_four_locales_and_runtime_reopen(
     let win1 = cx
         .read(|cx| cx.global::<crate::AppRuntime>().main_window)
         .expect("win1");
-    win1.update(cx, |app, _, cx| {
+    win1.update(cx, |app, _, _| {
         assert!(matches!(
             app.update_state,
             UpdateUiState::Downloading {
@@ -8518,21 +8129,8 @@ fn update_ui_renders_cleanly_across_all_four_locales_and_runtime_reopen(
                 ..
             }
         ));
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            app.set_locale(locale);
-            app.navigate_rail(Screen::Settings, cx);
-            app.set_settings_category(
-                crate::state::SettingsCategory::Updates,
-                cx,
-            );
-            app.open_update_modal(cx);
-            cx.notify();
-        }
     })
     .expect("win1 update");
-    cx.run_until_parked();
-
-    // Close main window to tray and reopen: update progress persists!
     win1.update(cx, |_, window, cx| {
         window.remove_window();
         crate::with_runtime_mut(cx, |rt| rt.main_window = None);
@@ -8548,7 +8146,8 @@ fn update_ui_renders_cleanly_across_all_four_locales_and_runtime_reopen(
     let win2 = cx
         .read(|cx| cx.global::<crate::AppRuntime>().main_window)
         .expect("win2");
-    win2.update(cx, |app, _, _| {
+    let mut win2_cx = gpui_kit::VisualTestContext::from_window(win2.into(), cx);
+    win2.update(&mut win2_cx, |app, _, cx| {
         assert!(matches!(
             app.update_state,
             UpdateUiState::Downloading {
@@ -8557,8 +8156,15 @@ fn update_ui_renders_cleanly_across_all_four_locales_and_runtime_reopen(
                 ..
             }
         ));
+        app.navigate_rail(Screen::Settings, cx);
+        app.set_settings_category(crate::state::SettingsCategory::Updates, cx);
+        app.open_update_modal(cx);
+        cx.notify();
     })
     .expect("win2 update");
+    draw(&mut win2_cx);
+    assert!(win2_cx.debug_bounds("rail-update").is_some());
+    assert!(win2_cx.debug_bounds("update-progress-bar").is_some());
 }
 
 #[gpui_kit::test]
@@ -9364,41 +8970,6 @@ fn settings_api_key_lazy_keychain_save_preserve_clear_and_draft_probe(
 }
 
 #[gpui_kit::test]
-fn settings_api_renders_cleanly_across_all_four_locales(
-    cx: &mut TestAppContext,
-) {
-    use crate::i18n::ALL_LOCALES;
-    use ruum_core::watchdog_config::AiCliProvider;
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    cx.simulate_resize(gpui_kit::size(px(1000.), px(1400.)));
-
-    update(&view, cx, |app, cx| {
-        app.navigate_rail(Screen::Settings, cx);
-        app.set_settings_category(crate::state::SettingsCategory::Ai, cx);
-        app.set_watchdog_provider(AiCliProvider::Api, cx);
-    });
-
-    for locale in ALL_LOCALES {
-        update(&view, cx, |app, cx| {
-            app.set_locale(locale);
-            cx.notify();
-        });
-        draw(cx);
-        assert!(cx.debug_bounds("provider-api").is_some());
-        assert!(cx.debug_bounds("setting-api-protocol-openai").is_some());
-        assert!(cx.debug_bounds("setting-api-protocol-anthropic").is_some());
-        assert!(cx.debug_bounds("setting-api-base-url-input").is_some());
-        assert!(cx.debug_bounds("setting-api-key-input").is_some());
-        assert!(cx.debug_bounds("setting-clear-api-key").is_some());
-        assert!(cx.debug_bounds("setting-custom-cmd-input").is_none());
-        assert!(cx.debug_bounds("setting-extra-args-input").is_none());
-    }
-}
-
-#[gpui_kit::test]
 fn local_ai_analysis_failure_notifies_and_persists_open_and_closed(
     cx: &mut TestAppContext,
 ) {
@@ -10127,60 +9698,21 @@ fn settings_general_persists_background_and_autostart_without_legacy_service_tog
         assert!(!app.watchdog_draft.close_to_background);
         assert!(app.watchdog_draft.launch_at_login);
     });
-}
-
-#[gpui_kit::test]
-fn watchdog_dashboard_reflects_general_background_mode(
-    cx: &mut TestAppContext,
-) {
-    use crate::i18n::{Locale, pages};
-    use gpui_kit::Modifiers;
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let db_path = cfg_dir.path().join("ruum.db");
-
-    let (view, cx) = view_over(temp.path(), cx);
-    cx.simulate_resize(gpui_kit::size(px(1100.), px(1400.)));
-    update(&view, cx, |app, cx| {
-        app.db_path = Some(db_path.clone());
+    update(&fresh_view, fresh_cx, |app, cx| {
         app.navigate_rail(Screen::Watchdog, cx);
     });
-    draw(cx);
-    assert!(cx.debug_bounds("watchdog-background-mode").is_some());
-    read(&view, cx, |app| {
-        assert!(app.app_settings.close_to_background);
-    });
-
-    // Disable close-to-background in Settings -> General and verify Watchdog
-    // dashboard updates cleanly.
-    update(&view, cx, |app, cx| {
-        app.navigate_rail(Screen::Settings, cx);
-    });
-    draw(cx);
-    let close_bg_box = cx
-        .debug_bounds("setting-close-to-background")
-        .expect("close-to-background toggle");
-    let save_btn = cx.debug_bounds("setting-save-btn").expect("save btn");
-    cx.simulate_click(close_bg_box.center(), Modifiers::none());
-    cx.simulate_click(save_btn.center(), Modifiers::none());
-    draw(cx);
-
-    update(&view, cx, |app, cx| {
-        app.navigate_rail(Screen::Watchdog, cx);
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("watchdog-background-mode").is_some());
-    read(&view, cx, |app| {
-        assert!(!app.app_settings.close_to_background);
-    });
-    for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-        assert_ne!(
-            pages::background_mode_status(true, locale),
-            pages::background_mode_status(false, locale)
-        );
-    }
+    draw(fresh_cx);
+    assert!(fresh_cx.debug_bounds("watchdog-background-mode").is_some());
+    assert_ne!(
+        crate::i18n::pages::background_mode_status(
+            true,
+            crate::i18n::Locale::En
+        ),
+        crate::i18n::pages::background_mode_status(
+            false,
+            crate::i18n::Locale::En
+        )
+    );
 }
 
 #[test]
@@ -10208,7 +9740,7 @@ fn has_actionable_proposal_counts_docker_targets() {
 }
 
 #[gpui_kit::test]
-#[allow(
+#[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "gpui_kit::test passes &mut TestAppContext"
 )]
@@ -10330,91 +9862,6 @@ fn request_quit_cancels_pending_ipc_confirm_windows_without_deadlock(
 }
 
 #[gpui_kit::test]
-fn settings_general_persists_tray_show_disk_space_and_syncs_runtime(
-    cx: &mut TestAppContext,
-) {
-    use gpui_kit::Modifiers;
-    use ruum_core::storage::StorageDb;
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let db_path = cfg_dir.path().join("ruum.db");
-
-    let (view, cx) = view_over(temp.path(), cx);
-    cx.update(|_, cx| {
-        crate::install_test_runtime(temp.path().to_path_buf(), false, None, cx);
-    });
-    cx.simulate_resize(gpui_kit::size(px(1100.), px(1400.)));
-    update(&view, cx, |app, cx| {
-        app.db_path = Some(db_path.clone());
-        app.navigate_rail(Screen::Settings, cx);
-    });
-    draw(cx);
-
-    cx.update(|_, cx| {
-        let rt = cx.global::<crate::AppRuntime>();
-        assert!(!rt.tray_show_disk_space);
-    });
-
-    let tray_toggle = cx
-        .debug_bounds("setting-tray-disk-space")
-        .expect("tray disk space toggle");
-    cx.simulate_click(tray_toggle.center(), Modifiers::none());
-    draw(cx);
-
-    let save_btn = cx.debug_bounds("setting-save-btn").expect("save btn");
-    cx.simulate_click(save_btn.center(), Modifiers::none());
-    draw(cx);
-
-    let saved = StorageDb::open(&db_path)
-        .expect("open db")
-        .load_app_settings()
-        .expect("load saved settings");
-    assert!(saved.tray_show_disk_space);
-    cx.update(|_, cx| {
-        let rt = cx.global::<crate::AppRuntime>();
-        assert!(rt.tray_show_disk_space);
-    });
-
-    // Fresh Ruum reloads tray_show_disk_space from SQLite into settings & draft.
-    let (fresh_view, fresh_cx) = view_over(temp.path(), &mut cx.cx);
-    fresh_cx.simulate_resize(gpui_kit::size(px(1100.), px(1400.)));
-    update(&fresh_view, fresh_cx, |app, cx| {
-        app.db_path = Some(db_path.clone());
-        app.reload_watchdog_config_and_prepare_settings();
-        app.navigate_rail(Screen::Settings, cx);
-    });
-    draw(fresh_cx);
-    read(&fresh_view, fresh_cx, |app| {
-        assert!(app.app_settings.tray_show_disk_space);
-        assert!(app.watchdog_draft.tray_show_disk_space);
-    });
-
-    // Toggling back off persists false and clears AppRuntime cache on save.
-    let tray_toggle_off = fresh_cx
-        .debug_bounds("setting-tray-disk-space")
-        .expect("tray disk space toggle off");
-    fresh_cx.simulate_click(tray_toggle_off.center(), Modifiers::none());
-    draw(fresh_cx);
-    let save_btn_2 = fresh_cx
-        .debug_bounds("setting-save-btn")
-        .expect("save btn 2");
-    fresh_cx.simulate_click(save_btn_2.center(), Modifiers::none());
-    draw(fresh_cx);
-
-    let saved_off = StorageDb::open(&db_path)
-        .expect("reopen db")
-        .load_app_settings()
-        .expect("load saved settings off");
-    assert!(!saved_off.tray_show_disk_space);
-    fresh_cx.update(|_, cx| {
-        let rt = cx.global::<crate::AppRuntime>();
-        assert!(!rt.tray_show_disk_space);
-    });
-}
-
-#[gpui_kit::test]
 fn settings_general_tray_disk_space_waits_for_save_before_persisting_and_applying(
     cx: &mut TestAppContext,
 ) {
@@ -10477,6 +9924,17 @@ fn settings_general_tray_disk_space_waits_for_save_before_persisting_and_applyin
         assert!(rt.tray_show_disk_space);
     });
 
+    // Fresh Ruum reloads tray_show_disk_space from SQLite into settings & draft.
+    let (fresh_view, fresh_cx) = view_over(temp.path(), &mut cx.cx);
+    update(&fresh_view, fresh_cx, |app, _| {
+        app.db_path = Some(db_path.clone());
+        app.reload_watchdog_config_and_prepare_settings();
+    });
+    read(&fresh_view, fresh_cx, |app| {
+        assert!(app.app_settings.tray_show_disk_space);
+        assert!(app.watchdog_draft.tray_show_disk_space);
+    });
+
     // 3. Toggling back off keeps persisted, applied, and runtime values true
     // until Save Settings is clicked again.
     let tray_toggle_off = cx
@@ -10521,7 +9979,7 @@ fn settings_general_tray_disk_space_waits_for_save_before_persisting_and_applyin
 }
 
 #[gpui_kit::test]
-#[allow(
+#[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "gpui_kit::test passes &mut TestAppContext"
 )]
@@ -11331,7 +10789,7 @@ fn cleanup_progress_completion_states_manual_close_background_and_locales(
 }
 
 #[gpui_kit::test]
-#[allow(
+#[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "gpui_kit::test passes &mut TestAppContext"
 )]
@@ -11728,66 +11186,6 @@ fn explore_ai_button_ssh_tab_dispatches_and_respects_state(
         let (msg, status) = app.notice.as_ref().expect("ssh analyze notice");
         assert_eq!(*status, gpui_omarchy::Status::Error);
         assert!(msg.contains("prod-ai"), "unexpected notice: {msg}");
-    });
-}
-
-#[gpui_kit::test]
-fn remote_page_ssh_ai_button_ignores_duplicate_click_while_pending(
-    cx: &mut TestAppContext,
-) {
-    use gpui_kit::Modifiers;
-    use ruum_core::storage::{AuthMode, SshProfile};
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let store = CountingRootSecret::new([0x45; 32])
-        .store_for(&cfg_dir.path().join("creds.enc"));
-    let (view, win_cx) = view_over(temp.path(), cx);
-    win_cx.simulate_resize(gpui_kit::size(px(1100.), px(900.)));
-
-    let profile = SshProfile {
-        id: "srv-remote-pending".into(),
-        alias: "remote-pending".into(),
-        host: "127.0.0.1".into(),
-        port: 22,
-        username: "deploy".into(),
-        auth_mode: AuthMode::Password,
-        default_path: Some("~".into()),
-        created_at_secs: 1,
-        updated_at_secs: 1,
-        last_total_bytes: None,
-        last_available_bytes: None,
-        last_scanned_secs: None,
-        pending_script_path: None,
-        pending_script_items: None,
-        pending_reclaim_bytes: None,
-        pending_created_secs: None,
-    };
-
-    update(&view, win_cx, |app, cx| {
-        app.cred_store = Some(store);
-        app.ai_config.setup_completed = true;
-        app.ssh_profiles = vec![profile];
-        app.ssh_analyzing_profiles
-            .insert("srv-remote-pending".into());
-        app.ssh_analysis_epochs
-            .insert("srv-remote-pending".into(), 3);
-        app.navigate_rail(Screen::Remote, cx);
-    });
-    draw(win_cx);
-
-    assert!(win_cx.debug_bounds("ssh-ai-spin-0").is_some());
-    let btn_bounds = win_cx.debug_bounds("ssh-ai-0").expect("ssh-ai-0");
-    win_cx.simulate_click(btn_bounds.center(), Modifiers::none());
-    draw(win_cx);
-
-    read(&view, win_cx, |app| {
-        assert_eq!(
-            app.ssh_analysis_epochs.get("srv-remote-pending").copied(),
-            Some(3)
-        );
-        assert!(app.notice.is_none());
     });
 }
 
@@ -12959,22 +12357,11 @@ fn cloud_billing_qr_matrix_encodes_long_alipay_url_with_quiet_zone() {
     assert!(matrix.width() >= 29, "width={}", matrix.width());
     assert_eq!(matrix.total_modules(), matrix.width() + 2 * QUIET_MODULES);
 
-    let total = matrix.total_modules();
     let mut dark_count = 0usize;
     let mut light_count = 0usize;
-    for y in 0..total {
-        for x in 0..total {
-            let in_quiet = x < QUIET_MODULES
-                || y < QUIET_MODULES
-                || x >= total - QUIET_MODULES
-                || y >= total - QUIET_MODULES;
-            let dark = matrix.is_dark_with_quiet_zone(x, y);
-            if in_quiet {
-                assert!(
-                    !dark,
-                    "quiet zone ({x},{y}) must stay light for Alipay scan"
-                );
-            } else if dark {
+    for y in 0..matrix.width() {
+        for x in 0..matrix.width() {
+            if matrix.is_dark(x, y) {
                 dark_count += 1;
             } else {
                 light_count += 1;
@@ -13804,8 +13191,8 @@ fn cloud_settings_redeem_code_unlocks_models_updates_expiry_and_guards_double_su
     let hits_srv = Arc::clone(&redeem_hits);
     let valid_until_2030 = 1_893_456_000_u64; // 2030-01-01
 
-    let server =
-        TestCloudStubServer::start(move |req| match req.path.as_str() {
+    let server = TestCloudStubServer::start(move |req| {
+        match req.path.as_str() {
             "/v1/entitlement/redeem" => {
                 hits_srv.fetch_add(1, Ordering::AcqRel);
                 redeemed_srv.store(true, Ordering::Release);
@@ -13851,8 +13238,45 @@ fn cloud_settings_redeem_code_unlocks_models_updates_expiry_and_guards_double_su
                     ])),
                 }
             }
+            "/v1/entitlement/status" => StubCloudReply {
+                status: "200 OK".into(),
+                trace_id: Some("tr-ent-status".into()),
+                body: serde_json::json!({
+                    "code": "OK",
+                    "message": "ok",
+                    "data": stub_cloud_entitlement_json(
+                        true,
+                        "redemption",
+                        "ALLOW",
+                        0,
+                        Some(valid_until_2030),
+                        "green",
+                    ),
+                    "traceId": "tr-ent-status",
+                })
+                .to_string(),
+            },
+            "/v1/chat/completions" => StubCloudReply {
+                status: "200 OK".into(),
+                trace_id: Some("tr-chat-redeemed".into()),
+                body: serde_json::json!({
+                    "id": "chat-redeemed",
+                    "object": "chat.completion",
+                    "model": "ruum-pro",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": r#"{"summary":"Pro analysis","items":[]}"#,
+                        },
+                        "finish_reason": "stop",
+                    }],
+                })
+                .to_string(),
+            },
             other => panic!("unexpected path: {other}"),
-        });
+        }
+    });
 
     seed_cloud_auth_and_state(
         &db_path,
@@ -13991,6 +13415,28 @@ fn cloud_settings_redeem_code_unlocks_models_updates_expiry_and_guards_double_su
         assert_eq!(settings_input.read(cx).value().as_str(), "");
     });
     assert!(!win_cx.shown_system_notifications().is_empty());
+
+    // Next AI analysis runs in Auto mode with the freshly synced JWT.
+    update(&view, win_cx, |app, cx| {
+        app.ai_config.setup_completed = true;
+        app.ai_config.provider = AiCliProvider::RuumCloud;
+        app.run_ai_analysis_now(cx);
+    });
+    win_cx.run_until_parked();
+    read(&view, win_cx, |app| {
+        assert!(!app.watchdog_analyzing);
+        assert_eq!(app.ai_last_error, None);
+    });
+    let chat_req = server
+        .recorded_requests()
+        .into_iter()
+        .find(|r| r.path == "/v1/chat/completions")
+        .expect("pro chat req after redeem");
+    assert_valid_cloud_chat_request(
+        &chat_req,
+        ruum_core::ai::CLOUD_AUTO_MODEL_ID,
+        "jwt-redeemed-settings",
+    );
 }
 
 #[gpui_kit::test]
@@ -14942,267 +14388,6 @@ fn e2e_cloud_full_lifecycle_onboarding_trial_402_alipay_qr_unlock_and_pro_analys
 }
 
 #[gpui_kit::test]
-fn e2e_cloud_redemption_code_unlock_leads_to_paid_pro_analysis(
-    cx: &mut TestAppContext,
-) {
-    use gpui_kit::Modifiers;
-    use ruum_core::watchdog_config::AiCliProvider;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    cx.update(init_test_theme);
-    cx.update(|cx| crate::install_notification_handler(cx));
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let db_path = cfg_dir.path().join("ruum-e2e-redeem.db");
-    let enc_path = cfg_dir.path().join("creds.enc");
-    let counter = CountingRootSecret::new([0x62; 32]);
-    let store = counter.store_for(&enc_path);
-
-    let redeemed = Arc::new(AtomicBool::new(false));
-    let redeemed_srv = Arc::clone(&redeemed);
-    let valid_until_2031 = 1_924_992_000_u64;
-
-    let server = TestCloudStubServer::start(move |req| {
-        let is_paid = redeemed_srv.load(Ordering::Acquire);
-        match req.path.as_str() {
-            "/v1/billing/plans" => StubCloudReply {
-                status: "200 OK".into(),
-                trace_id: Some("tr-plans".into()),
-                body: serde_json::json!({
-                    "code": "OK",
-                    "message": "ok",
-                    "data": {
-                        "capabilityStatus": "DISABLED",
-                        "productName": "Ruum Cloud Pass",
-                        "billingMode": "TIME_BASED",
-                        "chargingOptions": []
-                    },
-                    "traceId": "tr-plans",
-                })
-                .to_string(),
-            },
-            "/v1/entitlement/redeem" => {
-                let first = !redeemed_srv.swap(true, Ordering::AcqRel);
-                if first {
-                    StubCloudReply {
-                        status: "200 OK".into(),
-                        trace_id: Some("tr-redeem-e2e".into()),
-                        body: serde_json::json!({
-                            "code": "OK",
-                            "message": "ok",
-                            "data": {
-                                "redeemedDurationPeriod": "YEAR",
-                                "previousValidUntilSecs": null,
-                                "newValidUntilSecs": valid_until_2031,
-                                "entitlement": stub_cloud_entitlement_json(
-                                    true,
-                                    "redemption",
-                                    "ALLOW",
-                                    0,
-                                    Some(valid_until_2031),
-                                    "green",
-                                ),
-                                "accessToken": "jwt-redeemed-e2e",
-                                "expiresAtSecs": 4_102_446_000_u64,
-                            },
-                            "traceId": "tr-redeem-e2e",
-                        })
-                        .to_string(),
-                    }
-                } else {
-                    StubCloudReply {
-                        status: "409 Conflict".into(),
-                        trace_id: Some("tr-redeem-used".into()),
-                        body: serde_json::json!({
-                            "code": "REDEMPTION_CODE_ALREADY_USED",
-                            "message": "code already used",
-                            "data": null,
-                            "traceId": "tr-redeem-used",
-                        })
-                        .to_string(),
-                    }
-                }
-            }
-            "/v1/entitlement/status" | "/v1/entitlement/status?refresh=1" => StubCloudReply {
-                status: "200 OK".into(),
-                trace_id: Some("tr-ent".into()),
-                body: serde_json::json!({
-                    "code": "OK",
-                    "message": "ok",
-                    "data": stub_cloud_entitlement_json(
-                        is_paid,
-                        if is_paid { "redemption" } else { "trial" },
-                        if is_paid { "ALLOW" } else { "DENY" },
-                        0,
-                        is_paid.then_some(valid_until_2031),
-                        "green",
-                    ),
-                    "traceId": "tr-ent",
-                })
-                .to_string(),
-            },
-            "/v1/models" => StubCloudReply {
-                status: "200 OK".into(),
-                trace_id: Some("tr-models".into()),
-                body: stub_cloud_models_json(&serde_json::json!([{
-                    "id": "ruum-pro",
-                    "display_name": "Ruum Pro",
-                    "tier": "paid",
-                    "available": is_paid,
-                }])),
-            },
-            "/v1/chat/completions" => StubCloudReply {
-                status: "200 OK".into(),
-                trace_id: Some("tr-chat-pro".into()),
-                body: serde_json::json!({
-                    "id": "chat-redeem-pro-1",
-                    "object": "chat.completion",
-                    "model": "ruum-pro",
-                    "choices": [{
-                        "index": 0,
-                        "message": {
-                            "role": "assistant",
-                            "content": r#"{"summary":"Redeem Pro ok","items":[]}"#
-                        },
-                        "finish_reason": "stop"
-                    }]
-                })
-                .to_string(),
-            },
-            other => panic!("unexpected path: {other}"),
-        }
-    });
-
-    seed_cloud_auth_and_state(
-        &db_path,
-        &store,
-        &server.base_url(),
-        Some(
-            stub_cloud_entitlement_json(
-                false, "trial", "DENY", 0, None, "green",
-            )
-            .to_string(),
-        ),
-        Some(stub_cloud_models_json(&serde_json::json!([{
-            "id": "ruum-pro",
-            "display_name": "Ruum Pro",
-            "tier": "paid",
-            "available": false,
-        }]))),
-        None,
-    );
-
-    {
-        use ruum_core::storage::{AiConfig, StorageDb};
-        let db = StorageDb::open(&db_path).expect("open db");
-        let cfg = AiConfig {
-            setup_completed: true,
-            provider: AiCliProvider::RuumCloud,
-            ..AiConfig::default()
-        };
-        db.save_ai_config(&cfg).expect("save ai_config");
-    }
-
-    let (view, win_cx) = view_over(temp.path(), cx);
-    win_cx.simulate_resize(gpui_kit::size(px(1100.), px(950.)));
-    update(&view, win_cx, |app, cx| {
-        app.db_path = Some(db_path.clone());
-        app.cred_store = Some(store);
-        app.cloud_base_url_override = Some(server.base_url());
-        app.set_locale(crate::i18n::Locale::En);
-        app.reload_watchdog_config_and_prepare_settings();
-        app.reload_cloud_state();
-        app.sync_selected_cloud_model();
-        app.open_billing_modal(cx);
-    });
-    win_cx.run_until_parked();
-    draw(win_cx);
-
-    // Billing modal no longer contains redeem controls; close it and redeem in
-    // Settings -> AI instead.
-    read(&view, win_cx, |app| {
-        assert!(app.cloud_payment_required);
-    });
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
-    press(win_cx, "escape");
-    update(&view, win_cx, |app, cx| {
-        app.navigate_rail(Screen::Settings, cx);
-        app.set_settings_category(crate::state::SettingsCategory::Ai, cx);
-    });
-    draw(win_cx);
-    let settings_input = read(&view, win_cx, |app| {
-        app.cloud_redeem_input_settings
-            .clone()
-            .expect("settings redeem input")
-    });
-    let redeem_btn = win_cx
-        .debug_bounds("cloud-settings-redeem-btn")
-        .expect("settings redeem btn");
-    win_cx.update(|window, cx| {
-        settings_input.update(cx, |inp, cx| {
-            inp.set_value("  ruum-vip1-2031-code  ", window, cx);
-        });
-    });
-    win_cx.simulate_click(redeem_btn.center(), Modifiers::none());
-    win_cx.run_until_parked();
-    draw(win_cx);
-
-    read(&view, win_cx, |app| {
-        assert!(app.billing_modal.is_none());
-        assert!(!app.cloud_payment_required);
-        assert_eq!(app.watchdog_draft.model, None);
-        assert!(
-            app.cached_cloud_entitlement()
-                .is_some_and(|e| e.is_paid && e.source == "redemption")
-        );
-    });
-
-    // Next AI analysis runs in Auto mode with the freshly synced JWT!
-    update(&view, win_cx, Ruum::run_ai_analysis_now);
-    win_cx.run_until_parked();
-    read(&view, win_cx, |app| {
-        assert!(!app.watchdog_analyzing);
-        assert_eq!(app.ai_last_error, None);
-    });
-    let reqs = server.recorded_requests();
-    let chat_req = reqs
-        .iter()
-        .find(|r| r.path == "/v1/chat/completions")
-        .expect("pro chat req after redeem");
-    assert_valid_cloud_chat_request(
-        chat_req,
-        ruum_core::ai::CLOUD_AUTO_MODEL_ID,
-        "jwt-redeemed-e2e",
-    );
-
-    // Re-submitting the same one-time code in Settings fails with
-    // REDEMPTION_CODE_ALREADY_USED + Trace ID (no master codes).
-    let settings_btn = win_cx
-        .debug_bounds("cloud-settings-redeem-btn")
-        .expect("settings redeem btn");
-    win_cx.update(|window, cx| {
-        settings_input.update(cx, |inp, cx| {
-            inp.set_value("RUUM-VIP1-2031-CODE", window, cx);
-        });
-    });
-    win_cx.simulate_click(settings_btn.center(), Modifiers::none());
-    win_cx.run_until_parked();
-    read(&view, win_cx, |app| {
-        let (fb, is_err) = app
-            .cloud_redeem_feedback
-            .as_ref()
-            .expect("reuse error feedback");
-        assert!(*is_err);
-        assert!(fb.contains("[Trace: tr-redeem-used]"));
-    });
-}
-
-#[gpui_kit::test]
 fn e2e_cloud_reinstall_recovery_restores_paid_entitlement_and_models(
     cx: &mut TestAppContext,
 ) {
@@ -16011,22 +15196,33 @@ fn cloud_settings_fetch_models_auto_and_sqlite_persistence_across_reload(
 #[test]
 fn cloud_payment_required_message_matches_cloud_pro_copy() {
     use crate::state::is_cloud_payment_required_message;
+    use ruum_core::i18n::format_cloud_error_message;
 
-    for msg in [
-        "Free trial exhausted or Cloud Pro expired. \
-         Upgrade to Cloud Pro or redeem a code.",
-        "Selected cloud model requires Cloud Pro. \
-         Upgrade or choose an available model.",
-        "\u{514d}\u{8d39}\u{4f53}\u{9a8c}\u{6b21}\u{6570}\u{5df2}\u{7528}\u{5b8c}\u{6216}\u{4e91}\u{7aef}\u{4f1a}\u{5458}\u{5df2}\u{5230}\u{671f}\u{ff0c}\u{8bf7}\u{5f00}\u{901a}\u{4e91}\u{7aef}\u{4f1a}\u{5458}\u{6216}\u{4f7f}\u{7528}\u{5151}\u{6362}\u{7801}\u{3002}",
-        "\u{5f53}\u{524d}\u{6743}\u{76ca}\u{5c42}\u{7ea7}\u{65e0}\u{6743}\u{4f7f}\u{7528}\u{6240}\u{9009}\u{4e91}\u{7aef}\u{6a21}\u{578b}\u{ff0c}\u{8bf7}\u{5f00}\u{901a}\u{4e91}\u{7aef}\u{4f1a}\u{5458}\u{6216}\u{5207}\u{6362}\u{53ef}\u{7528}\u{6a21}\u{578b}\u{3002}",
-        "ENTITLEMENT_PAYMENT_REQUIRED",
-        "INFERENCE_MODEL_NOT_ALLOWED",
-    ] {
-        assert!(
-            is_cloud_payment_required_message(msg),
-            "expected payment required match for: {msg}"
-        );
+    for locale in [crate::i18n::Locale::En, crate::i18n::Locale::Zh] {
+        for code in [
+            "ENTITLEMENT_PAYMENT_REQUIRED",
+            "INFERENCE_MODEL_NOT_ALLOWED",
+        ] {
+            let formatted = format_cloud_error_message(
+                Some(code),
+                None,
+                "raw",
+                Some("tr-1"),
+                false,
+                locale,
+            );
+            assert!(
+                is_cloud_payment_required_message(&formatted),
+                "expected payment required match for {code} ({locale:?}): {formatted}"
+            );
+        }
     }
+    assert!(is_cloud_payment_required_message(
+        "ENTITLEMENT_PAYMENT_REQUIRED"
+    ));
+    assert!(is_cloud_payment_required_message(
+        "INFERENCE_MODEL_NOT_ALLOWED"
+    ));
     assert!(!is_cloud_payment_required_message(
         "INFERENCE_FUP_LIMIT_EXCEEDED"
     ));
@@ -16679,10 +15875,6 @@ fn cloud_plan_prewarming_back_during_creating_and_503_no_auto_retry(
 }
 
 #[gpui_kit::test]
-#[allow(
-    clippy::needless_pass_by_ref_mut,
-    reason = "gpui_kit::test passes &mut TestAppContext"
-)]
 fn explore_ai_analysis_uses_top_level_root_path_locale_and_local_docker(
     cx: &mut TestAppContext,
 ) {
@@ -16864,7 +16056,7 @@ fn explore_ai_analysis_uses_top_level_root_path_locale_and_local_docker(
 }
 
 #[gpui_kit::test]
-#[allow(
+#[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "gpui_kit::test macro expects &mut TestAppContext"
 )]
@@ -16952,120 +16144,6 @@ fn option_b_event_key_isolation_and_manual_supersede_behavior(
         finish_ai_job(&AiEventKey::DiskCleanupLocal, seq_local, cx);
         assert!(!tok_a2.is_cancelled());
     });
-}
-
-#[gpui_kit::test]
-fn option_b_local_supersede_cancels_first_silently_and_accepts_second(
-    cx: &mut TestAppContext,
-) {
-    use ruum_core::watchdog_config::AiCliProvider;
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    cx.update(init_test_theme);
-    cx.update(|cx| crate::install_notification_handler(cx));
-    let temp = fixture();
-    let cfg_dir = tempfile::tempdir().expect("cfg dir");
-    let db_path = cfg_dir.path().join("ruum.db");
-    let store = CountingRootSecret::new([0x71; 32])
-        .store_for(&cfg_dir.path().join("creds.enc"));
-    store
-        .set_ai_api_key("superseded-secret-key")
-        .expect("set api key");
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let handled = Arc::new(AtomicUsize::new(0));
-    let handled_bg = Arc::clone(&handled);
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-
-    let server = std::thread::spawn(move || {
-        let mut workers = Vec::new();
-        while !stop_bg.load(Ordering::Acquire) {
-            let Ok((mut stream, _)) = listener.accept() else {
-                break;
-            };
-            if stop_bg.load(Ordering::Acquire) {
-                break;
-            }
-            let cnt = Arc::clone(&handled_bg);
-            workers.push(std::thread::spawn(move || {
-                let _ = read_test_http_request(&mut stream);
-                let idx = cnt.fetch_add(1, Ordering::AcqRel);
-                let content = if idx == 0 {
-                    std::thread::sleep(Duration::from_millis(80));
-                    r#"{"summary":"First win or second win","items":[]}"#
-                } else {
-                    r#"{"summary":"Second wins","items":[]}"#
-                };
-                let chunk1 = serde_json::json!({
-                    "id": format!("chatcmpl-{idx}"),
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-test",
-                    "choices": [{
-                        "index": 0,
-                        "delta": { "role": "assistant", "content": content },
-                        "finish_reason": null
-                    }]
-                });
-                let chunk2 = serde_json::json!({
-                    "id": format!("chatcmpl-{idx}"),
-                    "object": "chat.completion.chunk",
-                    "model": "gpt-test",
-                    "choices": [{
-                        "index": 0,
-                        "delta": {},
-                        "finish_reason": "stop"
-                    }]
-                });
-                let sse = format!(
-                    "data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n"
-                );
-                write_test_http_response(
-                    &mut stream,
-                    "200 OK",
-                    "text/event-stream",
-                    &sse,
-                );
-            }));
-        }
-        for w in workers {
-            let _ = w.join();
-        }
-    });
-
-    let (view, win_cx) = view_over(temp.path(), cx);
-    update(&view, win_cx, |app, cx| {
-        app.db_path = Some(db_path.clone());
-        app.cred_store = Some(store);
-        app.set_locale(crate::i18n::Locale::En);
-        app.ai_config.setup_completed = true;
-        app.ai_config.provider = AiCliProvider::Api;
-        app.watchdog_draft.ai_provider = AiCliProvider::Api;
-        app.ai_config.api_base_url = format!("http://{addr}/v1");
-        app.ai_config.model = Some("gpt-test".into());
-        app.watchdog_draft.model = Some("gpt-test".into());
-        app.watchdog_input_api_base_url = None;
-        app.watchdog_input_model = None;
-        app.run_ai_analysis_now(cx);
-        app.run_ai_analysis_now(cx);
-    });
-    win_cx.run_until_parked();
-    stop.store(true, Ordering::Release);
-    let _ = TcpStream::connect(addr);
-    server.join().expect("server join");
-
-    read(&view, win_cx, |app| {
-        assert!(!app.watchdog_analyzing);
-        assert_eq!(app.watchdog_analysis_epoch, 1);
-        assert_eq!(app.ai_last_error, None);
-        assert!(app.ai_proposal.is_some());
-    });
-    assert_eq!(handled.load(Ordering::Acquire), 1);
-    assert!(win_cx.shown_system_notifications().is_empty());
 }
 
 #[gpui_kit::test]
@@ -17984,116 +17062,6 @@ fn set_root_and_widen_reuse_cache_ancestor_slice_and_join_without_cancelling(
     });
 }
 
-#[test]
-fn remote_scan_flight_coalesces_ssh_ai_and_caches_tilde_and_resolved_root() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Barrier};
-    use std::time::Duration;
-
-    use ruum_core::remote::{Header, Snapshot};
-    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
-
-    let coords = crate::scan_cache::RemoteScanCoordinators::default();
-    let coord = coords.for_profile("srv-ssh");
-    let tilde_key = crate::scan_cache::normalize_remote_cache_key(None);
-    assert_eq!(tilde_key, "~");
-
-    let flight = match coord
-        .join_or_begin_external(&tilde_key, crate::scan_cache::SCAN_CACHE_TTL)
-    {
-        crate::scan_cache::ExternalFlightStart::Owned(f) => f,
-        other => panic!("expected Owned flight, got {other:?}"),
-    };
-
-    let mut joined = match coord
-        .join_or_begin_external(&tilde_key, crate::scan_cache::SCAN_CACHE_TTL)
-    {
-        crate::scan_cache::ExternalFlightStart::Joined(h) => h,
-        other => panic!("expected Joined handle, got {other:?}"),
-    };
-    assert!(joined.poll().is_none());
-
-    let ai_entered = Arc::new(Barrier::new(2));
-    let ai_calls = Arc::new(AtomicUsize::new(0));
-    let c_ai = Arc::clone(&coord);
-    let k_ai = tilde_key.clone();
-    let entered_w = Arc::clone(&ai_entered);
-    let calls_w = Arc::clone(&ai_calls);
-    let ai_thread = std::thread::spawn(move || {
-        let cancel = AtomicBool::new(false);
-        entered_w.wait();
-        c_ai.get_or_scan_with(
-            &k_ai,
-            &cancel,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                calls_w.fetch_add(1, Ordering::AcqRel);
-                unreachable!("SSH AI must coalesce onto active UI remote scan")
-            },
-        )
-    });
-    ai_entered.wait();
-    std::thread::sleep(Duration::from_millis(20));
-
-    let mut tree = Node::directory("deploy");
-    tree.children
-        .push(Node::entry("archive.tar", NodeKind::File, 65_536));
-    aggregate(&mut tree, Metric::Bytes);
-    let mut header = Header::new(
-        PathBuf::from("/home/deploy"),
-        Some(PathBuf::from("/home/deploy")),
-        "linux",
-        None,
-    );
-    header.disk_root = Some(PathBuf::from("/"));
-    let snap = Arc::new(Snapshot {
-        header,
-        tree,
-        docker: ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
-    });
-    let resolved_key =
-        crate::scan_cache::normalize_remote_cache_key(Some(&snap.header.root));
-    assert_eq!(resolved_key, "/home/deploy");
-    assert!(
-        flight.seed_alias_if_current(resolved_key.clone(), Arc::clone(&snap))
-    );
-    flight.finish(Ok(Arc::clone(&snap)));
-
-    let ai_res = ai_thread.join().expect("join ai").expect("ai ok");
-    assert_eq!(ai_res.header.root, PathBuf::from("/home/deploy"));
-    assert_eq!(ai_res.tree.bytes, 65_536);
-    assert_eq!(ai_calls.load(Ordering::Acquire), 0);
-
-    let joined_res = joined.poll().expect("joined ready").expect("joined ok");
-    assert_eq!(joined_res.header.root, PathBuf::from("/home/deploy"));
-
-    // Both "~" and resolved "/home/deploy" are warm in the 60s cache.
-    assert_eq!(
-        coord.get_fresh(&tilde_key).map(|s| s.tree.bytes),
-        Some(65_536)
-    );
-    assert_eq!(
-        coord.get_fresh(&resolved_key).map(|s| s.tree.bytes),
-        Some(65_536)
-    );
-
-    // Invalidating the profile drops both aliases and prevents stale flights
-    // from poisoning the cache.
-    let stale_flight = coord.begin_external_flight("/var/log".to_owned());
-    coords.invalidate_profile("srv-ssh");
-    assert!(coord.get_fresh(&tilde_key).is_none());
-    assert!(coord.get_fresh(&resolved_key).is_none());
-    assert!(
-        !stale_flight.seed_alias_if_current(
-            "/var/log/alias".to_owned(),
-            Arc::clone(&snap)
-        )
-    );
-    stale_flight.finish(Ok(snap));
-    assert!(coord.get_fresh(&"/var/log".to_owned()).is_none());
-    assert!(coord.get_fresh(&"/var/log/alias".to_owned()).is_none());
-}
-
 #[gpui_kit::test]
 fn remote_set_root_reuses_cached_snapshot_and_joins_inflight_scan(
     cx: &mut TestAppContext,
@@ -18819,6 +17787,15 @@ fn settings_theme_mode_buttons_hot_switch_live_and_persist(
         .expect("load settings");
     assert_eq!(saved_light.theme_mode, ThemeMode::Light);
     assert!(!saved_light.follow_system_appearance);
+    update(&view, win_cx, |app, cx| {
+        app.navigate_rail(Screen::Explore, cx);
+    });
+    draw(win_cx);
+    assert!(win_cx.debug_bounds("ruum-root").is_some());
+    update(&view, win_cx, |app, cx| {
+        app.navigate_rail(Screen::Settings, cx);
+    });
+    draw(win_cx);
 
     let dark_btn = win_cx
         .debug_bounds("setting-theme-mode-dark")

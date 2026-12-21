@@ -197,7 +197,8 @@ mod tests {
 
     #[test]
     fn ranks_findings_largest_first_and_skips_the_tiny() {
-        let found = worth_a_look(&home(), NOW, 10);
+        let root = home();
+        let found = worth_a_look(&root, NOW, 10);
         let kinds: Vec<&Finding> = found.iter().map(|c| &c.finding).collect();
         assert_eq!(
             kinds,
@@ -213,29 +214,16 @@ mod tests {
         );
         assert_eq!(found[0].bytes, 5 * GIB);
         assert_eq!(found[2].bytes, 4 * GIB, "only the stale experiment counts");
-    }
-
-    #[test]
-    fn documents_are_never_suggested() {
-        let found = worth_a_look(&home(), NOW, 10);
-        assert!(found.iter().all(|c| c.crumbs != vec![3]));
-    }
-
-    #[test]
-    fn crumbs_address_the_finding_from_the_root() {
-        let root = home();
-        for candidate in worth_a_look(&root, NOW, 10) {
+        for candidate in &found {
             let node = root.resolve(&candidate.crumbs).expect("resolves");
             assert!(node.is_dir());
+            assert_ne!(node.name.as_ref(), "Documents");
         }
-    }
 
-    #[test]
-    fn the_limit_keeps_the_largest() {
-        let found = worth_a_look(&home(), NOW, 2);
-        assert_eq!(found.len(), 2);
+        let limited = worth_a_look(&root, NOW, 2);
+        assert_eq!(limited.len(), 2);
         assert_eq!(
-            found[1].finding,
+            limited[1].finding,
             Finding::Worktrees {
                 count: 2,
                 oldest_days: 41

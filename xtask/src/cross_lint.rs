@@ -4,8 +4,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const DEFAULT_TARGET: &str = "x86_64-pc-windows-msvc";
-pub const HOMEBREW_LLVM_BIN_DIRS: [&str; 2] =
+pub(super) const DEFAULT_TARGET: &str = "x86_64-pc-windows-msvc";
+pub(super) const HOMEBREW_LLVM_BIN_DIRS: [&str; 2] =
     ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
 
 const USAGE: &str = "\
@@ -13,7 +13,7 @@ usage: cargo xtask cross-lint [--target <triple>]
 ";
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Options {
+pub(super) struct Options {
     pub target: String,
 }
 
@@ -26,7 +26,7 @@ impl Default for Options {
 }
 
 /// Parses CLI flags for `cargo xtask cross-lint`.
-pub fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
+pub(super) fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
     let mut opts = Options::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -57,7 +57,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
 }
 
 /// Returns `true` when `target` appears in `rustup target list --installed`.
-pub fn target_installed(rustup_output: &str, target: &str) -> bool {
+pub(super) fn target_installed(rustup_output: &str, target: &str) -> bool {
     rustup_output.lines().any(|line| line.trim() == target)
 }
 
@@ -85,14 +85,17 @@ fn has_tool_in_path(
 }
 
 /// Returns `true` when both `clang-cl` and `llvm-lib` exist in `path_env`.
-pub fn tools_discoverable(path_env: Option<&OsStr>, is_windows: bool) -> bool {
+pub(super) fn tools_discoverable(
+    path_env: Option<&OsStr>,
+    is_windows: bool,
+) -> bool {
     has_tool_in_path(path_env, "clang-cl", is_windows)
         && has_tool_in_path(path_env, "llvm-lib", is_windows)
 }
 
 /// Prepends existing LLVM candidate directories when `clang-cl` or `llvm-lib`
 /// are not already discoverable on `current_path`.
-pub fn augmented_path_with(
+pub(super) fn augmented_path_with(
     current_path: Option<&OsStr>,
     candidate_dirs: &[&Path],
     is_windows: bool,
@@ -119,7 +122,7 @@ pub fn augmented_path_with(
 }
 
 /// Returns the effective `PATH` including Homebrew LLVM fallback if needed.
-pub fn effective_path(current_path: Option<&OsStr>) -> Option<OsString> {
+pub(super) fn effective_path(current_path: Option<&OsStr>) -> Option<OsString> {
     let candidates: Vec<&Path> =
         HOMEBREW_LLVM_BIN_DIRS.iter().map(Path::new).collect();
     augmented_path_with(current_path, &candidates, cfg!(windows))
@@ -154,7 +157,7 @@ fn rustup_installed_targets() -> Result<String, String> {
 }
 
 /// Returns `true` when `cargo-xwin`, LLVM tools, and `target` are available.
-pub fn prerequisites_available(target: &str) -> bool {
+pub(super) fn prerequisites_available(target: &str) -> bool {
     if !has_cargo_xwin() {
         return false;
     }
@@ -167,7 +170,7 @@ pub fn prerequisites_available(target: &str) -> bool {
 }
 
 /// Returns `true` when default Windows cross-lint prerequisites are available.
-pub fn is_available() -> bool {
+pub(super) fn is_available() -> bool {
     prerequisites_available(DEFAULT_TARGET)
 }
 
@@ -178,7 +181,7 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Runs `cargo xwin clippy` across the workspace for `target`.
-pub fn run_target(target: &str) -> Result<(), String> {
+pub(super) fn run_target(target: &str) -> Result<(), String> {
     if !has_cargo_xwin() {
         return Err(
             "cargo-xwin not found; install with: cargo install cargo-xwin"
@@ -244,7 +247,7 @@ pub fn run_target(target: &str) -> Result<(), String> {
 }
 
 /// Entry point for `cargo xtask cross-lint`.
-pub fn run(args: &[String]) -> Result<(), String> {
+pub(super) fn run(args: &[String]) -> Result<(), String> {
     let Some(opts) = parse_args(args)? else {
         return Ok(());
     };

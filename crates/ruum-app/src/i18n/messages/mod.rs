@@ -3,7 +3,7 @@
 
 mod notices;
 
-pub use notices::*;
+pub(crate) use notices::*;
 use ruum_core::size::human_bytes;
 use ruum_core::watchdog::AiFailureKind;
 
@@ -11,7 +11,7 @@ use crate::i18n::{Locale, item_count, pick};
 
 /// Title for the source-chooser window.
 #[must_use]
-pub const fn title_choose_source(locale: Locale) -> &'static str {
+pub(crate) const fn title_choose_source(locale: Locale) -> &'static str {
     pick(
         locale,
         "ruum \u{00b7} Choose a source",
@@ -23,7 +23,7 @@ pub const fn title_choose_source(locale: Locale) -> &'static str {
 
 /// Title suffix for a remote read-only SSH session.
 #[must_use]
-pub fn title_remote_suffix(host: &str, locale: Locale) -> String {
+pub(crate) fn title_remote_suffix(host: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!(" \u{00b7} {host} \u{00b7} read-only"),
         Locale::Zh => format!(" \u{00b7} {host} \u{00b7} 只读"),
@@ -34,7 +34,7 @@ pub fn title_remote_suffix(host: &str, locale: Locale) -> String {
 
 /// Device label for a remote volume whose space comes from scan totals.
 #[must_use]
-pub fn device_remote_read_only(host: &str, locale: Locale) -> String {
+pub(crate) fn device_remote_read_only(host: &str, locale: Locale) -> String {
     match locale {
         Locale::En => {
             format!("{host} \u{00b7} read-only \u{00b7} space at scan")
@@ -51,13 +51,13 @@ pub fn device_remote_read_only(host: &str, locale: Locale) -> String {
 
 /// Button label in the native folder-picker prompt.
 #[must_use]
-pub const fn prompt_scan(locale: Locale) -> &'static str {
+pub(crate) const fn prompt_scan(locale: Locale) -> &'static str {
     pick(locale, "Scan", "扫描", "スキャン", "스캔")
 }
 
 /// Title for the standalone cleanup confirmation window.
 #[must_use]
-pub const fn title_confirm_cleanup(locale: Locale) -> &'static str {
+pub(crate) const fn title_confirm_cleanup(locale: Locale) -> &'static str {
     pick(
         locale,
         "ruum \u{00b7} Confirm Cleanup",
@@ -69,7 +69,7 @@ pub const fn title_confirm_cleanup(locale: Locale) -> &'static str {
 
 /// Title for the standalone cancellable cleanup progress window.
 #[must_use]
-pub const fn title_cleanup_progress(locale: Locale) -> &'static str {
+pub(crate) const fn title_cleanup_progress(locale: Locale) -> &'static str {
     pick(
         locale,
         "ruum \u{00b7} Cleaning Up",
@@ -81,7 +81,7 @@ pub const fn title_cleanup_progress(locale: Locale) -> &'static str {
 
 /// Title for an AI cleanup proposal modal.
 #[must_use]
-pub const fn ai_proposal_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_proposal_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local AI Cleanup Proposal",
@@ -93,7 +93,7 @@ pub const fn ai_proposal_title(locale: Locale) -> &'static str {
 
 /// Title for a remote SSH AI cleanup proposal modal.
 #[must_use]
-pub fn ai_proposal_remote_title(alias: &str, locale: Locale) -> String {
+pub(crate) fn ai_proposal_remote_title(alias: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Remote AI Cleanup Proposal \u{00b7} {alias}"),
         Locale::Zh => format!(
@@ -110,7 +110,7 @@ pub fn ai_proposal_remote_title(alias: &str, locale: Locale) -> String {
 
 /// Merged small-items tile label (`"+N more"`).
 #[must_use]
-pub fn plus_more(count: usize, locale: Locale) -> String {
+pub(crate) fn plus_more(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("+{count} more"),
         Locale::Zh => format!("+{count} \u{9879}\u{66f4}\u{591a}"),
@@ -121,7 +121,7 @@ pub fn plus_more(count: usize, locale: Locale) -> String {
 
 /// Label for the synthetic home-directory row in the directory & mount picker.
 #[must_use]
-pub const fn home_directory(locale: Locale) -> &'static str {
+pub(crate) const fn home_directory(locale: Locale) -> &'static str {
     pick(
         locale,
         "Home directory",
@@ -133,7 +133,7 @@ pub const fn home_directory(locale: Locale) -> &'static str {
 
 /// Placeholder for custom AI command path input in Watchdog settings.
 #[must_use]
-pub const fn placeholder_custom_cmd(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_custom_cmd(locale: Locale) -> &'static str {
     pick(
         locale,
         "e.g. /usr/local/bin/my-ai",
@@ -145,7 +145,7 @@ pub const fn placeholder_custom_cmd(locale: Locale) -> &'static str {
 
 /// Placeholder for custom AI extra arguments input in Watchdog settings.
 #[must_use]
-pub const fn placeholder_extra_args(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_extra_args(locale: Locale) -> &'static str {
     pick(
         locale,
         "e.g. --timeout 60",
@@ -157,7 +157,7 @@ pub const fn placeholder_extra_args(locale: Locale) -> &'static str {
 
 /// Placeholder for optional AI model override input in Watchdog settings.
 #[must_use]
-pub const fn placeholder_model_override(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_model_override(locale: Locale) -> &'static str {
     pick(
         locale,
         "optional model override",
@@ -169,7 +169,7 @@ pub const fn placeholder_model_override(locale: Locale) -> &'static str {
 
 /// Placeholder for direct AI API key masked input in Settings.
 #[must_use]
-pub const fn placeholder_api_key(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_api_key(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter API key (leave empty to keep saved)",
@@ -181,7 +181,7 @@ pub const fn placeholder_api_key(locale: Locale) -> &'static str {
 
 /// Picker error shown when a relative path is submitted.
 #[must_use]
-pub const fn picker_abs_path(locale: Locale) -> &'static str {
+pub(crate) const fn picker_abs_path(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter an absolute directory path.",
@@ -193,7 +193,7 @@ pub const fn picker_abs_path(locale: Locale) -> &'static str {
 
 /// Picker error shown when a relative remote path is submitted.
 #[must_use]
-pub const fn picker_remote_abs_path(locale: Locale) -> &'static str {
+pub(crate) const fn picker_remote_abs_path(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter ~ or an absolute remote directory path.",
@@ -205,7 +205,7 @@ pub const fn picker_remote_abs_path(locale: Locale) -> &'static str {
 
 /// Placeholder for directory path inputs supporting `~` or absolute paths.
 #[must_use]
-pub const fn placeholder_path_or_tilde(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_path_or_tilde(locale: Locale) -> &'static str {
     pick(
         locale,
         "~ or /absolute/path",
@@ -217,7 +217,7 @@ pub const fn placeholder_path_or_tilde(locale: Locale) -> &'static str {
 
 /// Picker error shown when a local path cannot be opened as a directory.
 #[must_use]
-pub const fn picker_cannot_open_dir(locale: Locale) -> &'static str {
+pub(crate) const fn picker_cannot_open_dir(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cannot open that local directory.",
@@ -229,7 +229,7 @@ pub const fn picker_cannot_open_dir(locale: Locale) -> &'static str {
 
 /// Cleanup summary message after approving an AI proposal.
 #[must_use]
-pub fn cleaned_items_summary(
+pub(crate) fn cleaned_items_summary(
     count: usize,
     bytes: u64,
     locale: Locale,
@@ -252,7 +252,9 @@ pub fn cleaned_items_summary(
 
 /// OS notification title when background cleanup begins after confirmation.
 #[must_use]
-pub const fn cleanup_started_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_started_notif_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum Cleaning in Background",
@@ -264,7 +266,7 @@ pub const fn cleanup_started_notif_title(locale: Locale) -> &'static str {
 
 /// OS notification and toast body when background cleanup begins.
 #[must_use]
-pub fn cleanup_started_notif_body(
+pub(crate) fn cleanup_started_notif_body(
     count: usize,
     bytes: u64,
     locale: Locale,
@@ -289,7 +291,9 @@ pub fn cleanup_started_notif_body(
 
 /// OS notification title when standalone cleanup completes.
 #[must_use]
-pub const fn cleanup_complete_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_complete_notif_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum Cleanup Complete",
@@ -301,7 +305,9 @@ pub const fn cleanup_complete_notif_title(locale: Locale) -> &'static str {
 
 /// OS notification title when background cleanup stops due to cancellation.
 #[must_use]
-pub const fn cleanup_cancelled_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_cancelled_notif_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum Cleanup Cancelled",
@@ -313,7 +319,7 @@ pub const fn cleanup_cancelled_notif_title(locale: Locale) -> &'static str {
 
 /// Summary notification/toast body when cleanup stops after user cancellation.
 #[must_use]
-pub fn cleanup_cancelled_summary(
+pub(crate) fn cleanup_cancelled_summary(
     count: usize,
     bytes: u64,
     locale: Locale,
@@ -340,7 +346,10 @@ pub fn cleanup_cancelled_summary(
 
 /// Localized label for an active Docker cleanup phase inside the progress UI.
 #[must_use]
-pub const fn cleanup_docker_stage(stage: &str, locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_docker_stage(
+    stage: &str,
+    locale: Locale,
+) -> &'static str {
     if matches!(stage.as_bytes(), b"containers") {
         pick(
             locale,
@@ -378,7 +387,7 @@ pub const fn cleanup_docker_stage(stage: &str, locale: Locale) -> &'static str {
 
 /// OS notification title when background AI analysis finishes with zero items.
 #[must_use]
-pub const fn ai_analysis_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analysis_notif_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "ruum AI Analysis",
@@ -390,7 +399,7 @@ pub const fn ai_analysis_notif_title(locale: Locale) -> &'static str {
 
 /// OS notification body when background AI analysis finds nothing reclaimable.
 #[must_use]
-pub const fn ai_analysis_no_reclaimable(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analysis_no_reclaimable(locale: Locale) -> &'static str {
     pick(
         locale,
         "No reclaimable files found.",
@@ -402,7 +411,9 @@ pub const fn ai_analysis_no_reclaimable(locale: Locale) -> &'static str {
 
 /// OS notification title when background AI analysis fails.
 #[must_use]
-pub const fn ai_analysis_failed_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analysis_failed_notif_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum AI Analysis Failed",
@@ -414,7 +425,9 @@ pub const fn ai_analysis_failed_notif_title(locale: Locale) -> &'static str {
 
 /// OS notification title when AI analysis times out.
 #[must_use]
-pub const fn ai_analysis_timed_out_notif_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_analysis_timed_out_notif_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "ruum AI Analysis Timed Out",
@@ -426,7 +439,7 @@ pub const fn ai_analysis_timed_out_notif_title(locale: Locale) -> &'static str {
 
 /// Select the localized AI analysis failure notification title for `kind`.
 #[must_use]
-pub const fn ai_analysis_failure_notif_title(
+pub(crate) const fn ai_analysis_failure_notif_title(
     kind: AiFailureKind,
     locale: Locale,
 ) -> &'static str {

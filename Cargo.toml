@@ -78,6 +78,9 @@ zeroize = { version = "1", features = ["derive"] }
 # top so nothing is merely "warned about".
 [workspace.lints.rust]
 unsafe_code = "deny"
+dead_code = "deny"
+unreachable_pub = "warn"
+unfulfilled_lint_expectations = "deny"
 unused_lifetimes = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
@@ -88,6 +91,20 @@ rust_2018_idioms = { level = "deny", priority = -1 }
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "warn", priority = -1 }
+
+# Anti-slop: block panic/stub shortcuts in production code
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+wildcard_imports = "deny"
+indexing_slicing = "warn"
+
+# Anti-suppression: force expirable #[expect(..., reason = "...")]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 # Deliberate omissions, mirroring the rationale comments in omatrack's
 # .clang-tidy:
@@ -107,10 +124,9 @@ nursery = { level = "warn", priority = -1 }
 #   multiple_crate_versions    - the dependency graph is not ours to fix.
 #   cast_lossless              - explicit `as` in layout math is clearer than
 #                                From chains.
-#
-# `unreachable_pub` is left off the workspace set: the only library here is a
-# workspace-internal one, so every `pub` is unreachable from outside by
-# construction and the check would only produce noise.
+#   redundant_pub_crate        - conflicts directly with `unreachable_pub` in
+#                                private modules and binary crates
+#                                (rust-clippy#5369).
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
@@ -124,6 +140,7 @@ similar_names = "allow"
 too_many_lines = "allow"
 option_if_let_else = "allow"
 multiple_crate_versions = "allow"
+redundant_pub_crate = "allow"
 
 [profile.dev]
 debug = "limited"

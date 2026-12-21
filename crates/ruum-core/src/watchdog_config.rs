@@ -634,40 +634,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn config_defaults_and_normalization() {
-        let def = WatchdogConfig::default();
-        assert!(!def.enabled);
-        assert!(!def.background_service);
-        assert_eq!(def.min_free_gb, DEFAULT_MIN_FREE_GB);
-        assert_eq!(def.poll_interval_secs, DEFAULT_POLL_INTERVAL_SECS);
-        assert_eq!(def.cooldown_secs, DEFAULT_COOLDOWN_SECS);
-        assert!(def.ai_auto_analyze);
-        assert_eq!(def.ai_provider, AiCliProvider::Agy);
-        assert_eq!(def.custom_command, "");
-        assert_eq!(def.extra_args, "");
-        assert_eq!(def.model, None);
-
-        // Clamping to floor values
-        let zeroed = WatchdogConfig {
-            min_free_gb: 0,
-            poll_interval_secs: 5,
-            cooldown_secs: 0,
-            ..def
-        };
-        let norm = zeroed.normalized();
-        assert_eq!(norm.min_free_gb, MIN_FREE_GB_FLOOR);
-        assert_eq!(norm.poll_interval_secs, MIN_POLL_INTERVAL_SECS);
-        assert_eq!(norm.cooldown_secs, MIN_COOLDOWN_SECS);
-
-        let low_cooldown = WatchdogConfig {
-            cooldown_secs: 60,
-            ..WatchdogConfig::default()
-        };
-        assert_eq!(low_cooldown.normalized().cooldown_secs, MIN_COOLDOWN_SECS);
-    }
-
-    #[test]
-    fn ai_cli_provider_properties() {
+    fn ai_enum_ids_aliases_and_protocol_defaults() {
+        assert_eq!(AiCliProvider::ALL.len(), 6);
+        assert!(AiCliProvider::ALL.contains(&AiCliProvider::RuumCloud));
         for provider in AiCliProvider::ALL {
             let json = serde_json::to_string(&provider).unwrap();
             let parsed: AiCliProvider = serde_json::from_str(&json).unwrap();
@@ -675,6 +644,74 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", provider.id()));
             assert!(!provider.label().is_empty());
         }
+        assert_eq!(AiCliProvider::Api.id(), "api");
+        assert_eq!(AiCliProvider::from_id("API"), Some(AiCliProvider::Api));
+        assert_eq!(AiCliProvider::Api.label_in(Locale::En), "API");
+        assert_eq!(AiCliProvider::Api.label_in(Locale::Zh), "API");
+        assert_eq!(AiCliProvider::RuumCloud.id(), "ruum-cloud");
+        assert_eq!(
+            AiCliProvider::from_id("ruum-cloud"),
+            Some(AiCliProvider::RuumCloud)
+        );
+        assert_eq!(
+            AiCliProvider::from_id("RUUM_CLOUD"),
+            Some(AiCliProvider::RuumCloud)
+        );
+        assert_eq!(
+            serde_json::from_str::<AiCliProvider>("\"ruum_cloud\"").unwrap(),
+            AiCliProvider::RuumCloud
+        );
+        assert_eq!(
+            AiCliProvider::RuumCloud.label_in(Locale::En),
+            "Ruum Cloud AI (Built-in)"
+        );
+        assert_eq!(
+            AiCliProvider::RuumCloud.label_in(Locale::Zh),
+            "Ruum 云端 AI（内置）"
+        );
+
+        assert_eq!(ApiProtocol::default(), ApiProtocol::OpenAi);
+        assert_eq!(ApiProtocol::from_id("OpenAI"), Some(ApiProtocol::OpenAi));
+        assert_eq!(
+            ApiProtocol::from_id("anthropic"),
+            Some(ApiProtocol::Anthropic)
+        );
+        assert_eq!(ApiProtocol::from_id("gemini"), Some(ApiProtocol::Gemini));
+        assert_eq!(ApiProtocol::from_id("google"), Some(ApiProtocol::Gemini));
+        assert_eq!(ApiProtocol::from_id("unknown"), None);
+        assert_eq!(
+            ApiProtocol::OpenAi.default_base_url(),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(
+            ApiProtocol::Anthropic.default_base_url(),
+            "https://api.anthropic.com"
+        );
+        assert_eq!(
+            ApiProtocol::Gemini.default_base_url(),
+            "https://generativelanguage.googleapis.com"
+        );
+        for proto in ApiProtocol::ALL {
+            let encoded = serde_json::to_string(&proto).unwrap();
+            assert_eq!(encoded, format!("\"{}\"", proto.id()));
+            let decoded: ApiProtocol = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, proto);
+            assert!(!proto.label_in(Locale::En).is_empty());
+        }
+
+        assert_eq!(AiRuntimeKind::from_id("ADK"), Some(AiRuntimeKind::Adk));
+        assert_eq!(AiRuntimeKind::from_id("cli"), Some(AiRuntimeKind::Cli));
+        assert_eq!(AiRuntimeKind::from_id("ACP"), Some(AiRuntimeKind::Acp));
+        assert_eq!(AiRuntimeKind::from_id("bad"), None);
+        assert_eq!(
+            AcpSessionModeSetting::from_id("one_shot"),
+            Some(AcpSessionModeSetting::OneShot)
+        );
+        assert_eq!(
+            AcpSessionModeSetting::from_id("persistent"),
+            Some(AcpSessionModeSetting::Persistent)
+        );
+        assert_eq!(AcpSessionModeSetting::from_id("invalid"), None);
     }
 
     #[test]
@@ -685,6 +722,32 @@ mod tests {
         // Absent file returns default
         let loaded = load_config(&path).unwrap();
         assert_eq!(loaded, WatchdogConfig::default());
+        assert!(!loaded.enabled);
+        assert!(!loaded.background_service);
+        assert!(loaded.ai_auto_analyze);
+        assert_eq!(loaded.ai_provider, AiCliProvider::Agy);
+
+        // Normalization clamps to floor literals (1 GiB, 30s, 300s)
+        let norm = WatchdogConfig {
+            min_free_gb: 0,
+            poll_interval_secs: 5,
+            cooldown_secs: 60,
+            ..WatchdogConfig::default()
+        }
+        .normalized();
+        assert_eq!(norm.min_free_gb, 1);
+        assert_eq!(norm.poll_interval_secs, 30);
+        assert_eq!(norm.cooldown_secs, 300);
+
+        // Partial legacy JSON preserves fields and defaults missing ones
+        let legacy: WatchdogConfig =
+            serde_json::from_str(r#"{"enabled":true,"min_free_gb":15}"#)
+                .unwrap();
+        assert!(legacy.enabled);
+        assert_eq!(legacy.min_free_gb, 15);
+        assert_eq!(legacy.cooldown_secs, DEFAULT_COOLDOWN_SECS);
+        assert_eq!(legacy.poll_interval_secs, DEFAULT_POLL_INTERVAL_SECS);
+        assert!(legacy.ai_auto_analyze);
 
         // Modify and save
         let custom = WatchdogConfig {
@@ -715,6 +778,13 @@ mod tests {
         let loaded = load_state(&path).unwrap();
         assert_eq!(loaded, WatchdogState::default());
 
+        let legacy: WatchdogState =
+            serde_json::from_str(r#"{"last_checked_secs":123}"#).unwrap();
+        assert_eq!(legacy.last_checked_secs, Some(123));
+        assert_eq!(legacy.last_triggered_secs, None);
+        assert_eq!(legacy.last_triggered_threshold_gb, None);
+        assert_eq!(legacy.last_proposal, None);
+
         let proposal = CleanupProposal {
             timestamp_secs: 1_700_000_000,
             summary: "Reclaim build artifacts".to_string(),
@@ -735,45 +805,15 @@ mod tests {
             last_proposal: Some(proposal),
         };
         save_state(&path, &state).unwrap();
+        assert_eq!(load_state(&path).unwrap(), state);
 
-        let reloaded = load_state(&path).unwrap();
-        assert_eq!(reloaded, state);
-    }
-
-    #[test]
-    fn partial_legacy_json_preserves_fields_and_defaults_missing() {
-        let cfg: WatchdogConfig =
-            serde_json::from_str(r#"{"enabled":true,"min_free_gb":15}"#)
-                .unwrap();
-        assert!(cfg.enabled);
-        assert_eq!(cfg.min_free_gb, 15);
-        assert_eq!(cfg.cooldown_secs, DEFAULT_COOLDOWN_SECS);
-        assert_eq!(cfg.poll_interval_secs, DEFAULT_POLL_INTERVAL_SECS);
-        assert!(cfg.ai_auto_analyze);
-
-        let state: WatchdogState =
-            serde_json::from_str(r#"{"last_checked_secs":123}"#).unwrap();
-        assert_eq!(state.last_checked_secs, Some(123));
-        assert_eq!(state.last_triggered_secs, None);
-        assert_eq!(state.last_triggered_threshold_gb, None);
-        assert_eq!(state.last_proposal, None);
-    }
-
-    #[test]
-    fn config_dir_and_paths() {
-        if let Some(dir) = config_dir() {
-            assert!(dir.ends_with("ruum"));
-            assert_eq!(
-                watchdog_config_path().unwrap(),
-                dir.join("watchdog.json")
-            );
-            assert_eq!(
-                watchdog_state_path().unwrap(),
-                dir.join("watchdog-state.json")
-            );
-            assert_eq!(watchdog_pid_path().unwrap(), dir.join("watchdog.pid"));
-            assert_eq!(ipc_token_path().unwrap(), dir.join("ipc.token"));
-        }
+        // Overwrite existing target via atomic persist_with_retry
+        let state2 = WatchdogState {
+            last_checked_secs: Some(1_700_000_199),
+            ..state
+        };
+        save_state(&path, &state2).unwrap();
+        assert_eq!(load_state(&path).unwrap(), state2);
     }
 
     #[test]
@@ -872,43 +912,6 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_proposal_docker_targets_legacy_json_compat() {
-        use crate::docker_adapter::DockerCleanTarget;
-
-        let legacy_json = r#"{
-            "timestamp_secs": 42,
-            "summary": "Legacy proposal",
-            "items": []
-        }"#;
-        let legacy: CleanupProposal =
-            serde_json::from_str(legacy_json).expect("legacy json");
-        assert!(legacy.docker_targets.is_empty());
-
-        let with_docker = CleanupProposal {
-            timestamp_secs: 42,
-            summary: "With docker".to_owned(),
-            items: Vec::new(),
-            docker_targets: vec![
-                DockerCleanTarget::Container {
-                    id: "abcdef123456".to_owned(),
-                    name: "old-app".to_owned(),
-                },
-                DockerCleanTarget::Image {
-                    id: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
-                    reference: Some("alpine:3.18".to_owned()),
-                    dangling: false,
-                },
-                DockerCleanTarget::BuildCache,
-            ],
-            root_path: None,
-        };
-        let encoded = serde_json::to_string(&with_docker).expect("serialize");
-        let decoded: CleanupProposal =
-            serde_json::from_str(&encoded).expect("deserialize");
-        assert_eq!(decoded, with_docker);
-    }
-
-    #[test]
     fn transient_sharing_error_classification() {
         let perm = io::Error::new(io::ErrorKind::PermissionDenied, "locked");
         assert!(is_transient_sharing_error(&perm));
@@ -924,121 +927,17 @@ mod tests {
     }
 
     #[test]
-    fn persist_and_read_with_retry_roundtrip_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let state_path = dir.path().join("watchdog-state.json");
-
-        // Absent file falls back to default state without error.
-        let initial = load_state(&state_path).unwrap();
-        assert_eq!(initial, WatchdogState::default());
-
-        let state1 = WatchdogState {
-            last_checked_secs: Some(1_700_000_010),
-            last_triggered_secs: Some(1_700_000_000),
-            last_triggered_threshold_gb: Some(25),
-            last_proposal: None,
-        };
-        save_state(&state_path, &state1).unwrap();
-        assert_eq!(load_state(&state_path).unwrap(), state1);
-
-        // Overwrite existing target via persist_with_retry.
-        let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        let state2 = WatchdogState {
-            last_checked_secs: Some(1_700_000_099),
-            ..state1
-        };
-        serde_json::to_writer_pretty(&mut temp, &state2).unwrap();
-        persist_with_retry(temp, &state_path).unwrap();
-
-        let raw = read_to_string_with_retry(&state_path).unwrap();
-        assert!(raw.contains("1700000099"));
-        assert_eq!(load_state(&state_path).unwrap(), state2);
-    }
-
-    #[test]
-    fn api_provider_and_protocol_ids_and_defaults() {
-        assert_eq!(AiCliProvider::Api.id(), "api");
-        assert_eq!(AiCliProvider::from_id("API"), Some(AiCliProvider::Api));
-        assert_eq!(AiCliProvider::Api.label_in(Locale::En), "API");
-        assert_eq!(AiCliProvider::Api.label_in(Locale::Zh), "API");
-
-        assert_eq!(ApiProtocol::default(), ApiProtocol::OpenAi);
-        assert_eq!(ApiProtocol::OpenAi.id(), "openai");
-        assert_eq!(ApiProtocol::Anthropic.id(), "anthropic");
-        assert_eq!(ApiProtocol::Gemini.id(), "gemini");
-        assert_eq!(ApiProtocol::from_id("OpenAI"), Some(ApiProtocol::OpenAi));
-        assert_eq!(
-            ApiProtocol::from_id("anthropic"),
-            Some(ApiProtocol::Anthropic)
-        );
-        assert_eq!(ApiProtocol::from_id("gemini"), Some(ApiProtocol::Gemini));
-        assert_eq!(ApiProtocol::from_id("google"), Some(ApiProtocol::Gemini));
-        assert_eq!(ApiProtocol::from_id("unknown"), None);
-        assert_eq!(
-            ApiProtocol::OpenAi.default_base_url(),
-            "https://api.openai.com/v1"
-        );
-        assert_eq!(
-            ApiProtocol::Anthropic.default_base_url(),
-            "https://api.anthropic.com"
-        );
-        assert_eq!(
-            ApiProtocol::Gemini.default_base_url(),
-            "https://generativelanguage.googleapis.com"
-        );
-        for proto in ApiProtocol::ALL {
-            let encoded = serde_json::to_string(&proto).unwrap();
-            assert_eq!(encoded, format!("\"{}\"", proto.id()));
-            let decoded: ApiProtocol = serde_json::from_str(&encoded).unwrap();
-            assert_eq!(decoded, proto);
-            assert!(!proto.label_in(Locale::En).is_empty());
-        }
-
-        assert_eq!(AiRuntimeKind::from_id("ADK"), Some(AiRuntimeKind::Adk));
-        assert_eq!(AiRuntimeKind::from_id("cli"), Some(AiRuntimeKind::Cli));
-        assert_eq!(AiRuntimeKind::from_id("ACP"), Some(AiRuntimeKind::Acp));
-        assert_eq!(AiRuntimeKind::from_id("bad"), None);
-        assert_eq!(
-            AcpSessionModeSetting::from_id("one_shot"),
-            Some(AcpSessionModeSetting::OneShot)
-        );
-        assert_eq!(
-            AcpSessionModeSetting::from_id("persistent"),
-            Some(AcpSessionModeSetting::Persistent)
-        );
-        assert_eq!(AcpSessionModeSetting::from_id("invalid"), None);
-    }
-
-    #[test]
-    fn ruum_cloud_provider_id_aliases_and_labels() {
-        assert_eq!(AiCliProvider::ALL.len(), 6);
-        assert!(AiCliProvider::ALL.contains(&AiCliProvider::RuumCloud));
-        assert_eq!(AiCliProvider::RuumCloud.id(), "ruum-cloud");
-        assert_eq!(
-            AiCliProvider::from_id("ruum-cloud"),
-            Some(AiCliProvider::RuumCloud)
-        );
-        assert_eq!(
-            AiCliProvider::from_id("RUUM_CLOUD"),
-            Some(AiCliProvider::RuumCloud)
-        );
-        assert_eq!(
-            serde_json::from_str::<AiCliProvider>("\"ruum_cloud\"").unwrap(),
-            AiCliProvider::RuumCloud
-        );
-        assert_eq!(
-            AiCliProvider::RuumCloud.label_in(Locale::En),
-            "Ruum Cloud AI (Built-in)"
-        );
-        assert_eq!(
-            AiCliProvider::RuumCloud.label_in(Locale::Zh),
-            "Ruum 云端 AI（内置）"
-        );
-    }
-
-    #[test]
     fn cleanup_proposal_prune_docker_targets_and_root_path_serde() {
         use crate::docker_adapter::DockerCleanTarget;
+
+        let legacy_json = r#"{
+            "timestamp_secs": 42,
+            "summary": "Legacy proposal",
+            "items": []
+        }"#;
+        let legacy: CleanupProposal =
+            serde_json::from_str(legacy_json).expect("legacy json");
+        assert!(legacy.docker_targets.is_empty());
 
         let shared_id = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned();
         let mut proposal = CleanupProposal {

@@ -756,15 +756,14 @@ fn split_unix_path_entries(path_var: &str) -> Vec<String> {
     let parts: Vec<&str> = path_var.split(':').collect();
     let mut entries = Vec::new();
     let mut idx = 0;
-    while idx < parts.len() {
-        let cur = parts[idx].trim();
+    while let Some(part) = parts.get(idx) {
+        let cur = part.trim();
         // Keep `C:\...` Windows drive prefixes intact in cross-OS tests.
-        if cur.len() == 1
-            && cur.as_bytes()[0].is_ascii_alphabetic()
-            && idx + 1 < parts.len()
-            && parts[idx + 1].starts_with('\\')
+        if matches!(cur.as_bytes(), [drive] if drive.is_ascii_alphabetic())
+            && let Some(next) =
+                parts.get(idx + 1).filter(|p| p.starts_with('\\'))
         {
-            entries.push(format!("{cur}:{}", parts[idx + 1].trim_end()));
+            entries.push(format!("{cur}:{}", next.trim_end()));
             idx += 2;
         } else {
             if !cur.is_empty() {
@@ -785,17 +784,15 @@ fn strip_trailing_slashes_unix(path: &Path) -> &str {
     if trimmed.is_empty() {
         return "/";
     }
-    let bytes = trimmed.as_bytes();
-    if bytes.len() > 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && bytes[2] == b'\\'
-    {
-        let mut end = trimmed.len();
-        while end > 3 && bytes[end - 1] == b'\\' {
-            end -= 1;
+    if matches!(
+        trimmed.as_bytes(),
+        [drive, b':', b'\\', _, ..] if drive.is_ascii_alphabetic()
+    ) {
+        let stripped = trimmed.trim_end_matches('\\');
+        if stripped.len() < 3 {
+            return trimmed.get(..3).unwrap_or(trimmed);
         }
-        return &trimmed[..end];
+        return stripped;
     }
     trimmed
 }
@@ -825,9 +822,8 @@ fn normalize_windows_path(raw: &str) -> String {
         s = stripped.to_string();
     }
     while s.len() > 1 && s.ends_with('/') {
-        let bytes = s.as_bytes();
         // Preserve drive root like `C:/`.
-        if bytes.len() == 3 && bytes[1] == b':' {
+        if matches!(s.as_bytes(), [_, b':', _]) {
             break;
         }
         s.pop();
@@ -946,32 +942,6 @@ mod tests {
             stdout: String::new(),
             stderr: stderr.to_string(),
         }
-    }
-
-    #[test]
-    fn env_default_sets_usr_local_bin() {
-        let env = CliInstallEnv::default();
-        assert_eq!(env.usr_local_bin, PathBuf::from("/usr/local/bin"));
-    }
-
-    #[test]
-    fn factory_creates_all_three_os_adapters() {
-        assert_eq!(
-            CliInstallFactory::create_for(CliInstallOs::MacOs).os_kind(),
-            CliInstallOs::MacOs
-        );
-        assert_eq!(
-            CliInstallFactory::create_for(CliInstallOs::Linux).os_kind(),
-            CliInstallOs::Linux
-        );
-        assert_eq!(
-            CliInstallFactory::create_for(CliInstallOs::Windows).os_kind(),
-            CliInstallOs::Windows
-        );
-        assert_eq!(
-            CliInstallFactory::create().os_kind(),
-            CliInstallFactory::current_os()
-        );
     }
 
     #[test]

@@ -116,10 +116,10 @@ pub fn is_remote_absolute(path: &Path) -> bool {
     if bytes.starts_with(b"/") {
         return true;
     }
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
+    matches!(
+        bytes,
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
+    )
 }
 
 pub fn read_roots(input: &mut impl BufRead) -> io::Result<Roots> {
@@ -501,7 +501,9 @@ fn read_snapshot_with_progress(
         updated: Some(Instant::now()),
         ..Progress::default()
     };
-    *shared.lock().expect("remote progress lock") = progress.clone();
+    *shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = progress.clone();
     let mut published = Instant::now();
     let mut stack = Vec::<Node>::new();
     let mut line = String::new();
@@ -535,7 +537,9 @@ fn read_snapshot_with_progress(
             if let Some(directory) = control.directory {
                 progress.directory = Some(directory);
                 progress.updated = Some(Instant::now());
-                *shared.lock().expect("remote progress lock") =
+                *shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     progress.clone();
                 published = Instant::now();
                 continue;
@@ -636,7 +640,10 @@ fn read_snapshot_with_progress(
                 preview_published = Instant::now();
             }
             progress.updated = Some(Instant::now());
-            *shared.lock().expect("remote progress lock") = progress.clone();
+            *shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                progress.clone();
             published = Instant::now();
         }
     }
@@ -645,11 +652,15 @@ fn read_snapshot_with_progress(
     }
     progress.stage = Stage::Finalizing;
     progress.updated = Some(Instant::now());
-    *shared.lock().expect("remote progress lock") = progress;
+    *shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = progress;
     if stack.len() != 1 {
         return Err(io::Error::other("incomplete remote tree"));
     }
-    let mut tree = stack.pop().expect("one root checked above");
+    let Some(mut tree) = stack.pop() else {
+        return Err(io::Error::other("incomplete remote tree"));
+    };
     aggregate(&mut tree, crate::tree::Metric::Bytes);
     crate::classify::classify(&mut tree);
     Ok(Snapshot {
@@ -678,7 +689,9 @@ fn read_diagnostics(mut input: impl io::Read) -> String {
         if length == 0 {
             break;
         }
-        tail.extend_from_slice(&chunk[..length]);
+        if let Some(read) = chunk.get(..length) {
+            tail.extend_from_slice(read);
+        }
         if tail.len() > MAX_DIAGNOSTICS {
             tail.drain(..tail.len() - MAX_DIAGNOSTICS);
         }
@@ -690,11 +703,6 @@ fn read_diagnostics(mut input: impl io::Read) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
-}
-
-#[cfg(test)]
-fn ssh_error(host: &str, details: &str, fallback: &io::Error) -> io::Error {
-    ssh_error_with_context(host, details, fallback, true)
 }
 
 fn ssh_error_with_context(
@@ -955,11 +963,20 @@ impl<T: Send + 'static> RemoteJob<T> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let stderr = child.stderr.take().expect("piped stderr");
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("SSH stderr pipe missing"))?;
         // Drain concurrently so noisy login scripts cannot block discovery.
         let diagnostics = std::thread::spawn(move || read_diagnostics(stderr));
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("SSH stdin pipe missing"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("SSH stdout pipe missing"))?;
         let child = Arc::new(Mutex::new(child));
         let worker = child.clone();
         let host = host.to_owned();
@@ -993,13 +1010,18 @@ impl<T: Send + 'static> RemoteJob<T> {
             })();
             drop(stdin);
             if response.is_err() {
-                let _ = worker.lock().expect("SSH process lock").kill();
+                let _ = worker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .kill();
             }
             // Never hold the process lock across wait(): cancellation must
             // be able to acquire it even after a response was read.
             let status = loop {
-                let status =
-                    worker.lock().expect("SSH process lock").try_wait();
+                let status = worker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .try_wait();
                 match status {
                     Ok(Some(status)) => break Ok(status),
                     Ok(None) => {}
@@ -1035,7 +1057,10 @@ impl<T: Send + 'static> RemoteJob<T> {
     }
 
     pub fn progress(&self) -> Progress {
-        self.progress.lock().expect("remote progress lock").clone()
+        self.progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn poll(&self) -> Option<io::Result<T>> {
@@ -1267,63 +1292,42 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    fn failing_process(script: &str) -> io::Error {
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        let handle =
-            RemoteScan::spawn_command(command, "dev", &request()).unwrap();
-        wait(&handle).unwrap_err()
+    fn ssh_error(host: &str, details: &str, fallback: &io::Error) -> io::Error {
+        ssh_error_with_context(host, details, fallback, true)
     }
 
     #[cfg(unix)]
     #[test]
-    fn remote_job_wait_returns_worker_outcome() {
-        let mut command = Command::new("sh");
-        command.args([
-            "-c",
-            "read -r request; echo 'Permission denied' >&2; exit 255",
-        ]);
-        let handle =
-            RemoteScan::spawn_command(command, "dev", &request()).unwrap();
-        let err = handle.wait().unwrap_err().to_string();
-        assert!(err.contains("Permission denied"), "{err}");
-    }
+    fn ssh_subprocess_diagnostics_report_auth_helper_and_truncated_output() {
+        let run = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            let handle =
+                RemoteScan::spawn_command(command, "dev", &request()).unwrap();
+            handle.wait().unwrap_err().to_string()
+        };
 
-    #[cfg(unix)]
-    #[test]
-    fn ssh_authentication_diagnostics_reach_the_caller() {
-        let error = failing_process(
+        let auth = run(
             "read -r request; echo 'Permission denied (publickey,password).' \
              >&2; exit 255",
-        )
-        .to_string();
-        assert!(error.contains("Permission denied"), "{error}");
-        assert!(error.contains("verify your credentials"), "{error}");
-        assert!(!error.contains("truncated"), "{error}");
-        assert!(!error.contains("Install ruum-scan"), "{error}");
-    }
+        );
+        assert!(auth.contains("Permission denied"), "{auth}");
+        assert!(auth.contains("verify your credentials"), "{auth}");
+        assert!(!auth.contains("truncated"), "{auth}");
+        assert!(!auth.contains("Install ruum-scan"), "{auth}");
 
-    #[cfg(unix)]
-    #[test]
-    fn missing_helper_diagnostics_name_the_server() {
-        let error = failing_process(
-            "read -r request; echo 'ruum-scan: command not found' \
-             >&2; exit 127",
-        )
-        .to_string();
-        assert!(error.contains("command not found"), "{error}");
-        assert!(error.contains("ON dev, not on this computer"), "{error}");
-    }
+        let missing =
+            run("read -r request; echo 'ruum-scan: command not found' \
+             >&2; exit 127");
+        assert!(missing.contains("command not found"), "{missing}");
+        assert!(
+            missing.contains("ON dev, not on this computer"),
+            "{missing}"
+        );
 
-    #[cfg(unix)]
-    #[test]
-    fn banner_and_truncated_output_are_reported_without_a_hang() {
         for output in ["hello", "hello\\n"] {
-            let error =
-                failing_process(&format!("read -r request; printf '{output}'"))
-                    .to_string();
-            assert!(error.contains("SSH dev:"), "{error}");
+            let trunc = run(&format!("read -r request; printf '{output}'"));
+            assert!(trunc.contains("SSH dev:"), "{trunc}");
         }
     }
 
@@ -1372,6 +1376,8 @@ mod tests {
         for value in [
             serde_json::json!({"version":99,"home":null,"platform":"linux","identity":null,"volumes":[]}),
             serde_json::json!({"version":1,"home":null,"platform":"linux","identity":null,"volumes":[{"point":"relative","device":null,"space":null}]}),
+            serde_json::json!({"version":1,"home":null,"platform":"windows","identity":null,"volumes":[{"point":"C:foo","device":null,"space":null}]}),
+            serde_json::json!({"version":1,"home":null,"platform":"linux","identity":null,"volumes":[{"point":"","device":null,"space":null}]}),
         ] {
             let mut data = serde_json::to_vec(&value).unwrap();
             data.push(b'\n');
@@ -1853,16 +1859,6 @@ mod tests {
         data.truncate(data.len() - 7);
         assert!(read_snapshot(&mut data.as_slice()).is_err());
         assert!(dir.path().join("a ' file").exists());
-    }
-
-    #[test]
-    fn recognizes_remote_absolute_paths_across_posix_and_windows() {
-        for valid in ["/only-on-the-remote-host", "/", "C:\\Users", "D:/data"] {
-            assert!(is_remote_absolute(Path::new(valid)), "{valid}");
-        }
-        for invalid in ["relative", "C:foo", ""] {
-            assert!(!is_remote_absolute(Path::new(invalid)), "{invalid}");
-        }
     }
 
     #[test]

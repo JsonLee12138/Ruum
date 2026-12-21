@@ -44,10 +44,17 @@ and `cargo build --release` directly; CI runs the gate on both systems.
 
 ## House rules
 
-* **Strict lints from omatrack's style.** `clippy::all` and `clippy::pedantic`
-  are errors, `clippy::nursery` warns, and `-D warnings` promotes the rest. Every
-  deliberate exception is listed with its reason in the workspace `Cargo.toml`
-  or as an `#[allow(..., reason = "...")]` on the item — never silently.
+* **Strict lints from omatrack's style + `rust-lint`.** `clippy::all` and
+  `clippy::pedantic` are errors, `clippy::nursery` warns, anti-slop rules
+  (`unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`,
+  `wildcard_imports`, `indexing_slicing`) and `unreachable_pub` / `dead_code`
+  are enforced, and `-D warnings` promotes the rest. `clippy.toml` permits
+  `unwrap`/`expect`/`panic`/indexing inside tests. Every deliberate exception is
+  listed with its reason in the workspace `Cargo.toml` or as an
+  `#[expect(..., reason = "...")]` on the item (`#[allow]` is banned;
+  `unfulfilled_lint_expectations` is denied). Run `lefthook install` for
+  `lefthook.yml` pre-commit checks, and `cargo xtask machete` for unused
+  dependencies.
 * **80 columns**, 4-space indent, by `rustfmt.toml`. Only stable rustfmt
   options, because the gate runs on stable; unstable options would be ignored
   with a warning instead of applying.
@@ -174,6 +181,8 @@ and `cargo build --release` directly; CI runs the gate on both systems.
   the files are gone while unmarked neighbours are untouched.
 * Rendering was verified by those tests and by running the app against a real
   home directory; it has not been eyeballed in every theme and font size.
+* QA business test case specs live in `.artifacts/test-cases/` (not
+  `.test-cases/`).
 
 
 ### 严苛的技术调研与方案引用规范（违者视为调研失败）：

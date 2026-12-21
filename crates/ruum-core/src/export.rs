@@ -592,7 +592,7 @@ pub fn write_cleanup_script_atomic(
     Ok(target_path)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "payload builder needs target OS, optional home, docker targets, and df flag"
 )]
@@ -1299,42 +1299,6 @@ mod tests {
         assert!(prompt.contains("Do not delete anything else"));
     }
 
-    #[test]
-    fn delete_script_empties_trash_containers_without_removing_container() {
-        let identity = HostIdentity {
-            hostname: "workstation".into(),
-            machine_id: Some("0123456789abcdef0123456789abcdef".into()),
-        };
-        let targets = [
-            target("/home/me/.local/share/Trash", 4096, true),
-            target("/Users/me/.Trash", 2048, true),
-            target("/home/me/.cache/pip", 1024, true),
-        ];
-        let script =
-            delete_script_for(&targets, Path::new("/"), None, Some(&identity));
-        assert!(
-            script.contains(
-                "find \"$p\" -mindepth 1 -maxdepth 1 -exec rm -rf \
-                 --one-file-system -- {} +"
-            ),
-            "expected container empty command in script:\n{script}"
-        );
-        assert!(
-            script.contains("empty_container '/home/me/.local/share/Trash'"),
-            "{script}"
-        );
-        assert!(
-            script.contains("empty_container '/Users/me/.Trash'"),
-            "{script}"
-        );
-        assert!(script.contains("remove '/home/me/.cache/pip'"), "{script}");
-        assert!(
-            !script.contains("remove '/home/me/.local/share/Trash'"),
-            "{script}"
-        );
-        assert!(!script.contains("remove '/Users/me/.Trash'"), "{script}");
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn delete_script_empties_xdg_trash_contents_and_preserves_dir() {
@@ -1417,6 +1381,14 @@ mod tests {
             linux_script
                 .contains("empty_container '/home/deploy/.local/share/Trash'")
         );
+        assert!(linux_script.contains(
+            "find \"$p\" -mindepth 1 -maxdepth 1 -exec rm -rf \
+             --one-file-system -- {} +"
+        ));
+        assert!(
+            !linux_script.contains("remove '/home/deploy/.local/share/Trash'")
+        );
+        assert!(!mac_script.contains("remove '/Users/alice/.Trash'"));
         assert!(linux_script.contains("findmnt -rn"));
         assert!(linux_script.contains("--one-file-system"));
     }

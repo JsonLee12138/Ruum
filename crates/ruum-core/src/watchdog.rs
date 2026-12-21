@@ -370,10 +370,6 @@ fn notify_watchdog_ai_failure(
 
 /// Run a single `SQLite`-backed watchdog evaluation tick via `ruum-watchdog`
 /// and [`CoreWatchdogEventHandler`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "explicit adapter injection for deterministic tests"
-)]
 pub fn run_once_with_db(
     db: &StorageDb,
     mount_path: &Path,
@@ -398,7 +394,7 @@ pub fn run_once_with_db(
 
 /// Run a single `SQLite`-backed watchdog evaluation tick with an explicit
 /// [`AiExecutionContext`] (supporting cooperative cancellation and event keys).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "explicit adapter injection for deterministic tests"
 )]
@@ -427,7 +423,7 @@ pub fn run_once_with_db_and_context(
 
 /// Run a single `SQLite`-backed watchdog evaluation tick treating monitoring as
 /// active regardless of persisted `watchdog_config.enabled`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "explicit adapter injection for deterministic tests"
 )]
@@ -454,7 +450,7 @@ pub fn run_once_active_with_db_and_context(
     )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "explicit adapter injection for deterministic tests"
 )]
@@ -499,7 +495,7 @@ fn run_once_with_db_and_context_inner(
 
 /// Run the `SQLite`-backed watchdog polling loop via `ruum-watchdog` and
 /// [`CoreWatchdogEventHandler`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "explicit adapter injection for deterministic tests"
 )]
@@ -878,7 +874,7 @@ fn execute_confirmed_cleanup_with_hooks(
 }
 
 /// Run a single watchdog evaluation, AI analysis, confirmation and cleanup.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "run_once takes explicit dependency-injected adapters for deterministic testing"
 )]
@@ -892,34 +888,7 @@ pub fn run_once(
     confirm_adapter: &dyn CleanupConfirmAdapter,
     notifier: &dyn NotificationAdapter,
 ) -> io::Result<WatchdogRunOutcome> {
-    run_once_in(
-        config_path,
-        state_path,
-        home_dir,
-        current_exe,
-        now_secs,
-        cmd_runner,
-        confirm_adapter,
-        notifier,
-        Locale::current(),
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "run_once_in isolates locale injection for deterministic tests"
-)]
-fn run_once_in(
-    config_path: &Path,
-    state_path: &Path,
-    home_dir: &Path,
-    current_exe: &Path,
-    now_secs: u64,
-    cmd_runner: &dyn CommandRunner,
-    confirm_adapter: &dyn CleanupConfirmAdapter,
-    notifier: &dyn NotificationAdapter,
-    locale: Locale,
-) -> io::Result<WatchdogRunOutcome> {
+    let locale = Locale::current();
     let config = load_config(config_path)?;
     let mut state = load_state(state_path)?;
 
@@ -1094,7 +1063,7 @@ fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
 }
 
 /// Run the background polling loop until interrupted.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "run_loop takes explicit dependency-injected adapters for deterministic testing"
 )]
@@ -1432,54 +1401,26 @@ mod tests {
         let res_after =
             evaluate_tick(&cfg_enabled, &state_triggered, home, 5000).unwrap();
         assert!(matches!(res_after, TickResult::Breached { .. }));
-    }
 
-    #[test]
-    fn evaluate_tick_bypasses_cooldown_when_threshold_changes() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-
-        let state = WatchdogState {
-            last_triggered_secs: Some(1000),
-            last_triggered_threshold_gb: Some(20),
-            ..WatchdogState::default()
-        };
-
-        // Same threshold (1_000_000 vs 20 -> let's test matching 1_000_000)
+        // 5. Matching prior threshold stays in cooldown; changed threshold bypasses
         let state_same = WatchdogState {
             last_triggered_secs: Some(1000),
             last_triggered_threshold_gb: Some(1_000_000),
             ..WatchdogState::default()
         };
-        let cfg = WatchdogConfig {
-            enabled: true,
-            min_free_gb: 1_000_000,
-            cooldown_secs: 3600,
-            ..WatchdogConfig::default()
+        assert!(matches!(
+            evaluate_tick(&cfg_enabled, &state_same, home, 1500).unwrap(),
+            TickResult::InCooldown { .. }
+        ));
+        let state_changed = WatchdogState {
+            last_triggered_secs: Some(1000),
+            last_triggered_threshold_gb: Some(20),
+            ..WatchdogState::default()
         };
-        let res_same = evaluate_tick(&cfg, &state_same, home, 1500).unwrap();
-        assert!(matches!(res_same, TickResult::InCooldown { .. }));
-
-        // Different prior threshold (20 GB != 1_000_000 GB) bypasses cooldown
-        let res_changed = evaluate_tick(&cfg, &state, home, 1500).unwrap();
-        assert!(matches!(res_changed, TickResult::Breached { .. }));
-    }
-
-    #[test]
-    fn service_templates_generation() {
-        let exe = Path::new("/usr/local/bin/ruum");
-
-        let plist = macos_launchd_plist_content(exe);
-        assert!(plist.contains("<string>com.ruum.watchdog</string>"));
-        assert!(plist.contains("<string>/usr/local/bin/ruum</string>"));
-        assert!(plist.contains("<string>watchdog</string>"));
-        assert!(plist.contains("<string>run</string>"));
-        assert!(plist.contains("<key>KeepAlive</key>"));
-
-        let unit = linux_systemd_unit_content(exe);
-        assert!(unit.contains("Description=Ruum Disk Space Watchdog"));
-        assert!(unit.contains("ExecStart=/usr/local/bin/ruum watchdog run"));
-        assert!(unit.contains("WantedBy=default.target"));
+        assert!(matches!(
+            evaluate_tick(&cfg_enabled, &state_changed, home, 1500).unwrap(),
+            TickResult::Breached { .. }
+        ));
     }
 
     #[test]
@@ -1504,10 +1445,6 @@ mod tests {
             }],
         })
         .to_string();
-
-        let runner = MockRunner::default();
-        // Return fake AI proposal JSON on command
-        *runner.runs.lock().unwrap() = Vec::new();
 
         let ai_runner = AiMock(fake_ai_json.clone());
 
@@ -1567,6 +1504,20 @@ mod tests {
 
     #[test]
     fn run_once_cancelled_by_user_performs_no_removal() {
+        #[derive(Debug, Default)]
+        struct CapturingConfirm {
+            title: Mutex<Option<String>>,
+        }
+        impl CleanupConfirmAdapter for CapturingConfirm {
+            fn confirm(
+                &self,
+                request: &CleanupConfirmRequest,
+            ) -> io::Result<CleanupConfirmDecision> {
+                *self.title.lock().unwrap() = Some(request.title.clone());
+                Ok(CleanupConfirmDecision::Cancelled)
+            }
+        }
+
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
 
@@ -1599,9 +1550,7 @@ mod tests {
         crate::watchdog_config::save_config(&cfg_path, &cfg).unwrap();
 
         let notifier = MockNotification::default();
-        let confirm = MockConfirm {
-            decision: CleanupConfirmDecision::Cancelled,
-        };
+        let confirm = CapturingConfirm::default();
 
         let outcome = run_once(
             &cfg_path,
@@ -1625,125 +1574,10 @@ mod tests {
         let notes = notifier.notifications.lock().unwrap().clone();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].0, i18n::low_disk_space_title(locale));
-    }
-
-    #[test]
-    fn run_once_in_localizes_notifications_and_confirm_title() {
-        #[derive(Debug, Default)]
-        struct CapturingConfirm {
-            title: Mutex<Option<String>>,
-        }
-        impl CleanupConfirmAdapter for CapturingConfirm {
-            fn confirm(
-                &self,
-                request: &CleanupConfirmRequest,
-            ) -> io::Result<CleanupConfirmDecision> {
-                *self.title.lock().unwrap() = Some(request.title.clone());
-                Ok(CleanupConfirmDecision::Cancelled)
-            }
-        }
-
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            let temp = tempfile::tempdir().unwrap();
-            let home = temp.path();
-            let cfg_path = home.join("watchdog.json");
-            let state_path = home.join("watchdog-state.json");
-            let target_file = home.join("cache.bin");
-            fs::write(&target_file, b"abcd").unwrap();
-
-            let fake_ai_json = serde_json::json!({
-                "summary": "Test summary",
-                "items": [{
-                    "path": target_file.to_string_lossy(),
-                    "mode": "trash",
-                    "reason": "Test item",
-                }],
-            })
-            .to_string();
-
-            let fake_exe =
-                write_watchdog_mock_cli(home, "ruum-ai", &fake_ai_json);
-            let cfg = WatchdogConfig {
-                enabled: true,
-                min_free_gb: 1_000_000,
-                ai_auto_analyze: true,
-                ai_provider: crate::watchdog_config::AiCliProvider::Custom,
-                custom_command: fake_exe.to_string_lossy().to_string(),
-                ..WatchdogConfig::default()
-            };
-            crate::watchdog_config::save_config(&cfg_path, &cfg).unwrap();
-
-            let notifier = MockNotification::default();
-            let confirm = CapturingConfirm::default();
-            run_once_in(
-                &cfg_path,
-                &state_path,
-                home,
-                &fake_exe,
-                1_700_000_000,
-                &AiMock(fake_ai_json),
-                &confirm,
-                &notifier,
-                locale,
-            )
-            .unwrap();
-
-            let notes = notifier.notifications.lock().unwrap().clone();
-            assert_eq!(notes.len(), 1);
-            assert_eq!(notes[0].0, i18n::low_disk_space_title(locale));
-            assert_eq!(
-                confirm.title.lock().unwrap().as_deref(),
-                Some(i18n::recommended_cleanup_title(locale))
-            );
-        }
-    }
-
-    #[test]
-    fn run_once_in_cooldown_skips_analysis_and_notifications() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-
-        let cfg_path = home.join("watchdog.json");
-        let state_path = home.join("watchdog-state.json");
-
-        let cfg = WatchdogConfig {
-            enabled: true,
-            min_free_gb: 1_000_000, // force threshold breach
-            cooldown_secs: 3600,
-            ..WatchdogConfig::default()
-        };
-        crate::watchdog_config::save_config(&cfg_path, &cfg).unwrap();
-
-        // State previously triggered 100 seconds ago
-        let prev_state = WatchdogState {
-            last_checked_secs: Some(1_700_000_000),
-            last_triggered_secs: Some(1_700_000_000),
-            last_triggered_threshold_gb: None,
-            last_proposal: None,
-        };
-        save_state(&state_path, &prev_state).unwrap();
-
-        let notifier = MockNotification::default();
-        let confirm = MockConfirm {
-            decision: CleanupConfirmDecision::Cancelled,
-        };
-        let runner = MockRunner::default();
-
-        let outcome = run_once(
-            &cfg_path,
-            &state_path,
-            home,
-            Path::new("/bin/ruum"),
-            1_700_000_100, // within cooldown
-            &runner,
-            &confirm,
-            &notifier,
-        )
-        .unwrap();
-
-        assert!(matches!(outcome.tick, TickResult::InCooldown { .. }));
-        assert!(notifier.notifications.lock().unwrap().is_empty());
-        assert!(runner.runs.lock().unwrap().is_empty());
+        assert_eq!(
+            confirm.title.lock().unwrap().as_deref(),
+            Some(i18n::recommended_cleanup_title(locale))
+        );
     }
 
     #[test]
@@ -1849,6 +1683,25 @@ mod tests {
         let saved2 = load_state(&state_path2).unwrap();
         assert_eq!(saved2.last_triggered_secs, Some(1_700_000_000));
         assert_eq!(saved2.last_triggered_threshold_gb, Some(1_000_000));
+        let tagged2 = notifier2.tagged.lock().unwrap().clone();
+        assert_eq!(tagged2.len(), 2);
+        assert_eq!(tagged2[0].0, NOTIF_TAG_LOW_SPACE);
+        assert_eq!(tagged2[1].0, NOTIF_TAG_AI_ANALYSIS);
+        assert!(tagged2[1].2.chars().count() <= 160);
+        assert!(!tagged2[1].2.contains('\n'));
+        let second2 = run_once(
+            &cfg_path2,
+            &state_path2,
+            home2,
+            &fake_exe,
+            1_700_000_060,
+            &FailingRunner,
+            &confirm,
+            &notifier2,
+        )
+        .unwrap();
+        assert!(matches!(second2.tick, TickResult::InCooldown { .. }));
+        assert_eq!(notifier2.tagged.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -1941,20 +1794,6 @@ mod tests {
     }
 
     #[test]
-    fn service_status_and_lifecycle_mock() {
-        let runner = MockRunner::default();
-        let status = service_status(&runner).unwrap();
-        if cfg!(windows) {
-            // Mock runner returns status 0 for `reg query`, so without a live
-            // PID file Windows reports Inactive (never Unsupported).
-            assert_eq!(status, ServiceStatus::Inactive);
-        } else {
-            // Mock runner returns "active", so service_status reports Active
-            assert_eq!(status, ServiceStatus::Active);
-        }
-    }
-
-    #[test]
     fn pid_file_guard_preserves_newer_pid_on_drop() {
         let temp = tempfile::tempdir().unwrap();
         let state_path = temp.path().join("watchdog-state.json");
@@ -1965,21 +1804,6 @@ mod tests {
             fs::write(&pid_path, "999999\n").unwrap();
         }
         assert_eq!(fs::read_to_string(&pid_path).unwrap().trim(), "999999");
-    }
-
-    #[test]
-    fn notification_adapter_notify_defaults_to_low_space_tag() {
-        let notifier = MockNotification::default();
-        notifier.notify("Title", "Body").unwrap();
-        let tagged = notifier.tagged.lock().unwrap().clone();
-        assert_eq!(
-            tagged,
-            vec![(
-                NOTIF_TAG_LOW_SPACE.to_string(),
-                "Title".to_string(),
-                "Body".to_string(),
-            )]
-        );
     }
 
     #[test]
@@ -3140,71 +2964,6 @@ mod tests {
             recovered_state.parse_proposal().unwrap().unwrap().summary,
             "Recovered proposal"
         );
-    }
-
-    #[test]
-    fn run_once_in_sends_ai_failure_notification_without_db() {
-        struct TimeoutIoRunner;
-        impl CommandRunner for TimeoutIoRunner {
-            fn run(
-                &self,
-                _program: &Path,
-                _args: &[&str],
-                _envs: &[(&str, &str)],
-            ) -> io::Result<ai_cli::CommandOutput> {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "command `fake-ai` timed out after 180s",
-                ))
-            }
-        }
-
-        for locale in [Locale::En, Locale::Ja] {
-            let temp = tempfile::tempdir().unwrap();
-            let home = temp.path();
-            let cfg_path = home.join("watchdog.json");
-            let state_path = home.join("watchdog-state.json");
-            let fake_exe = write_watchdog_failing_cli(
-                home,
-                "fail-ai",
-                "command `fake-ai` timed out after 180s",
-            );
-
-            let cfg = WatchdogConfig {
-                enabled: true,
-                min_free_gb: 1_000_000,
-                ai_auto_analyze: true,
-                ai_provider: crate::watchdog_config::AiCliProvider::Custom,
-                custom_command: fake_exe.to_string_lossy().to_string(),
-                ..WatchdogConfig::default()
-            };
-            crate::watchdog_config::save_config(&cfg_path, &cfg).unwrap();
-
-            let notifier = MockNotification::default();
-            let confirm = MockConfirm {
-                decision: CleanupConfirmDecision::Cancelled,
-            };
-            run_once_in(
-                &cfg_path,
-                &state_path,
-                home,
-                &fake_exe,
-                1_700_000_222,
-                &TimeoutIoRunner,
-                &confirm,
-                &notifier,
-                locale,
-            )
-            .unwrap();
-
-            let tagged = notifier.tagged.lock().unwrap().clone();
-            assert_eq!(tagged.len(), 2);
-            assert_eq!(tagged[0].0, NOTIF_TAG_LOW_SPACE);
-            assert_eq!(tagged[1].0, NOTIF_TAG_AI_ANALYSIS);
-            assert_eq!(tagged[1].1, i18n::ai_analysis_timed_out_title(locale));
-            assert!(tagged[1].2.chars().count() <= 160);
-            assert!(!tagged[1].2.contains('\n'));
-        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ impl Frame {
     }
 }
 
-pub fn stream(
+pub(super) fn stream(
     root: &Path,
     options: &ScanOptions,
     out: &mut impl Write,
@@ -93,7 +93,9 @@ fn stream_with_boundaries(
         }
         let entry = match frame.entries.as_mut().and_then(Iterator::next) {
             None => {
-                let frame = frames.pop().expect("frame checked above");
+                let Some(frame) = frames.pop() else {
+                    break;
+                };
                 send(out, &frame.record)?;
                 directory.pop();
                 continue;
@@ -129,7 +131,9 @@ fn stream_with_boundaries(
             if options.max_depth.is_some_and(|limit| frames.len() > limit) {
                 continue;
             }
-            frames.last_mut().expect("parent exists").record.6 += 1;
+            if let Some(parent) = frames.last_mut() {
+                parent.record.6 += 1;
+            }
             directory.clone_from(&path);
             if live_tree {
                 send(out, &serde_json::json!({"enter": name}))?;
@@ -196,7 +200,9 @@ fn stream_with_boundaries(
         } else {
             send(out, &record)?;
         }
-        frames.last_mut().expect("parent exists").record.6 += 1;
+        if let Some(parent) = frames.last_mut() {
+            parent.record.6 += 1;
+        }
     }
     Ok(())
 }

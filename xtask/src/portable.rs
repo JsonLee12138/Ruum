@@ -1,7 +1,7 @@
 //! Static Linux helpers and an appended, verifiable executable trailer.
 use std::process::Command;
 
-pub fn build() -> Result<(), String> {
+pub(super) fn build() -> Result<(), String> {
     if !cfg!(target_os = "linux") {
         return Err("portable packaging currently runs on Linux".into());
     }

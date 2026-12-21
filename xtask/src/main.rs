@@ -25,6 +25,7 @@ tasks:
   fmt       rustfmt --check over the workspace
   fmt-fix   rustfmt in place
   clippy    clippy --workspace --all-targets -- -D warnings
+  machete   cargo machete (checks for unused dependencies)
   test      cargo test --workspace
   ci        lint, then test
   portable  Linux: desktop executable with static x86_64/ARM64 scanners
@@ -54,23 +55,26 @@ tasks:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let task = args.first().map_or("lint", String::as_str);
+    let (task, rest) = args
+        .split_first()
+        .map_or(("lint", &[][..]), |(head, tail)| (head.as_str(), tail));
 
     let outcome = match task {
         "lint" => lint(),
-        "cross-lint" => cross_lint::run(&args[1..]),
+        "cross-lint" => cross_lint::run(rest),
         "fmt" => fmt(false),
         "fmt-fix" => fmt(true),
         "clippy" => clippy(),
+        "machete" => machete(),
         "test" => test(),
         "ci" => lint().and_then(|()| test()),
-        "bundle" => bundle::bundle(&args[1..]),
-        "package" => package::package(&args[1..]),
+        "bundle" => bundle::bundle(rest),
+        "package" => package::package(rest),
         "portable" => portable::build(),
-        "release-notes" => release::release_notes(&args[1..]),
-        "release-prep" => release::release_prep(&args[1..]),
-        "release-tag" => release::release_tag(&args[1..]),
-        "scanner-pack" => scanner_pack::run(&args[1..]),
+        "release-notes" => release::release_notes(rest),
+        "release-prep" => release::release_prep(rest),
+        "release-tag" => release::release_tag(rest),
+        "scanner-pack" => scanner_pack::run(rest),
         "help" | "-h" | "--help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -112,6 +116,23 @@ fn clippy() -> Result<(), String> {
         "warnings",
     ])?;
     run(&["check", "-p", "ruum-core", "--no-default-features"])
+}
+
+fn machete() -> Result<(), String> {
+    let cargo = option_env!("CARGO").unwrap_or("cargo");
+    let status = Command::new(cargo)
+        .args(["machete"])
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|err| format!("could not start `{cargo} machete`: {err}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(
+            "`cargo machete` failed (install with: cargo install cargo-machete)"
+                .to_owned(),
+        )
+    }
 }
 
 fn test() -> Result<(), String> {

@@ -13,18 +13,18 @@ use gpui_kit::{
 };
 
 /// Standard QR quiet zone width in modules on all four sides.
-pub const QUIET_MODULES: usize = 4;
+pub(crate) const QUIET_MODULES: usize = 4;
 
 /// Binary QR matrix with helper accessors for 4-module quiet-zone rendering.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QrMatrix {
+pub(crate) struct QrMatrix {
     width: usize,
     dark: Vec<bool>,
 }
 
 impl QrMatrix {
     /// Encode a non-empty payload (such as an Alipay QR URL) into a QR matrix.
-    pub fn encode(payload: &str) -> Result<Self, String> {
+    pub(crate) fn encode(payload: &str) -> Result<Self, String> {
         let trimmed = payload.trim();
         if trimmed.is_empty() {
             return Err("QR payload is empty".to_owned());
@@ -43,40 +43,28 @@ impl QrMatrix {
 
     /// Data matrix dimension (excluding quiet zone) in modules.
     #[must_use]
-    pub const fn width(&self) -> usize {
+    pub(crate) const fn width(&self) -> usize {
         self.width
     }
 
     /// Total rendered dimension including the 4-module quiet zone on each side.
     #[must_use]
-    pub const fn total_modules(&self) -> usize {
+    pub(crate) const fn total_modules(&self) -> usize {
         self.width + 2 * QUIET_MODULES
     }
 
     /// Return `true` if data module `(x, y)` is dark (`0..width`).
     #[must_use]
-    pub fn is_dark(&self, x: usize, y: usize) -> bool {
+    pub(crate) fn is_dark(&self, x: usize, y: usize) -> bool {
         if x >= self.width || y >= self.width {
             return false;
         }
-        self.dark[y * self.width + x]
-    }
-
-    /// Return `true` if canvas module `(x, y)` in `0..total_modules` is dark,
-    /// keeping the 4-module outer quiet zone strictly light (`false`).
-    #[cfg(test)]
-    #[must_use]
-    pub fn is_dark_with_quiet_zone(&self, x: usize, y: usize) -> bool {
-        let end = self.width + QUIET_MODULES;
-        if x < QUIET_MODULES || y < QUIET_MODULES || x >= end || y >= end {
-            return false;
-        }
-        self.is_dark(x - QUIET_MODULES, y - QUIET_MODULES)
+        self.dark.get(y * self.width + x).copied().unwrap_or(false)
     }
 }
 
 /// Render a high-contrast QR code inside a square `Rems`-sized GPUI `canvas`.
-pub fn qr_canvas(
+pub(crate) fn qr_canvas(
     matrix: Arc<QrMatrix>,
     size_rem: Rems,
     debug_id: &'static str,

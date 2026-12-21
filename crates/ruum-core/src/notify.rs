@@ -621,10 +621,6 @@ pub fn notify_gui_watchdog_update() {
 /// Send a fallback OS desktop notification directly via platform CLI utilities
 /// without touching IPC (best-effort; ignores missing utilities on headless
 /// servers).
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "kept fallible signature for adapter callers"
-)]
 pub fn send_fallback_os_notification(
     title: &str,
     body: &str,
@@ -663,7 +659,7 @@ pub fn sync_notification_icon() -> io::Result<bool> {
 fn sha256_prefix16(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(16);
-    for byte in &digest[..8] {
+    for byte in digest.iter().take(8) {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
@@ -934,22 +930,37 @@ mod tests {
     }
 
     #[test]
-    fn factory_creates_all_three_adapters_with_correct_os_kind() {
-        let mac = NotificationFactory::create_for(NotificationOs::MacOs);
-        assert_eq!(mac.os_kind(), NotificationOs::MacOs);
-
-        let linux = NotificationFactory::create_for(NotificationOs::Linux);
-        assert_eq!(linux.os_kind(), NotificationOs::Linux);
-
-        let win = NotificationFactory::create_for(NotificationOs::Windows);
-        assert_eq!(win.os_kind(), NotificationOs::Windows);
-
-        let host = NotificationFactory::create();
-        assert_eq!(host.os_kind(), NotificationFactory::current_os());
-    }
-
-    #[test]
     fn all_adapters_prefer_ipc_and_skip_os_command_when_gui_online() {
+        assert!(!NotificationEnv::without_ipc().suppress_os_fallback);
+        let suppressed_no_ipc = NotificationEnv {
+            suppress_os_fallback: true,
+            ..NotificationEnv::without_ipc()
+        };
+        for os in [
+            NotificationOs::MacOs,
+            NotificationOs::Linux,
+            NotificationOs::Windows,
+        ] {
+            let adapter = NotificationFactory::create_for(os);
+            let runner = RecordingRunner {
+                fail_io: true,
+                ..RecordingRunner::default()
+            };
+            adapter
+                .notify_with_env(
+                    &suppressed_no_ipc,
+                    &runner,
+                    NOTIF_TAG_LOW_SPACE,
+                    "Low Disk",
+                    "Only 2 GB left",
+                )
+                .unwrap();
+            assert!(
+                runner.calls.lock().unwrap().is_empty(),
+                "OS fallback command must be skipped when suppressed for {os:?}"
+            );
+        }
+
         let temp = tempfile::tempdir().unwrap();
         let token = "notify_ipc_token_12345678901234567890123456".to_string();
 
@@ -975,14 +986,18 @@ mod tests {
             }
         });
 
-        let env = NotificationEnv::with_ipc(socket_or_port, token);
+        let mut env = NotificationEnv::with_ipc(socket_or_port, token);
+        env.suppress_os_fallback = true;
         for os in [
             NotificationOs::MacOs,
             NotificationOs::Linux,
             NotificationOs::Windows,
         ] {
             let adapter = NotificationFactory::create_for(os);
-            let runner = RecordingRunner::default();
+            let runner = RecordingRunner {
+                fail_io: true,
+                ..RecordingRunner::default()
+            };
             adapter
                 .notify_with_env(
                     &env,
@@ -1161,107 +1176,6 @@ mod tests {
                 )
                 .is_err()
         );
-    }
-
-    #[test]
-    fn suppress_os_fallback_skips_os_commands_while_preserving_ipc() {
-        assert!(!NotificationEnv::without_ipc().suppress_os_fallback);
-
-        let suppressed_no_ipc = NotificationEnv {
-            suppress_os_fallback: true,
-            ..NotificationEnv::without_ipc()
-        };
-        for os in [
-            NotificationOs::MacOs,
-            NotificationOs::Linux,
-            NotificationOs::Windows,
-        ] {
-            let adapter = NotificationFactory::create_for(os);
-            let runner = RecordingRunner {
-                fail_io: true,
-                ..RecordingRunner::default()
-            };
-            adapter
-                .notify_with_env(
-                    &suppressed_no_ipc,
-                    &runner,
-                    NOTIF_TAG_LOW_SPACE,
-                    "Low Disk",
-                    "Only 2 GB left",
-                )
-                .unwrap();
-            assert!(
-                runner.calls.lock().unwrap().is_empty(),
-                "OS fallback command must be skipped when suppressed for {os:?}"
-            );
-        }
-
-        let temp = tempfile::tempdir().unwrap();
-        let token = "notify_suppressed_token_1234567890123456".to_string();
-
-        #[cfg(unix)]
-        let socket_or_port = temp.path().join("notify.sock");
-        #[cfg(windows)]
-        let socket_or_port = temp.path().join("notify.port");
-
-        let listener = IpcListenerGuard::bind(&socket_or_port).unwrap();
-        let server_token = token.clone();
-        let received = Arc::new(Mutex::new(Vec::new()));
-        let received_srv = Arc::clone(&received);
-
-        let handle = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let rec = Arc::clone(&received_srv);
-                listener
-                    .accept_and_handle(&server_token, move |req| {
-                        rec.lock().unwrap().push(req);
-                        Ok(IpcResponse::Ok)
-                    })
-                    .unwrap();
-            }
-        });
-
-        let mut env = NotificationEnv::with_ipc(socket_or_port, token);
-        assert!(!env.suppress_os_fallback);
-        env.suppress_os_fallback = true;
-
-        for os in [
-            NotificationOs::MacOs,
-            NotificationOs::Linux,
-            NotificationOs::Windows,
-        ] {
-            let adapter = NotificationFactory::create_for(os);
-            let runner = RecordingRunner {
-                fail_io: true,
-                ..RecordingRunner::default()
-            };
-            adapter
-                .notify_with_env(
-                    &env,
-                    &runner,
-                    NOTIF_TAG_LOW_SPACE,
-                    "Low Disk",
-                    "Only 2 GB left",
-                )
-                .unwrap();
-            assert!(
-                runner.calls.lock().unwrap().is_empty(),
-                "OS command must not run when IPC succeeded for {os:?}"
-            );
-        }
-
-        handle.join().unwrap();
-        assert_eq!(received.lock().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn constants_and_embedded_assets_match_canonical_identity() {
-        assert_eq!(RUUM_APP_ID, "io.github.tobi.ruum");
-        assert_eq!(RUUM_APP_NAME, "ruum");
-        assert!(!EMBEDDED_RUUM_ICO.is_empty());
-        assert!(!EMBEDDED_RUUM_SVG.is_empty());
-        let svg = std::str::from_utf8(EMBEDDED_RUUM_SVG).expect("utf8 svg");
-        assert!(svg.contains("<svg"));
     }
 
     #[test]

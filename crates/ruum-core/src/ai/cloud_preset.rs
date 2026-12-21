@@ -36,8 +36,6 @@ impl CloudTaskKind {
 }
 
 pub(super) struct PreparedCloudInference {
-    #[cfg(test)]
-    pub(super) base_url: String,
     pub(super) model_id: String,
     pub(super) is_paid: bool,
 }
@@ -185,21 +183,6 @@ pub(super) fn resolve_cloud_preferred_model<'a>(
     }
 }
 
-#[cfg(test)]
-pub(super) fn prepare_cloud_inference_model(
-    client: &CloudClient,
-    config: &AiConfig,
-    model_override: Option<&str>,
-) -> Result<(String, String), String> {
-    prepare_cloud_inference_model_in(
-        client,
-        config,
-        model_override,
-        Locale::current(),
-    )
-    .map(|prep| (prep.base_url, prep.model_id))
-}
-
 pub(super) fn prepare_cloud_inference_model_in(
     client: &CloudClient,
     config: &AiConfig,
@@ -246,13 +229,7 @@ pub(super) fn prepare_cloud_inference_model_in(
     } else {
         CLOUD_AUTO_MODEL_ID.to_owned()
     };
-    #[cfg(test)]
-    let base_url = client
-        .resolved_base_url()
-        .map_err(|e| format_cloud_api_err(&e, locale))?;
     Ok(PreparedCloudInference {
-        #[cfg(test)]
-        base_url,
         model_id: chosen_id,
         is_paid: ent.is_paid,
     })

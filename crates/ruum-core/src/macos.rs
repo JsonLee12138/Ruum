@@ -6,7 +6,7 @@
 //! identity, age and flags for a whole buffer of entries, without the kernel
 //! setting up per-file state for each one as a stat must.
 
-#![allow(
+#![expect(
     unsafe_code,
     reason = "getattrlistbulk, which neither std nor rustix wraps; each block \
               says why it is sound"
@@ -93,7 +93,7 @@ thread_local! {
 
 /// What an entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(super) enum Kind {
     Directory,
     Link,
     File,
@@ -103,7 +103,7 @@ pub enum Kind {
 
 /// One directory entry, with what a measurement needs.
 #[derive(Debug)]
-pub struct Entry {
+pub(super) struct Entry {
     name: Box<str>,
     /// The name as the file system spells it, only when `name` could not:
     /// a name that is not UTF-8 is shown lossy but must still open.
@@ -120,64 +120,64 @@ pub struct Entry {
 
 impl Entry {
     /// The entry's path inside `dir`, the directory it was listed from.
-    pub fn path(&self, dir: &Path) -> PathBuf {
+    pub(crate) fn path(&self, dir: &Path) -> PathBuf {
         dir.join(self.file_name())
     }
 
-    pub fn file_name(&self) -> &OsStr {
+    pub(crate) fn file_name(&self) -> &OsStr {
         self.exact
             .as_deref()
             .unwrap_or_else(|| OsStr::new(&*self.name))
     }
 
     /// The name as text; see [`Self::file_name`] for what it may lose.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// The name, moved out: the tree keeps it, so nothing copies it. The
     /// entry's other accessors keep working; `name`, `file_name` and
     /// `path` do not.
-    pub fn take_name(&mut self) -> Box<str> {
+    pub(crate) fn take_name(&mut self) -> Box<str> {
         std::mem::take(&mut self.name)
     }
 
-    pub const fn kind(&self) -> Kind {
+    pub(crate) const fn kind(&self) -> Kind {
         self.kind
     }
 
     /// `st_size`.
-    pub const fn apparent(&self) -> u64 {
+    pub(crate) const fn apparent(&self) -> u64 {
         self.apparent
     }
 
     /// `st_blocks * 512`.
-    pub const fn allocated(&self) -> u64 {
+    pub(crate) const fn allocated(&self) -> u64 {
         self.allocated
     }
 
     /// Last write, in Unix seconds.
-    pub const fn modified(&self) -> i64 {
+    pub(crate) const fn modified(&self) -> i64 {
         self.modified
     }
 
     /// `(st_dev, st_ino)`: the same for two names of one file.
-    pub const fn identity(&self) -> (u64, u64) {
+    pub(crate) const fn identity(&self) -> (u64, u64) {
         (self.device, self.inode)
     }
 
-    pub const fn device(&self) -> u64 {
+    pub(crate) const fn device(&self) -> u64 {
         self.device
     }
 
     /// Whether the file has more than one name.
-    pub const fn shared(&self) -> bool {
+    pub(crate) const fn shared(&self) -> bool {
         self.links > 1
     }
 
     /// Whether this is a directory iCloud Drive or a File Provider has
     /// evicted, which listing would make it fetch.
-    pub const fn evicted(&self) -> bool {
+    pub(crate) const fn evicted(&self) -> bool {
         matches!(self.kind, Kind::Directory) && self.flags & SF_DATALESS != 0
     }
 
@@ -217,7 +217,7 @@ impl Entry {
 /// A directory being listed; like `std::fs::ReadDir`, it leaves out `.`
 /// and `..`.
 #[derive(Debug)]
-pub struct ReadDir {
+pub(super) struct ReadDir {
     fd: OwnedFd,
     /// `u64`s for alignment; the records themselves are 4-byte aligned.
     buffer: Option<Box<[u64]>>,
@@ -230,7 +230,7 @@ pub struct ReadDir {
 
 /// List `dir`, with each entry's size, identity and age. A link at `dir`
 /// itself is followed, as `std::fs::read_dir` follows it.
-pub fn read_dir(dir: &Path) -> io::Result<ReadDir> {
+pub(super) fn read_dir(dir: &Path) -> io::Result<ReadDir> {
     let fd = rustix::fs::open(
         dir,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
@@ -297,7 +297,10 @@ impl Iterator for ReadDir {
 impl ReadDir {
     /// Ask the kernel for the next buffer of records; how many it wrote.
     fn fill(&mut self) -> io::Result<u32> {
-        let buffer = self.buffer.as_mut().expect("held until drop");
+        let buffer = self
+            .buffer
+            .as_mut()
+            .ok_or_else(|| io::Error::other("directory buffer released"))?;
         let mut request = AttrList {
             bitmapcount: ATTR_BIT_MAP_COUNT,
             reserved: 0,
@@ -333,7 +336,9 @@ impl ReadDir {
 
     /// The buffer as the bytes the kernel wrote.
     fn bytes(&self) -> &[u8] {
-        let buffer = self.buffer.as_deref().expect("held until drop");
+        let Some(buffer) = self.buffer.as_deref() else {
+            return &[];
+        };
         // SAFETY: `[u64]` can be read as `u8`s of eight times its length:
         // one allocation, no alignment requirement for `u8`, and every byte
         // initialized, since the buffer starts zeroed.

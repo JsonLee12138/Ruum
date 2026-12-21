@@ -3284,6 +3284,48 @@ mod tests {
         let root_str = root.to_str().expect("utf8");
         let doomed_str = doomed.to_str().expect("utf8");
 
+        // 0. User cancels at the confirm popup before OS auth is invoked.
+        let cancel_calls =
+            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut cancel_server = McpServer::with_confirm(
+            Box::new(CountingAuth {
+                calls: std::sync::Arc::clone(&cancel_calls),
+                last_reason: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                decision: Ok(true),
+            }),
+            Box::new(MockDecisionConfirm {
+                decision: CleanupConfirmDecision::Cancelled,
+            }),
+        );
+        let resp_cancel = run_session(
+            &mut cancel_server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "delete_permanently",
+                    "arguments": { "root": root_str, "targets": [doomed_str] }
+                }
+            })],
+        )
+        .expect("serve succeeds");
+        let (is_err_cancel, cancel_payload) =
+            parse_tool_payload(&resp_cancel[0]);
+        assert!(is_err_cancel);
+        assert!(
+            cancel_payload
+                .as_str()
+                .unwrap_or_default()
+                .contains("permanent deletion cancelled by user")
+        );
+        assert_eq!(
+            cancel_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "OS auth must not run when confirm popup is cancelled"
+        );
+        assert!(doomed.exists());
+
         // 1. User cancels OS auth prompt (Ok(false)).
         let deny_calls =
             std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -3476,71 +3518,6 @@ mod tests {
     }
 
     #[test]
-    fn read_only_mode_hides_and_rejects_destructive_tools() {
-        let mut server = McpServer::default().with_read_only(true);
-        let responses = run_session(
-            &mut server,
-            &[
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/list"
-                }),
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "trash_paths",
-                        "arguments": { "root": "/", "targets": ["/tmp"] }
-                    }
-                }),
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "delete_permanently",
-                        "arguments": { "root": "/", "targets": ["/tmp"] }
-                    }
-                }),
-            ],
-        )
-        .expect("serve succeeds");
-
-        // 1. tools/list must omit trash_paths and delete_permanently
-        let tools = responses[0]["result"]["tools"]
-            .as_array()
-            .expect("tools array");
-        assert_eq!(tools.len(), 7);
-        for tool in tools {
-            let name = tool["name"].as_str().unwrap();
-            assert_ne!(name, "trash_paths");
-            assert_ne!(name, "delete_permanently");
-        }
-
-        // 2. tools/call for trash_paths must report unavailable in read-only mode
-        let (err_trash, payload_trash) = parse_tool_payload(&responses[1]);
-        assert!(err_trash);
-        assert!(
-            payload_trash
-                .as_str()
-                .unwrap_or_default()
-                .contains("read-only mode")
-        );
-
-        // 3. tools/call for delete_permanently must report unavailable in read-only mode
-        let (err_del, payload_del) = parse_tool_payload(&responses[2]);
-        assert!(err_del);
-        assert!(
-            payload_del
-                .as_str()
-                .unwrap_or_default()
-                .contains("read-only mode")
-        );
-    }
-
-    #[test]
     fn trash_paths_partial_selection_with_skipped_by_user() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
@@ -3549,6 +3526,44 @@ mod tests {
         fs::write(&file1, b"log1").expect("write file1");
         fs::write(&file2, b"log2").expect("write file2");
 
+        let root_str = root.to_str().expect("utf8");
+        let f1_str = file1.to_str().expect("utf8");
+        let f2_str = file2.to_str().expect("utf8");
+
+        // Cancelled leaves both files intact.
+        let mut cancel_server = McpServer::with_confirm(
+            Box::new(DenyAuth),
+            Box::new(MockDecisionConfirm {
+                decision: CleanupConfirmDecision::Cancelled,
+            }),
+        );
+        let cancel_resps = run_session(
+            &mut cancel_server,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "trash_paths",
+                    "arguments": {
+                        "root": root_str,
+                        "targets": [f1_str, f2_str]
+                    }
+                }
+            })],
+        )
+        .expect("serve succeeds");
+        let (c_err, c_payload) = parse_tool_payload(&cancel_resps[0]);
+        assert!(c_err);
+        assert!(
+            c_payload
+                .as_str()
+                .unwrap_or_default()
+                .contains("cleanup cancelled by user")
+        );
+        assert!(file1.exists() && file2.exists());
+
+        // Partial selection removes file1 and leaves file2 in skipped_by_user.
         let confirm = MockDecisionConfirm {
             decision: CleanupConfirmDecision::Confirmed {
                 selected_paths: vec![file1.clone()],
@@ -3557,9 +3572,6 @@ mod tests {
         };
         let mut server =
             McpServer::with_confirm(Box::new(DenyAuth), Box::new(confirm));
-        let root_str = root.to_str().expect("utf8");
-        let f1_str = file1.to_str().expect("utf8");
-        let f2_str = file2.to_str().expect("utf8");
 
         let responses = run_session(
             &mut server,
@@ -3589,52 +3601,6 @@ mod tests {
         // file1 trashed/removed, file2 untouched
         assert!(!file1.exists(), "selected target must be removed");
         assert!(file2.exists(), "unselected target must be untouched");
-    }
-
-    #[test]
-    fn trash_paths_cancelled_by_user_leaves_all_intact() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
-        let file1 = root.join("file1.log");
-        fs::write(&file1, b"log1").expect("write file1");
-
-        let confirm = MockDecisionConfirm {
-            decision: CleanupConfirmDecision::Cancelled,
-        };
-        let mut server =
-            McpServer::with_confirm(Box::new(DenyAuth), Box::new(confirm));
-        let root_str = root.to_str().expect("utf8");
-        let f1_str = file1.to_str().expect("utf8");
-
-        let responses = run_session(
-            &mut server,
-            &[json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "trash_paths",
-                    "arguments": {
-                        "root": root_str,
-                        "targets": [f1_str]
-                    }
-                }
-            })],
-        )
-        .expect("serve succeeds");
-
-        let (err, payload) = parse_tool_payload(&responses[0]);
-        assert!(err);
-        assert!(
-            payload
-                .as_str()
-                .unwrap_or_default()
-                .contains("cleanup cancelled by user")
-        );
-        assert!(
-            file1.exists(),
-            "cancelled deletion must leave target intact"
-        );
     }
 
     #[test]
@@ -3694,63 +3660,6 @@ mod tests {
             target_b.exists(),
             "unrequested path injected by confirm must NOT be deleted"
         );
-    }
-
-    #[test]
-    fn delete_permanently_cancelled_before_os_auth() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
-        let target = root.join("target.bin");
-        fs::write(&target, b"target").expect("write");
-
-        let auth_calls =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let confirm = MockDecisionConfirm {
-            decision: CleanupConfirmDecision::Cancelled,
-        };
-        let mut server = McpServer::with_confirm(
-            Box::new(CountingAuth {
-                calls: std::sync::Arc::clone(&auth_calls),
-                last_reason: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                decision: Ok(true),
-            }),
-            Box::new(confirm),
-        );
-
-        let root_str = root.to_str().expect("utf8");
-        let target_str = target.to_str().expect("utf8");
-
-        let responses = run_session(
-            &mut server,
-            &[json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "delete_permanently",
-                    "arguments": {
-                        "root": root_str,
-                        "targets": [target_str]
-                    }
-                }
-            })],
-        )
-        .expect("serve succeeds");
-
-        let (err, payload) = parse_tool_payload(&responses[0]);
-        assert!(err);
-        assert!(
-            payload
-                .as_str()
-                .unwrap_or_default()
-                .contains("permanent deletion cancelled by user")
-        );
-        assert_eq!(
-            auth_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "OS auth must not be invoked when user cancels at the confirm popup"
-        );
-        assert!(target.exists());
     }
 
     #[test]

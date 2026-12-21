@@ -2,7 +2,7 @@
 
 use crate::i18n::{Locale, file_count, item_count_u64, pick};
 
-pub const fn removing_title(locale: Locale) -> &'static str {
+pub(crate) const fn removing_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Removing",
@@ -12,7 +12,11 @@ pub const fn removing_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn removing_subtitle(done: u64, total: usize, locale: Locale) -> String {
+pub(crate) fn removing_subtitle(
+    done: u64,
+    total: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("{done} of {total} done"),
         Locale::Zh => format!("\u{5df2}\u{5b8c}\u{6210} {done} / {total}"),
@@ -25,7 +29,7 @@ pub fn removing_subtitle(done: u64, total: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn progress_label(locale: Locale) -> &'static str {
+pub(crate) const fn progress_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "progress",
@@ -35,7 +39,11 @@ pub const fn progress_label(locale: Locale) -> &'static str {
     )
 }
 
-pub fn progress_value(removed: u64, bytes: &str, locale: Locale) -> String {
+pub(crate) fn progress_value(
+    removed: u64,
+    bytes: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("{removed} removed \u{00b7} {bytes} to free"),
         Locale::Zh => format!(
@@ -50,7 +58,7 @@ pub fn progress_value(removed: u64, bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn stop_hint(locale: Locale) -> &'static str {
+pub(crate) const fn stop_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "stop after the current item",
@@ -60,7 +68,7 @@ pub const fn stop_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn done_title(locale: Locale) -> &'static str {
+pub(crate) const fn done_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Done",
@@ -70,7 +78,7 @@ pub const fn done_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn done_subtitle(locale: Locale) -> &'static str {
+pub(crate) const fn done_subtitle(locale: Locale) -> &'static str {
     pick(
         locale,
         "removal finished",
@@ -80,7 +88,7 @@ pub const fn done_subtitle(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_removed(locale: Locale) -> &'static str {
+pub(crate) const fn stat_removed(locale: Locale) -> &'static str {
     pick(
         locale,
         "removed",
@@ -90,11 +98,11 @@ pub const fn stat_removed(locale: Locale) -> &'static str {
     )
 }
 
-pub fn stat_removed_value(count: u64, locale: Locale) -> String {
+pub(crate) fn stat_removed_value(count: u64, locale: Locale) -> String {
     item_count_u64(count, locale)
 }
 
-pub const fn stat_bytes_claimed(locale: Locale) -> &'static str {
+pub(crate) const fn stat_bytes_claimed(locale: Locale) -> &'static str {
     pick(
         locale,
         "bytes claimed",
@@ -104,7 +112,7 @@ pub const fn stat_bytes_claimed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_failed(locale: Locale) -> &'static str {
+pub(crate) const fn stat_failed(locale: Locale) -> &'static str {
     pick(
         locale,
         "failed",
@@ -114,7 +122,7 @@ pub const fn stat_failed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_volume_freed(locale: Locale) -> &'static str {
+pub(crate) const fn stat_volume_freed(locale: Locale) -> &'static str {
     pick(
         locale,
         "volume freed",
@@ -124,7 +132,7 @@ pub const fn stat_volume_freed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn done_rescan_note(locale: Locale) -> &'static str {
+pub(crate) const fn done_rescan_note(locale: Locale) -> &'static str {
     pick(
         locale,
         "The treemap is being re-scanned so the numbers on screen match the \
@@ -135,7 +143,7 @@ pub const fn done_rescan_note(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn rescanning_label(locale: Locale) -> &'static str {
+pub(crate) const fn rescanning_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "re-scanning",
@@ -145,11 +153,11 @@ pub const fn rescanning_label(locale: Locale) -> &'static str {
     )
 }
 
-pub fn rescanning_files(files: u64, locale: Locale) -> String {
+pub(crate) fn rescanning_files(files: u64, locale: Locale) -> String {
     file_count(files, locale)
 }
 
-pub const fn what_could_not_be_removed(locale: Locale) -> &'static str {
+pub(crate) const fn what_could_not_be_removed(locale: Locale) -> &'static str {
     pick(
         locale,
         "what could not be removed",
@@ -159,7 +167,7 @@ pub const fn what_could_not_be_removed(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn continue_hint(locale: Locale) -> &'static str {
+pub(crate) const fn continue_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "continue",
@@ -169,7 +177,7 @@ pub const fn continue_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn history_back_label(locale: Locale) -> &'static str {
+pub(crate) const fn history_back_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Back",
@@ -179,7 +187,7 @@ pub const fn history_back_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn history_back_keys(locale: Locale) -> &'static str {
+pub(crate) const fn history_back_keys(locale: Locale) -> &'static str {
     pick(
         locale,
         "alt \u{2190} \u{00b7} side button",
@@ -189,7 +197,7 @@ pub const fn history_back_keys(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn history_forward_label(locale: Locale) -> &'static str {
+pub(crate) const fn history_forward_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Forward",
@@ -199,7 +207,7 @@ pub const fn history_forward_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn history_forward_keys(locale: Locale) -> &'static str {
+pub(crate) const fn history_forward_keys(locale: Locale) -> &'static str {
     pick(
         locale,
         "alt \u{2192} \u{00b7} side button",

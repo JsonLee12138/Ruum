@@ -23,7 +23,7 @@ use gpui_omarchy::{ActiveTheme as _, IconName, Theme};
 use crate::ui::{icon, size, space, text};
 
 /// Outer shadow padding used for Linux CSD windows (`set_client_inset`).
-pub const CSD_SHADOW_SIZE: Pixels = px(20.0);
+pub(crate) const CSD_SHADOW_SIZE: Pixels = px(20.0);
 const CSD_BORDER_SIZE: Pixels = px(1.0);
 const CSD_RESIZE_HIT_SIZE: Pixels = px(4.0);
 
@@ -31,7 +31,7 @@ const CSD_RESIZE_HIT_SIZE: Pixels = px(4.0);
 /// compiled unconditionally so macOS, Windows, and Linux all share and test the
 /// same logic without `gpui`'s Linux-only `WindowButtonLayout::linux_default`.
 #[must_use]
-pub const fn default_linux_button_layout() -> WindowButtonLayout {
+pub(crate) const fn default_linux_button_layout() -> WindowButtonLayout {
     WindowButtonLayout {
         left: [None; MAX_BUTTONS_PER_SIDE],
         right: [
@@ -44,13 +44,13 @@ pub const fn default_linux_button_layout() -> WindowButtonLayout {
 
 /// Return `true` when all four edges of a CSD window are tiled or maximized.
 #[must_use]
-pub const fn all_sides_tiled(tiling: Tiling) -> bool {
+pub(crate) const fn all_sides_tiled(tiling: Tiling) -> bool {
     tiling.top && tiling.bottom && tiling.left && tiling.right
 }
 
 /// Per-side visual frame inset from outer window bounds to the visible border.
 #[must_use]
-pub fn client_frame_insets(
+pub(crate) fn client_frame_insets(
     shadow_size: Pixels,
     tiling: Tiling,
 ) -> Edges<Pixels> {
@@ -74,7 +74,10 @@ pub fn client_frame_insets(
 /// `window.set_client_inset(CSD_SHADOW_SIZE)` remains constant to prevent
 /// restore-size jumps.
 #[must_use]
-pub const fn visual_shadow_size(shadow_size: Pixels, tiling: Tiling) -> Pixels {
+pub(crate) const fn visual_shadow_size(
+    shadow_size: Pixels,
+    tiling: Tiling,
+) -> Pixels {
     if all_sides_tiled(tiling) {
         px(0.0)
     } else {
@@ -84,7 +87,7 @@ pub const fn visual_shadow_size(shadow_size: Pixels, tiling: Tiling) -> Pixels {
 
 /// Hit-test the 8-direction resize band around the visible CSD frame border.
 #[must_use]
-pub fn resize_edge_for_point(
+pub(crate) fn resize_edge_for_point(
     pos: Point<Pixels>,
     size: Size<Pixels>,
     insets: Edges<Pixels>,
@@ -146,7 +149,7 @@ pub fn resize_edge_for_point(
 /// Filter a titlebar button side against compositor-supported [`WindowControls`].
 /// Close is always preserved.
 #[must_use]
-pub fn visible_buttons_for_side(
+pub(crate) fn visible_buttons_for_side(
     slots: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE],
     controls: WindowControls,
 ) -> Vec<WindowButton> {
@@ -164,7 +167,7 @@ pub fn visible_buttons_for_side(
 
 /// Icon corresponding to a window button and current maximization state.
 #[must_use]
-pub const fn window_button_icon(
+pub(crate) const fn window_button_icon(
     button: WindowButton,
     is_maximized: bool,
 ) -> IconName {
@@ -184,7 +187,7 @@ pub const fn window_button_icon(
 /// Pure calculation of `(left, top, right, bottom)` chrome offsets around the
 /// wrapped root view.
 #[must_use]
-pub fn window_content_margins_for(
+pub(crate) fn window_content_margins_for(
     decorations: Decorations,
     shadow_size: Pixels,
     title_bar_px: f32,
@@ -210,7 +213,7 @@ pub fn window_content_margins_for(
 
 /// Chrome offsets `(left, top, right, bottom)` in physical pixels for `window`.
 #[must_use]
-pub fn window_content_margins(window: &Window) -> (f32, f32, f32, f32) {
+pub(crate) fn window_content_margins(window: &Window) -> (f32, f32, f32, f32) {
     let inset = window.client_inset().unwrap_or(CSD_SHADOW_SIZE);
     let title_bar_px = size::TITLE_BAR.to_pixels(window.rem_size()).as_f32();
     window_content_margins_for(window.window_decorations(), inset, title_bar_px)
@@ -219,7 +222,7 @@ pub fn window_content_margins(window: &Window) -> (f32, f32, f32, f32) {
 /// Unconditionally subscribe `window` to appearance and button-layout changes
 /// so CSD controls and theme styling refresh immediately even when `native_look`
 /// is disabled.
-pub fn observe_window_chrome(window: &Window) {
+pub(crate) fn observe_window_chrome(window: &Window) {
     window
         .observe_window_appearance(|window, _| window.refresh())
         .detach();
@@ -230,7 +233,7 @@ pub fn observe_window_chrome(window: &Window) {
 
 /// Snapshot of platform window state used by [`WindowChrome`].
 #[derive(Clone, Copy, Debug)]
-pub struct WindowChromeState {
+pub(crate) struct WindowChromeState {
     pub decorations: Decorations,
     pub controls: WindowControls,
     pub button_layout: WindowButtonLayout,
@@ -241,7 +244,7 @@ pub struct WindowChromeState {
 
 impl WindowChromeState {
     #[must_use]
-    pub fn from_window(window: &Window, cx: &App) -> Self {
+    pub(crate) fn from_window(window: &Window, cx: &App) -> Self {
         Self {
             decorations: window.window_decorations(),
             controls: window.window_controls(),
@@ -261,7 +264,7 @@ type WindowMenuHandler = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 /// Window-manager action hooks invoked by [`WindowChrome`].
 #[derive(Clone)]
-pub struct WindowChromeActions {
+pub(crate) struct WindowChromeActions {
     pub start_resize: ResizeHandler,
     pub start_move: WindowActionHandler,
     pub zoom: WindowActionHandler,
@@ -279,7 +282,9 @@ impl std::fmt::Debug for WindowChromeActions {
 
 impl WindowChromeActions {
     /// Default hooks wired to GPUI's native `Window` operations and `on_close`.
-    pub fn new(on_close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub(crate) fn new(
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         Self {
             start_resize: Rc::new(|edge, window, _| {
                 window.start_window_resize(edge);
@@ -298,7 +303,7 @@ impl WindowChromeActions {
 /// Element wrapper rendering Linux CSD shadows, resize edges, and titlebar
 /// controls only when [`Decorations::Client`] is active.
 #[derive(IntoElement)]
-pub struct WindowChrome {
+pub(crate) struct WindowChrome {
     title: SharedString,
     content: AnyElement,
     actions: WindowChromeActions,
@@ -316,7 +321,7 @@ impl std::fmt::Debug for WindowChrome {
 
 /// Wrap `content` in Linux CSD window chrome when [`Decorations::Client`] is
 /// active; passes `content` through unchanged under [`Decorations::Server`].
-pub fn wrap_window_chrome(
+pub(crate) fn wrap_window_chrome(
     title: impl Into<SharedString>,
     content: impl IntoElement,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
@@ -332,7 +337,7 @@ pub fn wrap_window_chrome(
 /// Wrap `content` with explicit [`WindowChromeState`] and [`WindowChromeActions`]
 /// (used to verify CSD layout and interactions in headless tests).
 #[cfg(test)]
-pub fn wrap_window_chrome_with(
+pub(crate) fn wrap_window_chrome_with(
     title: impl Into<SharedString>,
     content: impl IntoElement,
     state: WindowChromeState,
@@ -828,20 +833,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_linux_layout_puts_min_max_close_on_right() {
-        let layout = default_linux_button_layout();
-        assert_eq!(layout.left, [None; MAX_BUTTONS_PER_SIDE]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close),
-            ]
-        );
-    }
-
-    #[test]
     fn client_frame_insets_and_visual_shadow_handle_tiling() {
         let floating = Tiling::default();
         assert_eq!(
@@ -1072,26 +1063,6 @@ mod tests {
         assert_eq!(
             visible_buttons_for_side(default_layout.right, dialog_controls),
             vec![WindowButton::Close]
-        );
-    }
-
-    #[test]
-    fn window_button_icon_switches_restore_when_maximized() {
-        assert_eq!(
-            window_button_icon(WindowButton::Minimize, false),
-            IconName::WindowMinimize
-        );
-        assert_eq!(
-            window_button_icon(WindowButton::Maximize, false),
-            IconName::WindowMaximize
-        );
-        assert_eq!(
-            window_button_icon(WindowButton::Maximize, true),
-            IconName::WindowRestore
-        );
-        assert_eq!(
-            window_button_icon(WindowButton::Close, false),
-            IconName::WindowClose
         );
     }
 

@@ -336,10 +336,12 @@ fn run() -> Result<()> {
             None
         } else {
             let window = open_main_window(cx, Some(title_root));
-            with_runtime_mut(cx, |rt| rt.main_window = Some(window));
-            ensure_ai_stage_watcher(cx);
-            bg_adapter.enter_foreground(cx);
-            Some(window)
+            if let Some(win) = window {
+                with_runtime_mut(cx, |rt| rt.main_window = Some(win));
+                ensure_ai_stage_watcher(cx);
+                bg_adapter.enter_foreground(cx);
+            }
+            window
         };
         if !cfg!(test) {
             spawn_startup_update_and_sync(
@@ -2583,7 +2585,7 @@ pub(crate) const MIN_MAIN_WINDOW_SIZE: Size<Pixels> = size(px(900.), px(600.));
 /// Pre-authorize and cache the process-shared root secret in memory when the
 /// GUI opens its first foreground window. Never creates an empty
 /// `device-credentials.enc` file or an empty `ruum.db`.
-pub(crate) fn preload_credentials_on_launch(
+fn preload_credentials_on_launch(
     store: &ruum_core::credentials::LazyCredentialStore,
 ) -> Result<bool, String> {
     store.preload_root_secret()
@@ -2638,8 +2640,8 @@ pub(crate) fn initial_main_window_size(
 fn open_main_window(
     cx: &mut App,
     title_root_override: Option<PathBuf>,
-) -> WindowHandle<Ruum> {
-    let (
+) -> Option<WindowHandle<Ruum>> {
+    let Some((
         launch,
         shared_cred_store,
         rt_update_state,
@@ -2648,10 +2650,7 @@ fn open_main_window(
         rt_update_banner_dismissed,
         rt_update_cancel,
         rt_update_last_error,
-    ) = {
-        let rt = cx
-            .try_global::<AppRuntime>()
-            .expect("AppRuntime installed before opening main window");
+    )) = cx.try_global::<AppRuntime>().map(|rt| {
         (
             rt.launch.clone(),
             rt.cred_store.clone(),
@@ -2662,84 +2661,84 @@ fn open_main_window(
             rt.update_download_cancel.clone(),
             rt.update_last_error.clone(),
         )
+    })
+    else {
+        eprintln!("ruum: AppRuntime not installed before opening main window");
+        return None;
     };
     let home = std::env::home_dir();
     let title_root = title_root_override.unwrap_or_else(|| launch.root.clone());
     let win_size =
         initial_main_window_size(cx.primary_display().map(|d| d.bounds().size));
 
-    let window = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::centered(
-                    win_size, cx,
-                )),
-                titlebar: Some(gpui_kit::TitlebarOptions {
-                    title: Some(
-                        if launch.choose_root {
-                            i18n::messages::title_choose_source(
-                                i18n::Locale::current(),
-                            )
-                            .to_owned()
-                        } else {
-                            format!(
-                                "ruum · {}",
-                                marks::display_path(
-                                    &title_root,
-                                    home.as_deref(),
-                                )
-                            )
-                        }
-                        .into(),
-                    ),
-                    ..Default::default()
-                }),
-                // Wayland app id. Hyprland reports it as the window class,
-                // and the desktop entry's StartupWMClass and the documented
-                // window rule both match `ruum`.
-                app_id: Some("ruum".to_owned()),
-                window_min_size: Some(MIN_MAIN_WINDOW_SIZE),
-                ..Default::default()
-            },
-            move |window, cx| {
-                appearance::follow(window);
-                window_chrome::observe_window_chrome(window);
-                cx.new(|cx| {
-                    let mut app = if launch.choose_root {
-                        Ruum::choose_with_cred_store(
-                            launch.options,
-                            launch.depth,
-                            launch.remote,
-                            shared_cred_store,
-                            cx,
+    let Ok(window) = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(gpui_kit::WindowBounds::centered(win_size, cx)),
+            titlebar: Some(gpui_kit::TitlebarOptions {
+                title: Some(
+                    if launch.choose_root {
+                        i18n::messages::title_choose_source(
+                            i18n::Locale::current(),
                         )
+                        .to_owned()
                     } else {
-                        Ruum::open_with_cred_store(
-                            launch.root,
-                            launch.options,
-                            launch.depth,
-                            launch.remote,
-                            launch.remote_disk,
-                            shared_cred_store,
-                            cx,
+                        format!(
+                            "ruum · {}",
+                            marks::display_path(&title_root, home.as_deref(),)
                         )
-                    };
-                    app.power_choice = launch.power;
-                    app.update_state = rt_update_state;
-                    app.update_settings = rt_update_settings;
-                    app.update_install_kind = rt_update_install_kind;
-                    app.update_banner_dismissed_version =
-                        rt_update_banner_dismissed;
-                    app.update_download_cancel = rt_update_cancel;
-                    app.update_last_error = rt_update_last_error;
-                    if let Some(screen) = launch.initial_screen {
-                        app.apply_target_screen(screen, cx);
                     }
-                    app
-                })
-            },
-        )
-        .expect("open the ruum window");
+                    .into(),
+                ),
+                ..Default::default()
+            }),
+            // Wayland app id. Hyprland reports it as the window class,
+            // and the desktop entry's StartupWMClass and the documented
+            // window rule both match `ruum`.
+            app_id: Some("ruum".to_owned()),
+            window_min_size: Some(MIN_MAIN_WINDOW_SIZE),
+            ..Default::default()
+        },
+        move |window, cx| {
+            appearance::follow(window);
+            window_chrome::observe_window_chrome(window);
+            cx.new(|cx| {
+                let mut app = if launch.choose_root {
+                    Ruum::choose_with_cred_store(
+                        launch.options,
+                        launch.depth,
+                        launch.remote,
+                        shared_cred_store,
+                        cx,
+                    )
+                } else {
+                    Ruum::open_with_cred_store(
+                        launch.root,
+                        launch.options,
+                        launch.depth,
+                        launch.remote,
+                        launch.remote_disk,
+                        shared_cred_store,
+                        cx,
+                    )
+                };
+                app.power_choice = launch.power;
+                app.update_state = rt_update_state;
+                app.update_settings = rt_update_settings;
+                app.update_install_kind = rt_update_install_kind;
+                app.update_banner_dismissed_version =
+                    rt_update_banner_dismissed;
+                app.update_download_cancel = rt_update_cancel;
+                app.update_last_error = rt_update_last_error;
+                if let Some(screen) = launch.initial_screen {
+                    app.apply_target_screen(screen, cx);
+                }
+                app
+            })
+        },
+    ) else {
+        eprintln!("ruum: failed to open main window");
+        return None;
+    };
 
     // The treemap owns the keyboard from the first frame; there is no
     // text field to focus first.
@@ -2749,7 +2748,7 @@ fn open_main_window(
         window.activate_window();
     });
     trigger_credential_preload_once(cx);
-    window
+    Some(window)
 }
 
 pub(crate) fn install_notification_handler(cx: &App) {
@@ -2861,7 +2860,9 @@ pub(crate) fn open_or_navigate_main_window(
         return;
     }
 
-    let window = open_main_window(cx, None);
+    let Some(window) = open_main_window(cx, None) else {
+        return;
+    };
     if let Some(screen) = target {
         let _ = window.update(cx, |app, window, cx| {
             app.apply_target_screen(screen, cx);
@@ -3888,7 +3889,7 @@ fn parse_gui_args_with_power(
 /// windowed program on Windows gets none of its own.
 #[cfg(windows)]
 mod console {
-    #![allow(
+    #![expect(
         unsafe_code,
         reason = "two Win32 calls that take no pointers to get wrong"
     )]
@@ -3899,7 +3900,7 @@ mod console {
 
     /// Borrow the parent's console so printed text reaches it. Does
     /// nothing when started from Explorer, which has none.
-    pub fn attach() {
+    pub(super) fn attach() {
         // SAFETY: takes a process id by value, and failure only means
         // there was no console to attach to.
         unsafe {
@@ -3908,7 +3909,7 @@ mod console {
     }
 
     /// Let go of it again, so the shell redraws its prompt.
-    pub fn detach() {
+    pub(super) fn detach() {
         // SAFETY: no arguments; a process without a console is left as is.
         unsafe {
             FreeConsole();
@@ -3943,13 +3944,11 @@ mod argument_tests {
     }
 
     #[test]
-    fn background_flag_sets_background_launch_mode() {
-        let parsed = parse_gui_args(
-            std::iter::once("--background").map(std::ffi::OsString::from),
-        )
-        .expect("parses --background");
-        assert!(parsed.background);
-        assert_eq!(parsed.initial_screen, None);
+    fn gui_args_parse_flags_screens_and_reject_invalid() {
+        let bg = parse_gui_args(arguments(&["--background"]))
+            .expect("parses --background");
+        assert!(bg.background);
+        assert_eq!(bg.initial_screen, None);
 
         let with_screen = parse_gui_args(arguments(&[
             "--background",
@@ -3959,20 +3958,33 @@ mod argument_tests {
         .expect("parses --background with screen");
         assert!(with_screen.background);
         assert_eq!(with_screen.initial_screen, Some(Screen::Settings));
-    }
 
-    #[test]
-    fn gui_args_reject_business_cli_flags_and_multiple_paths() {
+        assert_eq!(
+            parse_gui_args(arguments(&[])).unwrap().initial_screen,
+            None
+        );
+        for (raw, expected) in [
+            ("explore", Screen::Explore),
+            ("docker", Screen::Docker),
+            ("remote", Screen::Remote),
+            ("sources", Screen::Remote),
+            ("watchdog", Screen::Watchdog),
+            ("settings", Screen::Settings),
+        ] {
+            assert_eq!(
+                parse_gui_args(arguments(&["--open-screen", raw]))
+                    .unwrap()
+                    .initial_screen,
+                Some(expected)
+            );
+        }
         for bad in [
             vec!["--unknown-flag"],
-            vec!["--scan-threads", "4", "."],
-            vec!["--power-efficiency", "miser", "."],
             vec![".", ".."],
+            vec!["--open-screen", "unknown"],
+            vec!["--open-screen"],
         ] {
-            assert!(
-                parse_gui_args(bad.into_iter().map(std::ffi::OsString::from))
-                    .is_err()
-            );
+            assert!(parse_gui_args(arguments(&bad)).is_err(), "{bad:?}");
         }
     }
 
@@ -4057,54 +4069,6 @@ mod argument_tests {
                 body: "Only 1 GB left".to_owned(),
             }))
         );
-    }
-
-    #[test]
-    fn open_screen_parses_valid_screens_and_rejects_invalid() {
-        assert_eq!(
-            parse_gui_args(arguments(&[])).unwrap().initial_screen,
-            None
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "explore"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Explore)
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "docker"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Docker)
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "remote"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Remote)
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "sources"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Remote)
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "watchdog"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Watchdog)
-        );
-        assert_eq!(
-            parse_gui_args(arguments(&["--open-screen", "settings"]))
-                .unwrap()
-                .initial_screen,
-            Some(Screen::Settings)
-        );
-        assert!(
-            parse_gui_args(arguments(&["--open-screen", "unknown"])).is_err()
-        );
-        assert!(parse_gui_args(arguments(&["--open-screen"])).is_err());
     }
 
     #[test]

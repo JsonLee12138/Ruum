@@ -47,7 +47,9 @@ impl Builder {
             }
             LIMIT
         };
-        let entry = &mut self.entries[index];
+        let Some(entry) = self.entries.get_mut(index) else {
+            return;
+        };
         entry.bytes = entry.bytes.saturating_add(bytes);
         entry.files = entry.files.saturating_add(files);
     }

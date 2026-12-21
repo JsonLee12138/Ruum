@@ -161,7 +161,7 @@ struct Geometry {
 
 /// The tree under `root`, read from the volume's file table; `None` when
 /// the table cannot be read and the walk has to measure instead.
-pub fn scan(
+pub(crate) fn scan(
     root: &Path,
     canonical: &Path,
     options: &ScanOptions,
@@ -241,7 +241,7 @@ fn is_root_directory(infos: &[Info]) -> bool {
         .is_some_and(|root| root.in_use && root.directory)
 }
 
-pub fn cancelled() -> io::Error {
+pub(crate) fn cancelled() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "the scan was cancelled")
 }
 
@@ -265,8 +265,10 @@ fn starts(names: &[Entry], records: usize) -> Vec<u32> {
             *count += 1;
         }
     }
-    for index in 1..starts.len() {
-        starts[index] += starts[index - 1];
+    let mut sum = 0u32;
+    for slot in &mut starts {
+        sum += *slot;
+        *slot = sum;
     }
     starts
 }
@@ -322,7 +324,9 @@ fn geometry_of(boot: &[u8]) -> Option<Geometry> {
 fn table_layout(volume: &File, geometry: &Geometry) -> Option<(Runs, Vec<u8>)> {
     let mut records =
         vec![read_record_at(volume, geometry, geometry.mft_offset)?];
-    if attributes(&records[0]).any(|attribute| attribute.kind == ATTRIBUTE_LIST)
+    let first_record = records.first()?;
+    if attributes(first_record)
+        .any(|attribute| attribute.kind == ATTRIBUTE_LIST)
     {
         let list = contents(volume, geometry, &records, ATTRIBUTE_LIST)?;
         let (_, first) = stream(&records, DATA, geometry.cluster)?;
@@ -587,7 +591,9 @@ fn read_records(
         let count = usize::try_from(size).ok()? / record;
         let (stretch, tail) =
             rest.get_mut(skip..)?.split_at_mut_checked(count)?;
-        stretches[index % threads].push(stretch);
+        if let Some(bucket) = stretches.get_mut(index % threads) {
+            bucket.push(stretch);
+        }
         rest = tail;
         done += skip + count;
     }
@@ -633,7 +639,9 @@ fn read_records(
     let mut parsed = Vec::with_capacity(reads.len());
     for index in 0..reads.len() {
         // Short only when cancelled, which the caller checks next.
-        let Some(chunk) = lists[index % threads].next() else {
+        let Some(chunk) =
+            lists.get_mut(index % threads).and_then(Iterator::next)
+        else {
             break;
         };
         parsed.push(chunk);
@@ -672,7 +680,7 @@ impl ReadExact for File {
             match self.seek_read(buffer, offset)? {
                 0 => return Err(io::ErrorKind::UnexpectedEof.into()),
                 read => {
-                    buffer = &mut buffer[read..];
+                    buffer = buffer.get_mut(read..).unwrap_or(&mut []);
                     offset += read as u64;
                 }
             }
@@ -850,7 +858,7 @@ fn file_name(value: &[u8], text: &mut String) -> Option<(u32, u16)> {
     let units = value
         .get(0x42..0x42 + length * 2)?
         .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        .filter_map(|pair| Some(u16::from_le_bytes(pair.try_into().ok()?)));
     let start = text.len();
     text.extend(
         char::decode_utf16(units)
@@ -882,11 +890,13 @@ fn fixup(bytes: &mut [u8]) -> Option<()> {
     {
         return None;
     }
-    let check = [bytes[at], bytes[at + 1]];
+    let check: [u8; 2] = bytes.get(at..at + 2)?.try_into().ok()?;
     for sector in 1..count {
         let end = sector * STRIDE;
-        let replacement = [bytes[at + 2 * sector], bytes[at + 2 * sector + 1]];
-        let tail = &mut bytes[end - 2..end];
+        let rep_at = at + 2 * sector;
+        let replacement: [u8; 2] =
+            bytes.get(rep_at..rep_at + 2)?.try_into().ok()?;
+        let tail = bytes.get_mut(end - 2..end)?;
         if tail != check {
             return None;
         }
@@ -950,8 +960,8 @@ fn attributes(record: &[u8]) -> impl Iterator<Item = Attribute<'_>> {
         at += length;
         Some(Attribute {
             kind,
-            non_resident: bytes[8] != 0,
-            name_length: bytes[9],
+            non_resident: *bytes.get(8)? != 0,
+            name_length: *bytes.get(9)?,
             flags: u16_at(bytes, 0x0C)?,
             bytes,
         })
@@ -1046,9 +1056,10 @@ impl Table<'_> {
     fn entries(&self, parent: u32) -> &[Entry] {
         let index = parent as usize;
         match (self.starts.get(index), self.starts.get(index + 1)) {
-            (Some(&start), Some(&end)) => {
-                &self.names[start as usize..end as usize]
-            }
+            (Some(&start), Some(&end)) => self
+                .names
+                .get(start as usize..end as usize)
+                .unwrap_or_default(),
             _ => &[],
         }
     }

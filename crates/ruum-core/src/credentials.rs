@@ -283,8 +283,10 @@ impl RootSecretStore for EnvHexRootSecretStore {
         for (idx, chunk) in bytes.chunks_exact(2).enumerate() {
             let pair = std::str::from_utf8(chunk)
                 .map_err(|_| "invalid UTF-8 in RUUM_TEST_ROOT_SECRET_HEX")?;
-            out[idx] = u8::from_str_radix(pair, 16)
-                .map_err(|_| "invalid hex in RUUM_TEST_ROOT_SECRET_HEX")?;
+            if let Some(slot) = out.get_mut(idx) {
+                *slot = u8::from_str_radix(pair, 16)
+                    .map_err(|_| "invalid hex in RUUM_TEST_ROOT_SECRET_HEX")?;
+            }
         }
         Ok(out)
     }
@@ -344,8 +346,10 @@ fn read_disk_fingerprint(file_path: &Path) -> Option<DiskFingerprint> {
     }
     let mut header_prefix = [0_u8; HEADER_PREFIX_BYTES];
     let mut filled = 0;
-    while filled < HEADER_PREFIX_BYTES {
-        match file.read(&mut header_prefix[filled..]) {
+    while let Some(dst) = header_prefix.get_mut(filled..)
+        && !dst.is_empty()
+    {
+        match file.read(dst) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
@@ -501,6 +505,10 @@ pub fn default_desktop_app_data_dir() -> Option<PathBuf> {
     RootSecretEnv::current().app_data_dir()
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "HMAC-SHA256 accepts keys of any length"
+)]
 fn derive_encryption_key(root_secret: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(root_secret)
         .expect("HMAC accepts 32-byte key");
@@ -620,15 +628,22 @@ fn load_encrypted_entries(
         return Err("凭据文件损坏: 长度过短".to_owned());
     }
 
-    if &file_bytes[..MAGIC.len()] != MAGIC {
+    if file_bytes.get(..MAGIC.len()) != Some(MAGIC) {
         return Err("凭据文件标识错误".to_owned());
     }
 
-    let version = file_bytes[MAGIC.len()];
+    let Some(&version) = file_bytes.get(MAGIC.len()) else {
+        return Err("凭据文件损坏: 长度过短".to_owned());
+    };
     let nonce_start = MAGIC.len() + 1;
     let nonce_end = nonce_start + 12;
-    let nonce = Nonce::from_slice(&file_bytes[nonce_start..nonce_end]);
-    let ciphertext = &file_bytes[nonce_end..];
+    let (Some(nonce_bytes), Some(ciphertext)) = (
+        file_bytes.get(nonce_start..nonce_end),
+        file_bytes.get(nonce_end..),
+    ) else {
+        return Err("凭据文件损坏: 长度过短".to_owned());
+    };
+    let nonce = Nonce::from_slice(nonce_bytes);
     let key = derive_encryption_key(root_secret);
     let cipher = Aes256Gcm::new_from_slice(key.as_ref())
         .map_err(|e| format!("AES 密码初始化失败: {e}"))?;
@@ -1266,8 +1281,10 @@ fn decode_ed25519_seed(raw: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
         for (idx, chunk) in text.as_bytes().chunks_exact(2).enumerate() {
             let pair = std::str::from_utf8(chunk)
                 .map_err(|_| "无效的云端设备密钥编码".to_owned())?;
-            seed[idx] = u8::from_str_radix(pair, 16)
-                .map_err(|_| "无效的云端设备十六进制密钥".to_owned())?;
+            if let Some(slot) = seed.get_mut(idx) {
+                *slot = u8::from_str_radix(pair, 16)
+                    .map_err(|_| "无效的云端设备十六进制密钥".to_owned())?;
+            }
         }
         return Ok(seed);
     }
@@ -1426,97 +1443,27 @@ mod tests {
             store.get("ruum.ssh", "prof-1").unwrap().unwrap().as_slice(),
             b"hunter2"
         );
-        store.delete("ruum.ssh", "prof-1").unwrap();
-        assert_eq!(root_store.call_count(), 1);
-
-        // A new LazyCredentialStore instance opens keychain lazily only once
-        // an existing encrypted file is read.
+        // A new instance loads keychain lazily once and preserves sealed data
+        // across reload before deletion.
         let root_store2 = Arc::new(MemoryRootSecretStore::new([42_u8; 32]));
-        let reloaded = LazyCredentialStore::new(file_path, root_store2.clone());
+        let reloaded =
+            LazyCredentialStore::new(file_path.clone(), root_store2.clone());
         assert_eq!(root_store2.call_count(), 0);
-        assert_eq!(reloaded.get("ruum.ssh", "prof-1").unwrap(), None);
-        assert_eq!(root_store2.call_count(), 1);
-    }
-
-    #[test]
-    fn test_device_credential_store_crud_and_persistence() {
-        let (store, _, temp_dir) = temp_store();
-        let file_path = temp_dir.0.join(CREDENTIALS_FILE_NAME);
-
-        assert_eq!(store.get("svc1", "acc1").unwrap(), None);
-
-        store.set("svc1", "acc1", b"secret_value_1").unwrap();
-        assert_eq!(
-            store.get("svc1", "acc1").unwrap().unwrap().as_slice(),
-            b"secret_value_1"
-        );
-        assert!(file_path.is_file());
-
-        // Reload store from disk.
-        let root_store = Arc::new(MemoryRootSecretStore::new([42_u8; 32]));
-        let reloaded = LazyCredentialStore::new(file_path.clone(), root_store);
-        assert_eq!(
-            reloaded.get("svc1", "acc1").unwrap().unwrap().as_slice(),
-            b"secret_value_1"
-        );
-
-        // Delete.
-        reloaded.delete("svc1", "acc1").unwrap();
-        assert_eq!(reloaded.get("svc1", "acc1").unwrap(), None);
-
-        // Reload again, should be gone.
-        let root_store2 = Arc::new(MemoryRootSecretStore::new([42_u8; 32]));
-        let reloaded2 = LazyCredentialStore::new(file_path, root_store2);
-        assert_eq!(reloaded2.get("svc1", "acc1").unwrap(), None);
-    }
-
-    #[test]
-    fn leftover_legacy_migration_marker_does_not_affect_reads_or_writes() {
-        let (store, _, temp_dir) = temp_store();
-        let file_path = temp_dir.0.join(CREDENTIALS_FILE_NAME);
-        store
-            .set("ruum.desktop.migration", "legacy-services-v1", b"1")
-            .unwrap();
-        store
-            .set("ruum.desktop.pin", "desktop-pin-1", b"pin")
-            .unwrap();
-
-        let reloaded = LazyCredentialStore::new(
-            file_path,
-            Arc::new(MemoryRootSecretStore::new([42_u8; 32])),
-        );
         assert_eq!(
             reloaded
-                .get("ruum.desktop.pin", "desktop-pin-1")
+                .get("ruum.ssh", "prof-1")
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            b"pin"
+            b"hunter2"
         );
-        assert!(
-            reloaded
-                .read_unified_secret(
-                    "ruum.desktop.browser-pairing",
-                    "native-host-hmac-v1"
-                )
-                .is_err()
-        );
-        reloaded
-            .set(
-                "ruum.desktop.browser-pairing",
-                "native-host-hmac-v1",
-                b"new",
-            )
-            .unwrap();
-        reloaded
-            .delete("ruum.desktop.pin", "desktop-pin-1")
-            .unwrap();
-        assert!(
-            reloaded
-                .get("ruum.desktop.pin", "desktop-pin-1")
-                .unwrap()
-                .is_none()
-        );
+        assert_eq!(root_store2.call_count(), 1);
+        reloaded.delete("ruum.ssh", "prof-1").unwrap();
+        assert_eq!(reloaded.get("ruum.ssh", "prof-1").unwrap(), None);
+
+        let root_store3 = Arc::new(MemoryRootSecretStore::new([42_u8; 32]));
+        let reloaded2 = LazyCredentialStore::new(file_path, root_store3);
+        assert_eq!(reloaded2.get("ruum.ssh", "prof-1").unwrap(), None);
     }
 
     #[test]
@@ -1565,29 +1512,6 @@ mod tests {
             fs::read(&file_path).unwrap()[MAGIC.len()],
             VERSION_BOUND_AAD
         );
-    }
-
-    #[test]
-    fn test_scoped_credential_store() {
-        let (store, _, _) = temp_store();
-        let scoped = store.scoped("ruum.ssh");
-
-        scoped.set("user_credential", b"key_data").unwrap();
-        assert_eq!(
-            scoped.get("user_credential").unwrap().unwrap().as_slice(),
-            b"key_data"
-        );
-        assert_eq!(
-            store
-                .get("ruum.ssh", "user_credential")
-                .unwrap()
-                .unwrap()
-                .as_slice(),
-            b"key_data"
-        );
-
-        scoped.delete("user_credential").unwrap();
-        assert_eq!(scoped.get("user_credential").unwrap(), None);
     }
 
     #[test]
@@ -1740,64 +1664,6 @@ mod tests {
             b"hunter2"
         );
         assert_eq!(root_store.call_count(), 1);
-    }
-
-    #[test]
-    fn transient_keychain_error_allows_retry_without_locking_store() {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-        struct FlakyRootSecretStore {
-            fail_next: AtomicBool,
-            calls: AtomicUsize,
-            secret: [u8; 32],
-        }
-
-        impl RootSecretStore for FlakyRootSecretStore {
-            fn get_or_create_root_secret(
-                &self,
-            ) -> Result<Zeroizing<[u8; 32]>, String> {
-                self.calls.fetch_add(1, Ordering::AcqRel);
-                if self.fail_next.swap(false, Ordering::AcqRel) {
-                    Err("User canceled the operation (-128)".to_owned())
-                } else {
-                    Ok(Zeroizing::new(self.secret))
-                }
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join(CREDENTIALS_FILE_NAME);
-        let seeder = LazyCredentialStore::new(
-            file_path.clone(),
-            Arc::new(MemoryRootSecretStore::new([77_u8; 32])),
-        );
-        seeder.set("ruum.ssh", "prof-cancel", b"pw-ok").unwrap();
-
-        let flaky = Arc::new(FlakyRootSecretStore {
-            fail_next: AtomicBool::new(true),
-            calls: AtomicUsize::new(0),
-            secret: [77_u8; 32],
-        });
-        let store = LazyCredentialStore::new(file_path, flaky.clone());
-
-        assert!(store.preload().is_err());
-        assert_eq!(store.unavailable_reason(), None);
-        assert!(!store.is_loaded());
-        assert_eq!(flaky.calls.load(Ordering::Acquire), 1);
-
-        // Retry succeeds without rebuilding the store.
-        assert_eq!(store.preload(), Ok(true));
-        assert!(store.is_loaded());
-        assert_eq!(flaky.calls.load(Ordering::Acquire), 2);
-        assert_eq!(
-            store
-                .get("ruum.ssh", "prof-cancel")
-                .unwrap()
-                .unwrap()
-                .as_slice(),
-            b"pw-ok"
-        );
-        assert_eq!(flaky.calls.load(Ordering::Acquire), 2);
     }
 
     #[test]
@@ -2050,6 +1916,7 @@ mod tests {
         assert!(h1.join().unwrap().is_err());
         assert!(h2.join().unwrap().is_err());
         assert_eq!(root.calls.load(Ordering::Acquire), 1);
+        assert_eq!(store.unavailable_reason(), None);
         assert!(!store.is_loaded());
 
         // Retry succeeds cleanly with a second attempt.

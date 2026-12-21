@@ -113,10 +113,6 @@ pub struct Node {
 
 impl Node {
     /// A directory with no children yet.
-    #[allow(
-        clippy::missing_const_for_fn,
-        reason = "`impl Into<Box<str>>` cannot be called in a const fn"
-    )]
     pub fn directory(name: impl Into<Box<str>>) -> Self {
         Self {
             name: name.into(),
@@ -439,15 +435,18 @@ impl Seen {
         if *self.volume.get_or_init(|| volume) == volume && number < Self::BITS
         {
             let bit = 1 << (number % 64);
-            let word = &self.bits[(number / 64) as usize];
-            return word.fetch_or(bit, Ordering::Relaxed) & bit == 0;
+            if let Some(word) = self.bits.get((number / 64) as usize) {
+                return word.fetch_or(bit, Ordering::Relaxed) & bit == 0;
+            }
         }
         // The top bits of a multiplicative hash, with another constant
         // than the set's own hasher, so a shard's keys still spread over
         // its table.
         let shard = (number.wrapping_mul(0x9E37_79B9_7F4A_7C15)
             >> (u64::BITS - Self::SHARD_BITS)) as usize;
-        crate::scan::lock(&self.rest[shard]).insert(key)
+        self.rest
+            .get(shard)
+            .is_none_or(|bucket| crate::scan::lock(bucket).insert(key))
     }
 }
 
@@ -634,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_walks_child_indices() {
+    fn resolve_path_and_depth_follow_tree_structure() {
         let mut root = Node::directory("root");
         let mut nested = Node::directory("child");
         nested.children.push(leaf("deep", 1));
@@ -644,26 +643,12 @@ mod tests {
         assert_eq!(root.resolve(&[0, 0]).map(|n| &*n.name), Some("deep"));
         assert!(root.resolve(&[0, 1]).is_none());
         assert_eq!(root.resolve_chain(&[0, 0]).len(), 3);
-    }
-
-    #[test]
-    fn path_of_joins_names_beneath_the_root() {
-        let mut root = Node::directory("root");
-        let mut nested = Node::directory("child");
-        nested.children.push(leaf("deep", 1));
-        root.children.push(nested);
-
-        let path = path_of(Path::new("/home/tobi"), &root, &[0, 0]);
-        assert_eq!(path, PathBuf::from("/home/tobi/child/deep"));
-    }
-
-    #[test]
-    fn largest_child_is_the_first_child_because_children_are_sorted() {
-        let mut root = Node::directory("root");
-        root.children.push(leaf("big", 10));
-        root.children.push(leaf("small", 1));
-        assert_eq!(root.largest_child(), Some(0));
-        assert_eq!(Node::directory("empty").largest_child(), None);
+        assert_eq!(
+            path_of(Path::new("/home/tobi"), &root, &[0, 0]),
+            PathBuf::from("/home/tobi/child/deep")
+        );
+        assert_eq!(root.depth(), 2);
+        assert_eq!(leaf("x", 0).depth(), 0);
     }
 
     #[test]
@@ -678,16 +663,6 @@ mod tests {
         assert_eq!(&*found.name, "needle-file");
         assert!(root.find("").is_none());
         assert!(root.find("absent").is_none());
-    }
-
-    #[test]
-    fn depth_counts_edges() {
-        let mut root = Node::directory("root");
-        let mut nested = Node::directory("child");
-        nested.children.push(leaf("deep", 1));
-        root.children.push(nested);
-        assert_eq!(root.depth(), 2);
-        assert_eq!(leaf("x", 0).depth(), 0);
     }
 
     #[test]

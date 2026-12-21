@@ -487,16 +487,19 @@ fn unescape_octal(field: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
+        let Some(&byte) = bytes.get(index) else {
+            break;
+        };
         let digits = bytes.get(index + 1..index + 4);
         let value = digits
-            .filter(|_| bytes[index] == b'\\')
+            .filter(|_| byte == b'\\')
             .and_then(|digits| std::str::from_utf8(digits).ok())
             .and_then(|digits| u8::from_str_radix(digits, 8).ok());
         if let Some(value) = value {
             out.push(value);
             index += 4;
         } else {
-            out.push(bytes[index]);
+            out.push(byte);
             index += 1;
         }
     }
@@ -728,10 +731,6 @@ fn c_chars(field: &[std::ffi::c_char]) -> String {
 /// and does not enter unless links are followed; other drives are separate
 /// trees altogether.
 #[cfg(windows)]
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "the Option is the Unix answer when the mount table is missing"
-)]
 pub const fn foreign_mounts_for(_root: &Path) -> Option<Vec<PathBuf>> {
     Some(Vec::new())
 }
@@ -1157,34 +1156,28 @@ portal /run/user/1000/doc fuse.portal rw 0 0
         .map(PathBuf::from)
         .collect();
         assert_eq!(foreign, expected, "/home and /var/log are the same disk");
+        assert!(foreign_mounts(&mounts, Path::new("/home/tobi")).is_empty());
     }
 
     #[test]
     fn volume_candidates_are_real_disks_not_pseudo_filesystems() {
         let mounts = parse_mounts(OMARCHY);
-        let points: Vec<PathBuf> = volumes_in(&mounts)
+        let mut points: Vec<PathBuf> = volumes_in(&mounts)
             .iter()
             .map(|volume| volume.point.clone())
             .collect();
+        points.sort();
         // Same-device subvolumes stay selectable because a scan of the
         // parent now stops at their mount boundaries.
-        assert!(points.contains(&PathBuf::from("/")), "{points:?}");
-        assert!(points.contains(&PathBuf::from("/boot")), "{points:?}");
-        assert!(points.contains(&PathBuf::from("/home")), "{points:?}");
-        assert!(points.contains(&PathBuf::from("/var/log")), "{points:?}");
-    }
-
-    #[test]
-    fn separate_home_disk_is_its_own_volume() {
-        let separate = parse_mounts(
-            "/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /home ext4 rw 0 0\n",
+        assert_eq!(
+            points,
+            vec![
+                PathBuf::from("/"),
+                PathBuf::from("/boot"),
+                PathBuf::from("/home"),
+                PathBuf::from("/var/log"),
+            ]
         );
-        let points: Vec<PathBuf> = volumes_in(&separate)
-            .iter()
-            .map(|volume| volume.point.clone())
-            .collect();
-        assert!(points.contains(&PathBuf::from("/")), "{points:?}");
-        assert!(points.contains(&PathBuf::from("/home")), "{points:?}");
     }
 
     #[test]
@@ -1197,12 +1190,6 @@ portal /run/user/1000/doc fuse.portal rw 0 0
         );
         let root = volume_root(&separate, Path::new("/home/tobi"));
         assert_eq!(root, Some(PathBuf::from("/home")), "a separate home disk");
-    }
-
-    #[test]
-    fn a_home_scan_has_no_foreign_mounts_here() {
-        let mounts = parse_mounts(OMARCHY);
-        assert!(foreign_mounts(&mounts, Path::new("/home/tobi")).is_empty());
     }
 
     #[test]
@@ -1414,10 +1401,6 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
         assert!(space.free <= space.total, "{space:?}");
         assert!(space.available <= space.free, "{space:?}");
         assert!((0.0..=1.0).contains(&space.used_fraction()), "{space:?}");
-    }
-
-    #[test]
-    fn a_missing_path_reports_the_io_error() {
         let error = space_info(Path::new("/definitely/not/here"))
             .expect_err("no volume");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -1439,11 +1422,8 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
         assert_eq!(capped.available, 1000);
         assert_eq!(capped.used(), 0);
         assert!((capped.used_fraction() - 0.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn used_fraction_handles_an_empty_volume_report() {
-        let space = SpaceInfo::default();
-        assert!((space.used_fraction() - 0.0).abs() < f32::EPSILON);
+        assert!(
+            (SpaceInfo::default().used_fraction() - 0.0).abs() < f32::EPSILON
+        );
     }
 }

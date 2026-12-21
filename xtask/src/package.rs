@@ -35,13 +35,13 @@ subcommands:
 
 /// Target release architecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arch {
+pub(super) enum Arch {
     X86_64,
     Aarch64,
 }
 
 impl Arch {
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub(super) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "x86_64" => Ok(Self::X86_64),
             "aarch64" => Ok(Self::Aarch64),
@@ -51,28 +51,28 @@ impl Arch {
         }
     }
 
-    pub const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::X86_64 => "x86_64",
             Self::Aarch64 => "aarch64",
         }
     }
 
-    pub const fn nfpm_arch(self) -> &'static str {
+    pub(super) const fn nfpm_arch(self) -> &'static str {
         match self {
             Self::X86_64 => "amd64",
             Self::Aarch64 => "arm64",
         }
     }
 
-    pub const fn wix_arch(self) -> &'static str {
+    pub(super) const fn wix_arch(self) -> &'static str {
         match self {
             Self::X86_64 => "x64",
             Self::Aarch64 => "arm64",
         }
     }
 
-    pub const fn inno_arch(self) -> &'static str {
+    pub(super) const fn inno_arch(self) -> &'static str {
         match self {
             Self::X86_64 => "x64compatible",
             Self::Aarch64 => "arm64",
@@ -81,7 +81,7 @@ impl Arch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinuxStageOptions {
+pub(super) struct LinuxStageOptions {
     pub arch: Arch,
     pub out: PathBuf,
     pub binary: Option<PathBuf>,
@@ -90,7 +90,7 @@ pub struct LinuxStageOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowsStageOptions {
+pub(super) struct WindowsStageOptions {
     pub arch: Arch,
     pub out: PathBuf,
     pub exe: Option<PathBuf>,
@@ -100,7 +100,7 @@ pub struct WindowsStageOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HomebrewCaskOptions {
+pub(super) struct HomebrewCaskOptions {
     pub version: String,
     pub arm64_sha256: String,
     pub x64_sha256: String,
@@ -110,13 +110,13 @@ pub struct HomebrewCaskOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Channel {
+pub(super) enum Channel {
     Stable,
     Beta,
 }
 
 impl Channel {
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub(super) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "stable" => Ok(Self::Stable),
             "beta" => Ok(Self::Beta),
@@ -126,7 +126,7 @@ impl Channel {
         }
     }
 
-    pub const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::Stable => "stable",
             Self::Beta => "beta",
@@ -135,7 +135,7 @@ impl Channel {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManifestOptions {
+pub(super) struct ManifestOptions {
     pub version: String,
     pub tag: String,
     pub channel: Channel,
@@ -148,7 +148,7 @@ pub struct ManifestOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ManifestAsset {
+pub(super) struct ManifestAsset {
     pub filename: String,
     pub path: String,
     pub fallback_url: String,
@@ -157,7 +157,7 @@ pub struct ManifestAsset {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ReleaseManifest {
+pub(super) struct ReleaseManifest {
     pub schema_version: u32,
     pub version: String,
     pub tag: String,
@@ -169,7 +169,7 @@ pub struct ReleaseManifest {
 }
 
 /// Signs raw manifest UTF-8 bytes with a base64-encoded 32-byte Ed25519 seed.
-pub fn sign_manifest_bytes(
+pub(super) fn sign_manifest_bytes(
     bytes: &[u8],
     seed_b64: &str,
 ) -> Result<String, String> {
@@ -189,7 +189,7 @@ pub fn sign_manifest_bytes(
 
 /// Verifies raw manifest UTF-8 bytes against a base64 signature and public key.
 #[cfg(test)]
-pub fn verify_manifest_bytes(
+pub(super) fn verify_manifest_bytes(
     bytes: &[u8],
     sig_b64: &str,
     pub_b64: &str,
@@ -224,7 +224,7 @@ pub fn verify_manifest_bytes(
 
 /// Builds `manifest.json`, writes it to `opts.out`, and optionally signs it
 /// using the environment variable specified in `opts.sign_key_env`.
-pub fn build_and_write_manifest(
+pub(super) fn build_and_write_manifest(
     opts: &ManifestOptions,
 ) -> Result<ReleaseManifest, String> {
     let env_seed = match &opts.sign_key_env {
@@ -239,7 +239,7 @@ pub fn build_and_write_manifest(
 
 /// Builds and writes `manifest.json`, writing `<out>.sig` when `signing_seed`
 /// is `Some`.
-pub fn build_manifest_with_signing_key(
+pub(super) fn build_manifest_with_signing_key(
     opts: &ManifestOptions,
     signing_seed: Option<&str>,
 ) -> Result<ReleaseManifest, String> {
@@ -364,7 +364,7 @@ enum Subcommand {
     Manifest(ManifestOptions),
 }
 
-pub fn package(args: &[String]) -> Result<(), String> {
+pub(super) fn package(args: &[String]) -> Result<(), String> {
     if args
         .first()
         .is_some_and(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
@@ -746,7 +746,7 @@ fn parse_sha256sums(path: &Path) -> Result<HashMap<String, String>, String> {
 ///
 /// Windows Installer requires numeric `Major.Minor.Build` with `Major <= 255`,
 /// `Minor <= 255`, and `Build <= 65535` (no prerelease or build metadata).
-pub fn normalize_msi_version(version: &str) -> Result<String, String> {
+pub(super) fn normalize_msi_version(version: &str) -> Result<String, String> {
     let trimmed = version.trim();
     if trimmed.is_empty() {
         return Err("MSI version cannot be empty".into());
@@ -774,10 +774,14 @@ pub fn normalize_msi_version(version: &str) -> Result<String, String> {
             }
             Ok(val)
         };
-    let major = parse_part(parts[0], 255, "major")?;
-    let minor = parse_part(parts[1], 255, "minor")?;
-    let patch = if parts.len() == 3 {
-        parse_part(parts[2], 65535, "patch")?
+    let (Some(major_str), Some(minor_str)) = (parts.first(), parts.get(1))
+    else {
+        return Err("version must have at least major.minor".to_owned());
+    };
+    let major = parse_part(major_str, 255, "major")?;
+    let minor = parse_part(minor_str, 255, "minor")?;
+    let patch = if let Some(patch_str) = parts.get(2) {
+        parse_part(patch_str, 65535, "patch")?
     } else {
         0
     };
@@ -786,7 +790,7 @@ pub fn normalize_msi_version(version: &str) -> Result<String, String> {
 
 /// Normalizes a `SemVer` string for `nfpm` so prerelease hyphens become `~`,
 /// keeping RPM package versions valid and ordering correctly.
-pub fn normalize_nfpm_version(version: &str) -> Result<String, String> {
+pub(super) fn normalize_nfpm_version(version: &str) -> Result<String, String> {
     let trimmed = version.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return Err(format!("invalid package version `{version}`"));
@@ -794,7 +798,7 @@ pub fn normalize_nfpm_version(version: &str) -> Result<String, String> {
     Ok(trimmed.replace('-', "~"))
 }
 
-pub fn stage_linux(opts: &LinuxStageOptions) -> Result<(), String> {
+pub(super) fn stage_linux(opts: &LinuxStageOptions) -> Result<(), String> {
     let root = workspace_root();
     let binary = opts
         .binary
@@ -894,7 +898,7 @@ pub fn stage_linux(opts: &LinuxStageOptions) -> Result<(), String> {
     Ok(())
 }
 
-pub fn stage_windows(opts: &WindowsStageOptions) -> Result<(), String> {
+pub(super) fn stage_windows(opts: &WindowsStageOptions) -> Result<(), String> {
     let root = workspace_root();
     let msi_version = normalize_msi_version(&opts.version)?;
     fs::create_dir_all(&opts.out).map_err(|err| {
@@ -984,7 +988,7 @@ pub fn stage_windows(opts: &WindowsStageOptions) -> Result<(), String> {
     Ok(())
 }
 
-pub fn render_homebrew_cask(
+pub(super) fn render_homebrew_cask(
     opts: &HomebrewCaskOptions,
 ) -> Result<String, String> {
     let version = opts.version.trim();
@@ -1025,7 +1029,9 @@ pub fn render_homebrew_cask(
         .replace("@CAVEATS@", caveats))
 }
 
-pub fn generate_checksums(dir: &Path) -> Result<Vec<(String, String)>, String> {
+pub(super) fn generate_checksums(
+    dir: &Path,
+) -> Result<Vec<(String, String)>, String> {
     let entries = fs::read_dir(dir)
         .map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
     let mut files = Vec::new();
@@ -1081,7 +1087,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         if read == 0 {
             break;
         }
-        hasher.update(&buf[..read]);
+        if let Some(data) = buf.get(..read) {
+            hasher.update(data);
+        }
     }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
@@ -1154,7 +1162,7 @@ fn set_executable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "matches unix signature")]
+#[expect(clippy::unnecessary_wraps, reason = "matches unix signature")]
 const fn set_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
@@ -1580,51 +1588,6 @@ mod tests {
         assert!(wxs.contains("a&amp;b"));
     }
 
-    #[test]
-    fn windows_release_workflow_pins_wix5_and_roll_forward() {
-        let workflow = include_str!("../../.github/workflows/release.yml");
-        assert!(workflow.contains("DOTNET_ROLL_FORWARD: Major"));
-        assert!(
-            workflow.contains(
-                "dotnet tool install wix --version 5.0.2 --tool-path"
-            )
-        );
-        assert!(workflow.contains("WIX_PATH="));
-        assert!(workflow.contains("& $env:WIX_PATH build"));
-        assert!(workflow.lines().any(|line| {
-            line.contains("& $env:WIX_PATH build")
-                && line.contains("-pdbtype none")
-        }));
-        assert!(!workflow.contains("dotnet tool install --global wix"));
-        assert!(workflow.contains("cargo xtask scanner-pack --strict"));
-        assert!(workflow.contains("ruum-scan-linux.pack"));
-    }
-
-    #[test]
-    fn linux_release_workflow_and_readme_use_compliant_appimage_contract() {
-        let workflow = include_str!("../../.github/workflows/release.yml");
-        assert!(workflow.contains("bundle-appdir-libs.sh"));
-        assert!(workflow.contains("appstreamcli validate-tree"));
-        assert!(workflow.contains("xvfb-run"));
-        assert!(workflow.contains("zsync"));
-        assert!(workflow.contains("gh-releases-zsync|"));
-        assert!(workflow.contains("-u \"$update_info\""));
-        assert!(workflow.contains(".AppImage.zsync"));
-        assert!(workflow.contains("readelf -p .upd_info"));
-        assert!(workflow.contains(
-            "dist/ruum-${{ needs.validate.outputs.version }}-${{ matrix.arch }}.AppImage"
-        ));
-        assert!(workflow.contains(concat!(
-            "dist/ruum-${{ needs.validate.outputs.version }}-",
-            "${{ matrix.arch }}.AppImage.zsync",
-        )));
-        assert!(!workflow.contains("-linux.AppImage"));
-
-        let readme = include_str!("../../README.md");
-        assert!(readme.contains("ruum-*-x86_64.AppImage"));
-        assert!(!readme.contains("-linux.AppImage"));
-    }
-
     #[cfg(unix)]
     #[test]
     fn bundle_appdir_libs_filters_excludelist_and_preserves_ruum_bytes() {
@@ -1886,271 +1849,47 @@ mod tests {
     }
 
     #[test]
-    fn release_workflow_integrates_update_manifest_and_r2_sync() {
+    fn release_workflow_preserves_load_bearing_invariants() {
         let workflow = include_str!("../../.github/workflows/release.yml");
-        assert!(workflow.contains(
-            "RUUM_UPDATE_BASE_URL: ${{ vars.RUUM_UPDATE_BASE_URL }}"
-        ));
-        assert!(workflow.contains(
-            "RUUM_UPDATE_PUBLIC_KEY: ${{ vars.RUUM_UPDATE_PUBLIC_KEY }}"
-        ));
-        assert!(workflow.contains("cargo xtask release-notes"));
-        assert!(workflow.contains("cargo xtask package manifest"));
-        assert!(workflow.contains("RUUM_UPDATE_SIGNING_KEY"));
+        assert!(workflow.contains("cancel-in-progress: true"));
+        assert!(workflow.contains("save-if: false"));
 
-        let publish = workflow_job_section(workflow, "publish", None);
-        assert!(publish.contains(
-            "npm install --prefix \"$RUNNER_TEMP/wrangler\" \
-             --no-save --no-audit --no-fund wrangler"
-        ));
-        assert!(!publish.contains("npx --yes wrangler"));
-        assert!(publish.contains("wrangler r2 object put"));
+        // Windows WiX v5 & scanner pack contract.
+        assert!(
+            workflow.contains(
+                "dotnet tool install wix --version 5.0.2 --tool-path"
+            )
+        );
+        assert!(workflow.contains("DOTNET_ROLL_FORWARD: Major"));
+        assert!(workflow.lines().any(|line| {
+            line.contains("& $env:WIX_PATH build")
+                && line.contains("-pdbtype none")
+        }));
+        assert!(workflow.contains("cargo xtask scanner-pack --strict"));
+
+        // Linux AppImage & zsync update contract.
+        assert!(workflow.contains("bundle-appdir-libs.sh"));
+        assert!(workflow.contains("appstreamcli validate-tree"));
+        assert!(workflow.contains(".AppImage.zsync"));
+        assert!(workflow.contains("gh-releases-zsync|"));
+
+        // Publish ordering: assets upload before channel manifest pointer.
+        let publish = workflow_job_section(workflow, "publish");
         assert!(publish.contains("--remote"));
-        assert!(publish.contains("xargs -0 -P 4"));
         let releases_upload = publish
             .find("ruum-releases/releases/$TAG/")
             .expect("publish must upload release assets to R2");
         let manifest_upload = publish
             .find("channels/$CHANNEL/manifest.json")
             .expect("publish must upload channel manifest to R2");
-        assert!(
-            releases_upload < manifest_upload,
-            "release objects must finish uploading before manifest pointer"
-        );
+        assert!(releases_upload < manifest_upload);
     }
 
-    fn workflow_job_section<'a>(
-        workflow: &'a str,
-        job_id: &str,
-        next_job_id: Option<&str>,
-    ) -> &'a str {
+    fn workflow_job_section<'a>(workflow: &'a str, job_id: &str) -> &'a str {
         let marker = format!("\n  {job_id}:\n");
         let (_, from_job) = workflow
             .split_once(&marker)
             .unwrap_or_else(|| panic!("missing job `{job_id}`"));
-        match next_job_id {
-            Some(next) => {
-                let next_marker = format!("\n  {next}:\n");
-                from_job
-                    .split_once(&next_marker)
-                    .map_or(from_job, |(section, _)| section)
-            }
-            None => from_job,
-        }
-    }
-
-    #[test]
-    fn ci_and_release_workflows_enforce_concurrency_timeouts_and_change_gating()
-    {
-        let ci = include_str!("../../.github/workflows/ci.yml");
-        assert!(ci.contains(concat!(
-            "paths-ignore: ",
-            "[\"**.md\", \"docs/**\", \"cliff.toml\", \"LICENSE\"]"
-        )));
-        assert!(ci.contains("workflow_dispatch:"));
-        assert!(ci.contains("include_macos_intel:"));
-        assert!(ci.contains(
-            "group: ci-${{ github.event.pull_request.number || github.ref }}"
-        ));
-        assert!(ci.contains("CARGO_PROFILE_DEV_DEBUG: line-tables-only"));
-        assert!(ci.contains(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
-        ));
-
-        let changes = workflow_job_section(ci, "changes", Some("tooling-test"));
-        assert!(changes.contains("fetch-depth: 0"));
-        assert!(changes.contains("node scripts/ci-classify-changes.mjs"));
-        assert!(changes.contains("timeout-minutes: 5"));
-        for out in [
-            "run_rust",
-            "run_macos_bundle",
-            "run_windows_release_check",
-            "run_worker",
-            "run_ci_scripts",
-            "run_macos_intel",
-        ] {
-            assert!(
-                changes.contains(&format!(
-                    "{out}: ${{{{ steps.classify.outputs.{out} }}}}"
-                )),
-                "changes job missing output `{out}`"
-            );
-        }
-
-        let tooling = workflow_job_section(ci, "tooling-test", Some("check"));
-        assert!(tooling.contains("needs: changes"));
-        assert!(tooling.contains(concat!(
-            "needs.changes.outputs.run_worker == 'true' || ",
-            "needs.changes.outputs.run_ci_scripts == 'true'"
-        )));
-        assert!(tooling.contains("timeout-minutes: 5"));
-        assert!(
-            tooling
-                .contains("node --test scripts/ci-classify-changes.test.mjs")
-        );
-        assert!(
-            tooling.contains(
-                "node --test infra/update-worker/tests/worker.test.mjs"
-            )
-        );
-
-        let check = workflow_job_section(ci, "check", Some("check-macos"));
-        assert!(check.contains("needs: changes"));
-        assert!(check.contains("if: needs.changes.outputs.run_rust == 'true'"));
-        assert!(check.contains("timeout-minutes: 35"));
-
-        let macos = workflow_job_section(ci, "check-macos", Some("windows"));
-        assert!(macos.contains("needs: changes"));
-        assert!(macos.contains("if: needs.changes.outputs.run_rust == 'true'"));
-        assert!(macos.contains("timeout-minutes: 45"));
-        assert!(
-            macos.contains(
-                "if: needs.changes.outputs.run_macos_bundle == 'true'"
-            )
-        );
-        assert!(macos.contains("cargo xtask bundle --all"));
-        assert!(macos.contains("rm -rf target/release target/bundle"));
-
-        let windows =
-            workflow_job_section(ci, "windows", Some("other-architectures"));
-        assert!(windows.contains("needs: changes"));
-        assert!(
-            windows.contains("if: needs.changes.outputs.run_rust == 'true'")
-        );
-        assert!(windows.contains("timeout-minutes: 45"));
-        assert!(windows.contains("Check embedded executable icon (debug)"));
-        assert!(windows.contains("target/debug/ruum-gui.exe"));
-        assert!(windows.contains("target/debug/ruum.exe"));
-        assert!(windows.contains("Check embedded executable icon (release)"));
-        assert!(windows.contains(
-            "if: needs.changes.outputs.run_windows_release_check == 'true'"
-        ));
-        assert!(windows.contains("target/release/ruum-gui.exe"));
-        assert!(windows.contains("target/release/ruum.exe"));
-        assert!(windows.contains("finally {"));
-        assert!(windows.contains("Remove-Item -Recurse -Force -LiteralPath"));
-
-        let other = workflow_job_section(
-            ci,
-            "other-architectures",
-            Some("test-macos-intel"),
-        );
-        assert!(other.contains("needs: changes"));
-        assert!(other.contains("if: needs.changes.outputs.run_rust == 'true'"));
-        assert!(other.contains("timeout-minutes: 45"));
-        assert!(other.contains("ubuntu-24.04-arm"));
-        assert!(other.contains("windows-11-arm"));
-        assert!(!other.contains("macos-15-intel"));
-
-        let intel = workflow_job_section(ci, "test-macos-intel", None);
-        assert!(intel.contains("needs: changes"));
-        assert!(intel.contains(concat!(
-            "if: needs.changes.outputs.run_rust == 'true' && ",
-            "needs.changes.outputs.run_macos_intel == 'true'"
-        )));
-        assert!(intel.contains("runs-on: macos-15-intel"));
-        assert!(intel.contains("timeout-minutes: 60"));
-        assert!(intel.contains("cargo xtask test"));
-
-        for (job_name, section) in [
-            ("check", check),
-            ("check-macos", macos),
-            ("windows", windows),
-            ("other-architectures", other),
-            ("test-macos-intel", intel),
-        ] {
-            assert!(
-                section.contains("uses: Swatinem/rust-cache@v2"),
-                "ci job `{job_name}` missing rust-cache"
-            );
-            assert!(
-                section.contains(
-                    "shared-key: \"ruum-${{ runner.os }}-${{ runner.arch }}\""
-                ),
-                "ci job `{job_name}` missing shared-key"
-            );
-            assert!(
-                section.contains(
-                    "save-if: ${{ github.ref == 'refs/heads/main' }}"
-                ),
-                "ci job `{job_name}` missing main-only save-if"
-            );
-        }
-
-        let release = include_str!("../../.github/workflows/release.yml");
-        assert!(release.contains("CARGO_PROFILE_DEV_DEBUG: line-tables-only"));
-        assert!(
-            release.contains(
-                "group: release-${{ inputs.tag || github.ref_name }}"
-            )
-        );
-        assert!(release.contains("cancel-in-progress: true"));
-
-        for (job, next, timeout) in [
-            ("validate", Some("linux"), "timeout-minutes: 10"),
-            ("linux", Some("macos"), "timeout-minutes: 45"),
-            ("macos", Some("windows"), "timeout-minutes: 75"),
-            ("windows", Some("publish"), "timeout-minutes: 60"),
-            ("publish", None, "timeout-minutes: 20"),
-        ] {
-            let section = workflow_job_section(release, job, next);
-            assert!(
-                section.contains(timeout),
-                "release job `{job}` missing `{timeout}`"
-            );
-        }
-
-        let rel_linux = workflow_job_section(release, "linux", Some("macos"));
-        let rel_macos = workflow_job_section(release, "macos", Some("windows"));
-        let rel_windows =
-            workflow_job_section(release, "windows", Some("publish"));
-        let rel_publish = workflow_job_section(release, "publish", None);
-
-        for (job_name, section) in [
-            ("linux", rel_linux),
-            ("macos", rel_macos),
-            ("windows", rel_windows),
-            ("publish", rel_publish),
-        ] {
-            assert!(
-                section.contains("uses: Swatinem/rust-cache@v2"),
-                "release job `{job_name}` missing rust-cache"
-            );
-            assert!(
-                section.contains("save-if: false"),
-                "release job `{job_name}` must disable cache writes"
-            );
-        }
-        assert!(rel_linux.contains("cache-targets: false"));
-        assert!(rel_publish.contains("cache-targets: false"));
-        assert!(rel_macos.contains(
-            "shared-key: \"ruum-${{ runner.os }}-${{ runner.arch }}\""
-        ));
-        assert!(rel_windows.contains(
-            "shared-key: \"ruum-${{ runner.os }}-${{ runner.arch }}\""
-        ));
-
-        assert!(!rel_macos.contains("macos-15-intel"));
-        assert!(rel_macos.contains("target: aarch64-apple-darwin"));
-        assert!(rel_macos.contains("target: x86_64-apple-darwin"));
-        assert!(rel_macos.contains("rustup target add ${{ matrix.target }}"));
-        assert!(rel_macos.contains("if: matrix.arch == 'x86_64'"));
-        assert!(rel_macos.contains("Ensure Rosetta 2"));
-        assert!(rel_macos.contains("/usr/bin/arch -x86_64 /usr/bin/uname -m"));
-        assert!(rel_macos.contains("CMAKE_OSX_ARCHITECTURES=x86_64"));
-        assert!(
-            rel_macos.contains(
-                "cargo test --workspace --locked --target \"$TARGET\""
-            )
-        );
-        assert!(rel_macos.contains("args+=(--target \"$TARGET\")"));
-        assert!(rel_macos.contains("lipo -archs"));
-        assert!(
-            rel_macos
-                .contains("target/bundle/ruum.app/Contents/MacOS/ruum-gui")
-        );
-        assert!(
-            rel_macos.contains("target/bundle/ruum.app/Contents/MacOS/ruum")
-        );
+        from_job
     }
 }

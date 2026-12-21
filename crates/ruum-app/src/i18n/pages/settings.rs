@@ -2,7 +2,7 @@
 
 use crate::i18n::{Locale, pick};
 
-pub const fn settings_title(locale: Locale) -> &'static str {
+pub(crate) const fn settings_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Settings",
@@ -12,7 +12,7 @@ pub const fn settings_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_subtitle(locale: Locale) -> &'static str {
+pub(crate) const fn settings_subtitle(locale: Locale) -> &'static str {
     pick(
         locale,
         "Configure general preferences, Watchdog thresholds, and AI assistant.",
@@ -22,7 +22,7 @@ pub const fn settings_subtitle(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn watchdog_monitoring_title(locale: Locale) -> &'static str {
+pub(crate) const fn watchdog_monitoring_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Watchdog Monitoring",
@@ -32,7 +32,7 @@ pub const fn watchdog_monitoring_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_auto_analyze(locale: Locale) -> &'static str {
+pub(crate) const fn ai_auto_analyze(locale: Locale) -> &'static str {
     pick(
         locale,
         "Automatically Run AI Analysis on Low Disk Space",
@@ -42,7 +42,7 @@ pub const fn ai_auto_analyze(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cli_tool_title(locale: Locale) -> &'static str {
+pub(crate) const fn cli_tool_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Command-Line Tool",
@@ -52,7 +52,7 @@ pub const fn cli_tool_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cli_tool_desc(locale: Locale) -> &'static str {
+pub(crate) const fn cli_tool_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Register the ruum command in your PATH for terminal usage, MCP, and \
@@ -63,7 +63,7 @@ pub const fn cli_tool_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cli_status_installed(path: &str, locale: Locale) -> String {
+pub(crate) fn cli_status_installed(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Installed at {path}"),
         Locale::Zh => format!("\u{5df2}\u{5b89}\u{88c5}\u{4e8e} {path}"),
@@ -76,7 +76,7 @@ pub fn cli_status_installed(path: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn cli_status_not_installed(locale: Locale) -> &'static str {
+pub(crate) const fn cli_status_not_installed(locale: Locale) -> &'static str {
     pick(
         locale,
         "Not installed",
@@ -86,7 +86,7 @@ pub const fn cli_status_not_installed(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cli_not_in_path_hint(dir: &str, locale: Locale) -> String {
+pub(crate) fn cli_not_in_path_hint(dir: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Directory {dir} is not currently in your PATH."),
         Locale::Zh => format!(
@@ -101,7 +101,7 @@ pub fn cli_not_in_path_hint(dir: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn cli_install_btn(locale: Locale) -> &'static str {
+pub(crate) const fn cli_install_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Install CLI Command",
@@ -111,7 +111,7 @@ pub const fn cli_install_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cli_uninstall_btn(locale: Locale) -> &'static str {
+pub(crate) const fn cli_uninstall_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Uninstall CLI Command",
@@ -121,7 +121,7 @@ pub const fn cli_uninstall_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn min_free_threshold(locale: Locale) -> &'static str {
+pub(crate) const fn min_free_threshold(locale: Locale) -> &'static str {
     pick(
         locale,
         "Minimum Free Space Threshold (GB):",
@@ -131,7 +131,7 @@ pub const fn min_free_threshold(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn poll_interval_minutes(locale: Locale) -> &'static str {
+pub(crate) const fn poll_interval_minutes(locale: Locale) -> &'static str {
     pick(
         locale,
         "Check Interval (minutes):",
@@ -141,7 +141,7 @@ pub const fn poll_interval_minutes(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cooldown_minutes(locale: Locale) -> &'static str {
+pub(crate) const fn cooldown_minutes(locale: Locale) -> &'static str {
     pick(
         locale,
         "Re-Alert Cooldown (min 5 minutes):",
@@ -151,7 +151,7 @@ pub const fn cooldown_minutes(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_assistant_cli_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_assistant_cli_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "AI Assistant CLI",
@@ -161,7 +161,7 @@ pub const fn ai_assistant_cli_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_assistant_cli_desc(locale: Locale) -> &'static str {
+pub(crate) const fn ai_assistant_cli_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select which AI analysis backend to invoke when free space drops \
@@ -172,7 +172,7 @@ pub const fn ai_assistant_cli_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn custom_executable(locale: Locale) -> &'static str {
+pub(crate) const fn custom_executable(locale: Locale) -> &'static str {
     pick(
         locale,
         "Custom Executable Command / Path:",
@@ -182,7 +182,7 @@ pub const fn custom_executable(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn custom_extra_args(locale: Locale) -> &'static str {
+pub(crate) const fn custom_extra_args(locale: Locale) -> &'static str {
     pick(
         locale,
         "Custom Extra Arguments:",
@@ -192,7 +192,7 @@ pub const fn custom_extra_args(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn model_override(locale: Locale) -> &'static str {
+pub(crate) const fn model_override(locale: Locale) -> &'static str {
     pick(
         locale,
         "Model Override (optional):",
@@ -202,7 +202,7 @@ pub const fn model_override(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn test_cli_connection(locale: Locale) -> &'static str {
+pub(crate) const fn test_cli_connection(locale: Locale) -> &'static str {
     pick(
         locale,
         "Test CLI Connection",
@@ -212,7 +212,7 @@ pub const fn test_cli_connection(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn test_api_connection(locale: Locale) -> &'static str {
+pub(crate) const fn test_api_connection(locale: Locale) -> &'static str {
     pick(
         locale,
         "Test API Connection",
@@ -222,7 +222,7 @@ pub const fn test_api_connection(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn api_protocol_label(locale: Locale) -> &'static str {
+pub(crate) const fn api_protocol_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "API Protocol:",
@@ -232,7 +232,7 @@ pub const fn api_protocol_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn api_base_url_label(locale: Locale) -> &'static str {
+pub(crate) const fn api_base_url_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Base URL:",
@@ -242,7 +242,7 @@ pub const fn api_base_url_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn api_key_label(locale: Locale) -> &'static str {
+pub(crate) const fn api_key_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "API Key:",
@@ -252,7 +252,7 @@ pub const fn api_key_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn clear_api_key(locale: Locale) -> &'static str {
+pub(crate) const fn clear_api_key(locale: Locale) -> &'static str {
     pick(
         locale,
         "Clear Key",
@@ -262,7 +262,7 @@ pub const fn clear_api_key(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn api_key_keep_hint(locale: Locale) -> &'static str {
+pub(crate) const fn api_key_keep_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Leave empty to keep saved API key (or RUUM_AI_API_KEY).",
@@ -272,7 +272,7 @@ pub const fn api_key_keep_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn api_key_empty_hint(locale: Locale) -> &'static str {
+pub(crate) const fn api_key_empty_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Stored encrypted in credential store; leave empty to keep existing.",
@@ -282,7 +282,7 @@ pub const fn api_key_empty_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn fetch_models(locale: Locale) -> &'static str {
+pub(crate) const fn fetch_models(locale: Locale) -> &'static str {
     pick(
         locale,
         "Fetch Models",
@@ -292,7 +292,7 @@ pub const fn fetch_models(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn benchmarking_speed_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn benchmarking_speed_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Benchmarking model speed\u{2026}",
@@ -302,7 +302,7 @@ pub const fn benchmarking_speed_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn retest_speed_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn retest_speed_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Click to re-test model speed",
@@ -312,7 +312,7 @@ pub const fn retest_speed_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn test_speed_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn test_speed_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Test model speed",
@@ -322,7 +322,7 @@ pub const fn test_speed_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub fn speed_retry(ms: u128, locale: Locale) -> String {
+pub(crate) fn speed_retry(ms: u128, locale: Locale) -> String {
     match locale {
         Locale::En => format!("retry ({ms} ms)"),
         Locale::Zh => format!("\u{91cd}\u{8bd5} ({ms} ms)"),
@@ -331,7 +331,7 @@ pub fn speed_retry(ms: u128, locale: Locale) -> String {
     }
 }
 
-pub const fn selected(locale: Locale) -> &'static str {
+pub(crate) const fn selected(locale: Locale) -> &'static str {
     pick(
         locale,
         "Selected",
@@ -341,7 +341,7 @@ pub const fn selected(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn select(locale: Locale) -> &'static str {
+pub(crate) const fn select(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select",
@@ -351,7 +351,7 @@ pub const fn select(locale: Locale) -> &'static str {
     )
 }
 
-pub fn available_models(count: usize, locale: Locale) -> String {
+pub(crate) fn available_models(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Available Models ({count}):"),
         Locale::Zh => {
@@ -366,7 +366,7 @@ pub fn available_models(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn test_all_models_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn test_all_models_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Test speed of all models",
@@ -376,7 +376,7 @@ pub const fn test_all_models_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn save_settings(locale: Locale) -> &'static str {
+pub(crate) const fn save_settings(locale: Locale) -> &'static str {
     pick(
         locale,
         "Save Settings",
@@ -386,7 +386,7 @@ pub const fn save_settings(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn no_candidate_items(locale: Locale) -> &'static str {
+pub(crate) const fn no_candidate_items(locale: Locale) -> &'static str {
     pick(
         locale,
         "No candidate items proposed for cleanup.",
@@ -396,7 +396,7 @@ pub const fn no_candidate_items(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mode_trash_short(locale: Locale) -> &'static str {
+pub(crate) const fn mode_trash_short(locale: Locale) -> &'static str {
     pick(
         locale,
         "Trash",
@@ -406,7 +406,7 @@ pub const fn mode_trash_short(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn mode_permanent_short(locale: Locale) -> &'static str {
+pub(crate) const fn mode_permanent_short(locale: Locale) -> &'static str {
     pick(
         locale,
         "Permanent",
@@ -416,7 +416,7 @@ pub const fn mode_permanent_short(locale: Locale) -> &'static str {
     )
 }
 
-pub fn confirm_summary(
+pub(crate) fn confirm_summary(
     selected: usize,
     total: usize,
     bytes: &str,
@@ -442,7 +442,7 @@ pub fn confirm_summary(
     }
 }
 
-pub const fn confirm_default_desc(locale: Locale) -> &'static str {
+pub(crate) const fn confirm_default_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Review and uncheck any items you wish to keep.",
@@ -452,7 +452,7 @@ pub const fn confirm_default_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn select_all(locale: Locale) -> &'static str {
+pub(crate) const fn select_all(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select All",
@@ -462,7 +462,7 @@ pub const fn select_all(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn select_none(locale: Locale) -> &'static str {
+pub(crate) const fn select_none(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select None",
@@ -472,7 +472,7 @@ pub const fn select_none(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cancel(locale: Locale) -> &'static str {
+pub(crate) const fn cancel(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cancel",
@@ -482,7 +482,7 @@ pub const fn cancel(locale: Locale) -> &'static str {
     )
 }
 
-pub fn confirm_and_clean(selected: usize, locale: Locale) -> String {
+pub(crate) fn confirm_and_clean(selected: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Confirm & Clean ({selected})"),
         Locale::Zh => format!("\u{786e}\u{8ba4}\u{6e05}\u{7406} ({selected})"),
@@ -497,7 +497,7 @@ pub fn confirm_and_clean(selected: usize, locale: Locale) -> String {
 
 // ── general settings (app_settings) ─────────────────────────────────────
 
-pub const fn general_settings_title(locale: Locale) -> &'static str {
+pub(crate) const fn general_settings_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "General",
@@ -507,7 +507,7 @@ pub const fn general_settings_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_settings_desc(locale: Locale) -> &'static str {
+pub(crate) const fn general_settings_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Default scan worker preset, depth, appearance, and SSH lease.",
@@ -517,7 +517,7 @@ pub const fn general_settings_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_power_preset(locale: Locale) -> &'static str {
+pub(crate) const fn general_power_preset(locale: Locale) -> &'static str {
     pick(
         locale,
         "Default Worker Preset:",
@@ -527,7 +527,7 @@ pub const fn general_power_preset(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_default_depth(locale: Locale) -> &'static str {
+pub(crate) const fn general_default_depth(locale: Locale) -> &'static str {
     pick(
         locale,
         "Default Treemap Depth (1-6):",
@@ -537,7 +537,7 @@ pub const fn general_default_depth(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_apparent_size(locale: Locale) -> &'static str {
+pub(crate) const fn general_apparent_size(locale: Locale) -> &'static str {
     pick(
         locale,
         "Measure Apparent File Size by Default",
@@ -547,7 +547,7 @@ pub const fn general_apparent_size(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_include_hidden(locale: Locale) -> &'static str {
+pub(crate) const fn general_include_hidden(locale: Locale) -> &'static str {
     pick(
         locale,
         "Include Hidden Entries by Default",
@@ -557,7 +557,7 @@ pub const fn general_include_hidden(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_theme_mode(locale: Locale) -> &'static str {
+pub(crate) const fn general_theme_mode(locale: Locale) -> &'static str {
     pick(
         locale,
         "Theme Appearance",
@@ -567,7 +567,7 @@ pub const fn general_theme_mode(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn theme_mode_system(locale: Locale) -> &'static str {
+pub(crate) const fn theme_mode_system(locale: Locale) -> &'static str {
     pick(
         locale,
         "System",
@@ -577,7 +577,7 @@ pub const fn theme_mode_system(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn theme_mode_light(locale: Locale) -> &'static str {
+pub(crate) const fn theme_mode_light(locale: Locale) -> &'static str {
     pick(
         locale,
         "Light",
@@ -587,7 +587,7 @@ pub const fn theme_mode_light(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn theme_mode_dark(locale: Locale) -> &'static str {
+pub(crate) const fn theme_mode_dark(locale: Locale) -> &'static str {
     pick(
         locale,
         "Dark",
@@ -597,7 +597,7 @@ pub const fn theme_mode_dark(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_ssh_lease_minutes(locale: Locale) -> &'static str {
+pub(crate) const fn general_ssh_lease_minutes(locale: Locale) -> &'static str {
     pick(
         locale,
         "SSH Session & MCP Approval Lease (minutes):",
@@ -607,7 +607,9 @@ pub const fn general_ssh_lease_minutes(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_close_to_background(locale: Locale) -> &'static str {
+pub(crate) const fn general_close_to_background(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Keep Running in System Tray When Closing Window",
@@ -617,7 +619,7 @@ pub const fn general_close_to_background(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_launch_at_login(locale: Locale) -> &'static str {
+pub(crate) const fn general_launch_at_login(locale: Locale) -> &'static str {
     pick(
         locale,
         "Launch Silently in Background at Login",
@@ -627,7 +629,9 @@ pub const fn general_launch_at_login(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn general_tray_show_disk_space(locale: Locale) -> &'static str {
+pub(crate) const fn general_tray_show_disk_space(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Show Free Disk Space Progress in Menu Bar / Tray",
@@ -639,7 +643,7 @@ pub const fn general_tray_show_disk_space(locale: Locale) -> &'static str {
 
 // ── settings left-category sidebar ──────────────────────────────────────
 
-pub const fn settings_tab_general(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_general(locale: Locale) -> &'static str {
     pick(
         locale,
         "General",
@@ -649,7 +653,7 @@ pub const fn settings_tab_general(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_tab_watchdog(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_watchdog(locale: Locale) -> &'static str {
     pick(
         locale,
         "Watchdog",
@@ -659,7 +663,7 @@ pub const fn settings_tab_watchdog(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_tab_webhook(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_webhook(locale: Locale) -> &'static str {
     pick(
         locale,
         "Webhooks",
@@ -669,11 +673,11 @@ pub const fn settings_tab_webhook(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_tab_ai(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_ai(locale: Locale) -> &'static str {
     pick(locale, "AI", "AI \u{52a9}\u{624b}", "AI", "AI")
 }
 
-pub const fn settings_tab_cli(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_cli(locale: Locale) -> &'static str {
     pick(
         locale,
         "CLI",
@@ -683,7 +687,7 @@ pub const fn settings_tab_cli(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn settings_tab_updates(locale: Locale) -> &'static str {
+pub(crate) const fn settings_tab_updates(locale: Locale) -> &'static str {
     pick(
         locale,
         "Updates",
@@ -695,7 +699,7 @@ pub const fn settings_tab_updates(locale: Locale) -> &'static str {
 
 // ── software updates settings & modal ───────────────────────────────────
 
-pub const fn updates_title(locale: Locale) -> &'static str {
+pub(crate) const fn updates_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Software Updates",
@@ -705,7 +709,7 @@ pub const fn updates_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_desc(locale: Locale) -> &'static str {
+pub(crate) const fn updates_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Check for new versions, choose an update channel, and manage update \
@@ -725,7 +729,9 @@ pub const fn updates_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_current_version_label(locale: Locale) -> &'static str {
+pub(crate) const fn updates_current_version_label(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Current Version:",
@@ -735,7 +741,7 @@ pub const fn updates_current_version_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_install_kind_label(locale: Locale) -> &'static str {
+pub(crate) const fn updates_install_kind_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Installation:",
@@ -745,7 +751,7 @@ pub const fn updates_install_kind_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_last_checked_label(locale: Locale) -> &'static str {
+pub(crate) const fn updates_last_checked_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Last Checked:",
@@ -755,7 +761,7 @@ pub const fn updates_last_checked_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_last_checked_never(locale: Locale) -> &'static str {
+pub(crate) const fn updates_last_checked_never(locale: Locale) -> &'static str {
     pick(
         locale,
         "Never",
@@ -765,7 +771,7 @@ pub const fn updates_last_checked_never(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn install_kind_label(
+pub(crate) const fn install_kind_label(
     kind: ruum_core::updater::InstallKind,
     locale: Locale,
 ) -> &'static str {
@@ -838,7 +844,7 @@ pub const fn install_kind_label(
     }
 }
 
-pub const fn updates_check_now(locale: Locale) -> &'static str {
+pub(crate) const fn updates_check_now(locale: Locale) -> &'static str {
     pick(
         locale,
         "Check Now",
@@ -848,7 +854,7 @@ pub const fn updates_check_now(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_checking(locale: Locale) -> &'static str {
+pub(crate) const fn updates_checking(locale: Locale) -> &'static str {
     pick(
         locale,
         "Checking for updates\u{2026}",
@@ -858,7 +864,7 @@ pub const fn updates_checking(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_up_to_date(locale: Locale) -> &'static str {
+pub(crate) const fn updates_up_to_date(locale: Locale) -> &'static str {
     pick(
         locale,
         "You are on the latest version.",
@@ -868,7 +874,7 @@ pub const fn updates_up_to_date(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_auto_check(locale: Locale) -> &'static str {
+pub(crate) const fn updates_auto_check(locale: Locale) -> &'static str {
     pick(
         locale,
         "Automatically check for updates",
@@ -878,7 +884,7 @@ pub const fn updates_auto_check(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_include_beta(locale: Locale) -> &'static str {
+pub(crate) const fn updates_include_beta(locale: Locale) -> &'static str {
     pick(
         locale,
         "Include beta updates",
@@ -888,7 +894,7 @@ pub const fn updates_include_beta(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_include_beta_hint(locale: Locale) -> &'static str {
+pub(crate) const fn updates_include_beta_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Also receive pre-release beta builds alongside newer stable releases.",
@@ -898,7 +904,7 @@ pub const fn updates_include_beta_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn updates_send_client_id(locale: Locale) -> &'static str {
+pub(crate) const fn updates_send_client_id(locale: Locale) -> &'static str {
     pick(
         locale,
         "Share anonymous usage statistics",
@@ -909,7 +915,7 @@ pub const fn updates_send_client_id(locale: Locale) -> &'static str {
     )
 }
 
-pub fn update_banner_available(version: &str, locale: Locale) -> String {
+pub(crate) fn update_banner_available(version: &str, locale: Locale) -> String {
     let ver = version.trim().trim_start_matches('v');
     match locale {
         Locale::En => format!("v{ver} available"),
@@ -927,7 +933,7 @@ pub fn update_banner_available(version: &str, locale: Locale) -> String {
     }
 }
 
-pub fn update_banner_ready(version: &str, locale: Locale) -> String {
+pub(crate) fn update_banner_ready(version: &str, locale: Locale) -> String {
     let ver = version.trim().trim_start_matches('v');
     match locale {
         Locale::En => format!("v{ver} ready to install"),
@@ -943,7 +949,7 @@ pub fn update_banner_ready(version: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn update_banner_view(locale: Locale) -> &'static str {
+pub(crate) const fn update_banner_view(locale: Locale) -> &'static str {
     pick(
         locale,
         "View",
@@ -953,7 +959,7 @@ pub const fn update_banner_view(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_modal_title(locale: Locale) -> &'static str {
+pub(crate) const fn update_modal_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Software Update",
@@ -963,7 +969,7 @@ pub const fn update_modal_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn update_published_at(date: &str, locale: Locale) -> String {
+pub(crate) fn update_published_at(date: &str, locale: Locale) -> String {
     let short = date.split('T').next().unwrap_or(date);
     match locale {
         Locale::En => format!("Published {short}"),
@@ -973,7 +979,7 @@ pub fn update_published_at(date: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn update_changelog_empty(locale: Locale) -> &'static str {
+pub(crate) const fn update_changelog_empty(locale: Locale) -> &'static str {
     pick(
         locale,
         "No release notes provided.",
@@ -983,7 +989,7 @@ pub const fn update_changelog_empty(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_download_and_update(locale: Locale) -> &'static str {
+pub(crate) const fn update_download_and_update(locale: Locale) -> &'static str {
     pick(
         locale,
         "Download & Update",
@@ -993,7 +999,7 @@ pub const fn update_download_and_update(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_later(locale: Locale) -> &'static str {
+pub(crate) const fn update_later(locale: Locale) -> &'static str {
     pick(
         locale,
         "Later",
@@ -1003,7 +1009,7 @@ pub const fn update_later(locale: Locale) -> &'static str {
     )
 }
 
-pub fn update_skip_version(version: &str, locale: Locale) -> String {
+pub(crate) fn update_skip_version(version: &str, locale: Locale) -> String {
     let ver = version.trim().trim_start_matches('v');
     match locale {
         Locale::En => format!("Skip v{ver}"),
@@ -1015,7 +1021,7 @@ pub fn update_skip_version(version: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn update_copy_command(locale: Locale) -> &'static str {
+pub(crate) const fn update_copy_command(locale: Locale) -> &'static str {
     pick(
         locale,
         "Copy Command",
@@ -1025,7 +1031,7 @@ pub const fn update_copy_command(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_run_command(locale: Locale) -> &'static str {
+pub(crate) const fn update_run_command(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run in Terminal",
@@ -1035,7 +1041,7 @@ pub const fn update_run_command(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_open_release(locale: Locale) -> &'static str {
+pub(crate) const fn update_open_release(locale: Locale) -> &'static str {
     pick(
         locale,
         "Open Release",
@@ -1045,7 +1051,7 @@ pub const fn update_open_release(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_open_github_release(locale: Locale) -> &'static str {
+pub(crate) const fn update_open_github_release(locale: Locale) -> &'static str {
     pick(
         locale,
         "Open GitHub Release",
@@ -1055,7 +1061,7 @@ pub const fn update_open_github_release(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_hide(locale: Locale) -> &'static str {
+pub(crate) const fn update_hide(locale: Locale) -> &'static str {
     pick(
         locale,
         "Hide",
@@ -1065,11 +1071,11 @@ pub const fn update_hide(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_cancel(locale: Locale) -> &'static str {
+pub(crate) const fn update_cancel(locale: Locale) -> &'static str {
     cancel(locale)
 }
 
-pub const fn update_restart_and_install(locale: Locale) -> &'static str {
+pub(crate) const fn update_restart_and_install(locale: Locale) -> &'static str {
     pick(
         locale,
         "Restart & Install",
@@ -1079,7 +1085,7 @@ pub const fn update_restart_and_install(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_retry(locale: Locale) -> &'static str {
+pub(crate) const fn update_retry(locale: Locale) -> &'static str {
     pick(
         locale,
         "Retry",
@@ -1089,7 +1095,7 @@ pub const fn update_retry(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_installing_status(locale: Locale) -> &'static str {
+pub(crate) const fn update_installing_status(locale: Locale) -> &'static str {
     pick(
         locale,
         "Installing update and preparing restart\u{2026}",
@@ -1099,7 +1105,7 @@ pub const fn update_installing_status(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_verified_badge(locale: Locale) -> &'static str {
+pub(crate) const fn update_verified_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "Update ready to install. Restart to apply.",
@@ -1117,7 +1123,9 @@ pub const fn update_verified_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_restart_warning_scan(locale: Locale) -> &'static str {
+pub(crate) const fn update_restart_warning_scan(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "A scan is currently in progress. Restarting will interrupt it.",
@@ -1127,7 +1135,10 @@ pub const fn update_restart_warning_scan(locale: Locale) -> &'static str {
     )
 }
 
-pub fn update_restart_warning_marks(count: usize, locale: Locale) -> String {
+pub(crate) fn update_restart_warning_marks(
+    count: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!(
             "{count} marked item(s) have not been committed yet. Restarting \
@@ -1145,7 +1156,7 @@ pub fn update_restart_warning_marks(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn update_manual_command_hint(locale: Locale) -> &'static str {
+pub(crate) const fn update_manual_command_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run this command to upgrade with your current package manager:",
@@ -1160,7 +1171,7 @@ fn contains_any(haystack: &str, needles: &[&str]) -> bool {
 }
 
 /// Map low-level update error strings to localized, actionable user copy.
-pub fn friendly_update_error(raw: &str, locale: Locale) -> &'static str {
+pub(crate) fn friendly_update_error(raw: &str, locale: Locale) -> &'static str {
     let lower = raw.to_ascii_lowercase();
 
     if contains_any(&lower, &["timed out", "timeout", "deadline"]) {
@@ -1470,13 +1481,13 @@ pub fn friendly_update_error(raw: &str, locale: Locale) -> &'static str {
     )
 }
 
-pub const fn update_view_btn(locale: Locale) -> &'static str {
+pub(crate) const fn update_view_btn(locale: Locale) -> &'static str {
     update_banner_view(locale)
 }
 
 // ── webhook settings (multi-endpoint CRUD & tutorial) ───────────────────
 
-pub const fn webhook_title(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Webhook Endpoints",
@@ -1486,7 +1497,7 @@ pub const fn webhook_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_desc(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Deliver generic JSON POST alerts to one or more endpoints when local \
@@ -1497,7 +1508,7 @@ pub const fn webhook_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_add_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_add_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Add webhook endpoint",
@@ -1507,7 +1518,7 @@ pub const fn webhook_add_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_none(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_none(locale: Locale) -> &'static str {
     pick(
         locale,
         "No webhook endpoints configured yet. Click + to add one.",
@@ -1517,7 +1528,7 @@ pub const fn webhook_none(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_form_add_title(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_form_add_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Add Webhook Endpoint",
@@ -1527,7 +1538,7 @@ pub const fn webhook_form_add_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_form_edit_title(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_form_edit_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Edit Webhook Endpoint",
@@ -1537,7 +1548,7 @@ pub const fn webhook_form_edit_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_name_label(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_name_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Endpoint Name:",
@@ -1547,7 +1558,7 @@ pub const fn webhook_name_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_webhook_name(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_webhook_name(locale: Locale) -> &'static str {
     pick(
         locale,
         "Ops Alert / Slack Relay",
@@ -1557,7 +1568,7 @@ pub const fn placeholder_webhook_name(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_save(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_save(locale: Locale) -> &'static str {
     pick(
         locale,
         "Save Webhook",
@@ -1567,7 +1578,7 @@ pub const fn webhook_save(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_enabled_badge(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_enabled_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enabled",
@@ -1577,7 +1588,7 @@ pub const fn webhook_enabled_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_disabled_badge(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_disabled_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "Paused",
@@ -1587,7 +1598,7 @@ pub const fn webhook_disabled_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_test_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_test_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
         "Send test POST payload",
@@ -1597,7 +1608,7 @@ pub const fn webhook_test_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub fn webhook_timeout_summary(secs: u64, locale: Locale) -> String {
+pub(crate) fn webhook_timeout_summary(secs: u64, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{secs}s timeout"),
         Locale::Zh => format!("{secs} \u{79d2}\u{8d85}\u{65f6}"),
@@ -1610,7 +1621,7 @@ pub fn webhook_timeout_summary(secs: u64, locale: Locale) -> String {
     }
 }
 
-pub const fn enable_webhook(locale: Locale) -> &'static str {
+pub(crate) const fn enable_webhook(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enable this webhook endpoint",
@@ -1620,7 +1631,7 @@ pub const fn enable_webhook(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_url(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_url(locale: Locale) -> &'static str {
     pick(
         locale,
         "Webhook URL (http:// or https://):",
@@ -1630,7 +1641,7 @@ pub const fn webhook_url(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_timeout_secs(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_timeout_secs(locale: Locale) -> &'static str {
     pick(
         locale,
         "Request Timeout (seconds):",
@@ -1640,7 +1651,7 @@ pub const fn webhook_timeout_secs(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_headers_json(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_headers_json(locale: Locale) -> &'static str {
     pick(
         locale,
         "Custom HTTP Headers (JSON object):",
@@ -1650,7 +1661,7 @@ pub const fn webhook_headers_json(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_webhook_url(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_webhook_url(locale: Locale) -> &'static str {
     pick(
         locale,
         "https://hooks.example.com/ruum",
@@ -1660,7 +1671,9 @@ pub const fn placeholder_webhook_url(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn placeholder_webhook_headers(locale: Locale) -> &'static str {
+pub(crate) const fn placeholder_webhook_headers(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "{\"Authorization\": \"Bearer ...\"}",
@@ -1670,7 +1683,7 @@ pub const fn placeholder_webhook_headers(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_guide_title(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_guide_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Webhook Setup Tutorial & JSON Payload Guide",
@@ -1680,7 +1693,7 @@ pub const fn webhook_guide_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_guide_flow(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_guide_flow(locale: Locale) -> &'static str {
     pick(
         locale,
         "Trigger Flow: ruum watchdog (local or headless server) -> HTTP POST \
@@ -1691,7 +1704,9 @@ pub const fn webhook_guide_flow(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_guide_headers_label(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_guide_headers_label(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Example Headers JSON:",
@@ -1701,7 +1716,9 @@ pub const fn webhook_guide_headers_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_guide_payload_label(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_guide_payload_label(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Payload Schema (event = ruum.disk.low_space):",
@@ -1711,7 +1728,7 @@ pub const fn webhook_guide_payload_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn webhook_guide_cli_label(locale: Locale) -> &'static str {
+pub(crate) const fn webhook_guide_cli_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Headless Server CLI Example:",
@@ -1723,7 +1740,7 @@ pub const fn webhook_guide_cli_label(locale: Locale) -> &'static str {
 
 // ── AI setup onboarding modal & Ruum Cloud settings ─────────────────────
 
-pub const fn ai_setup_choice_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose Your AI Cleanup Backend",
@@ -1733,7 +1750,7 @@ pub const fn ai_setup_choice_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_desc(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Pick how Ruum analyzes reclaimable directories. Nothing is \
@@ -1744,7 +1761,9 @@ pub const fn ai_setup_choice_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_recommended(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_recommended(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Recommended",
@@ -1754,7 +1773,9 @@ pub const fn ai_setup_choice_recommended(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_cloud_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_cloud_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Built-in Ruum Cloud",
@@ -1764,7 +1785,7 @@ pub const fn ai_setup_choice_cloud_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_cloud_desc(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_cloud_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Zero-config hosted AI with 3 free trials, Alipay Cloud Pro & \
@@ -1775,7 +1796,7 @@ pub const fn ai_setup_choice_cloud_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_api_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_api_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Custom API (BYOK)",
@@ -1785,7 +1806,7 @@ pub const fn ai_setup_choice_api_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_api_desc(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_api_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Bring your own OpenAI or Anthropic compatible endpoint and key.",
@@ -1795,7 +1816,7 @@ pub const fn ai_setup_choice_api_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_cli_title(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_cli_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local CLI",
@@ -1805,7 +1826,7 @@ pub const fn ai_setup_choice_cli_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_setup_choice_cli_desc(locale: Locale) -> &'static str {
+pub(crate) const fn ai_setup_choice_cli_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run your installed Claude, Codex, Pi, or custom CLI agent locally.",
@@ -1815,7 +1836,7 @@ pub const fn ai_setup_choice_cli_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_card_title(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_card_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Ruum Cloud AI",
@@ -1825,7 +1846,7 @@ pub const fn cloud_card_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_card_desc(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_card_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Built-in platform Cloud AI gateway",
@@ -1835,7 +1856,7 @@ pub const fn cloud_card_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_status_not_activated(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_status_not_activated(locale: Locale) -> &'static str {
     pick(
         locale,
         "Not Activated",
@@ -1845,7 +1866,7 @@ pub const fn cloud_status_not_activated(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_status_trial(remaining: u64, locale: Locale) -> String {
+pub(crate) fn cloud_status_trial(remaining: u64, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Trial {remaining}/3"),
         Locale::Zh => {
@@ -1860,7 +1881,7 @@ pub fn cloud_status_trial(remaining: u64, locale: Locale) -> String {
     }
 }
 
-pub fn cloud_source_label(source: &str, locale: Locale) -> &'static str {
+pub(crate) fn cloud_source_label(source: &str, locale: Locale) -> &'static str {
     match source.trim().to_ascii_lowercase().as_str() {
         "alipay" => pick(
             locale,
@@ -1893,7 +1914,7 @@ pub fn cloud_source_label(source: &str, locale: Locale) -> &'static str {
     }
 }
 
-pub fn cloud_status_paid_until(
+pub(crate) fn cloud_status_paid_until(
     date: &str,
     source: &str,
     locale: Locale,
@@ -1913,7 +1934,7 @@ pub fn cloud_status_paid_until(
     }
 }
 
-pub const fn cloud_status_expired(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_status_expired(locale: Locale) -> &'static str {
     pick(
         locale,
         "Expired",
@@ -1923,7 +1944,7 @@ pub const fn cloud_status_expired(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_fup_label(zone: &str, locale: Locale) -> &'static str {
+pub(crate) fn cloud_fup_label(zone: &str, locale: Locale) -> &'static str {
     match zone.trim().to_ascii_lowercase().as_str() {
         "yellow" => pick(
             locale,
@@ -1949,7 +1970,7 @@ pub fn cloud_fup_label(zone: &str, locale: Locale) -> &'static str {
     }
 }
 
-pub const fn cloud_upgrade_pass(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_upgrade_pass(locale: Locale) -> &'static str {
     pick(
         locale,
         "Get Cloud Pro",
@@ -1959,7 +1980,7 @@ pub const fn cloud_upgrade_pass(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_renew_pass(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_renew_pass(locale: Locale) -> &'static str {
     pick(
         locale,
         "Renew Cloud Pro",
@@ -1969,7 +1990,9 @@ pub const fn cloud_renew_pass(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_alipay_active_renew_hint(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_alipay_active_renew_hint(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Renew after expiry \u{b7} Redemption codes stack anytime",
@@ -1984,7 +2007,7 @@ pub const fn cloud_alipay_active_renew_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_refresh_entitlement(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_refresh_entitlement(locale: Locale) -> &'static str {
     pick(
         locale,
         "Refresh Entitlement",
@@ -1994,7 +2017,7 @@ pub const fn cloud_refresh_entitlement(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_test_connection(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_test_connection(locale: Locale) -> &'static str {
     pick(
         locale,
         "Test Connection",
@@ -2004,7 +2027,7 @@ pub const fn cloud_test_connection(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_fetch_models_btn(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_fetch_models_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Fetch Models",
@@ -2014,7 +2037,7 @@ pub const fn cloud_fetch_models_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_model_auto_title(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_model_auto_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Auto (Recommended)",
@@ -2024,7 +2047,7 @@ pub const fn cloud_model_auto_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_model_auto_desc(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_model_auto_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Automatically select the best available Cloud model under your \
@@ -2035,7 +2058,10 @@ pub const fn cloud_model_auto_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_virtual_models_title(count: usize, locale: Locale) -> String {
+pub(crate) fn cloud_virtual_models_title(
+    count: usize,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Cloud Models ({count})"),
         Locale::Zh => {
@@ -2052,7 +2078,7 @@ pub fn cloud_virtual_models_title(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn cloud_virtual_models_empty(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_virtual_models_empty(locale: Locale) -> &'static str {
     pick(
         locale,
         "No cached models yet. Click Fetch Models to load available cloud \
@@ -2063,7 +2089,7 @@ pub const fn cloud_virtual_models_empty(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_model_locked_badge(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_model_locked_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "Pro Required",
@@ -2073,7 +2099,7 @@ pub const fn cloud_model_locked_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_modal_title(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_modal_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Ruum Cloud Pro",
@@ -2083,7 +2109,7 @@ pub const fn cloud_billing_modal_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_modal_desc(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_modal_desc(locale: Locale) -> &'static str {
     pick(
         locale,
         "Select a Ruum Cloud Pro plan to continue to checkout.",
@@ -2093,7 +2119,9 @@ pub const fn cloud_billing_modal_desc(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_loading_plans(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_loading_plans(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Loading available Cloud Pro plans\u{2026}",
@@ -2103,7 +2131,9 @@ pub const fn cloud_billing_loading_plans(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_unavailable_notice(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_unavailable_notice(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Online checkout is currently unavailable; you can use a redemption \
@@ -2114,7 +2144,7 @@ pub const fn cloud_billing_unavailable_notice(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_confirm(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_confirm(locale: Locale) -> &'static str {
     pick(
         locale,
         "Confirm",
@@ -2124,7 +2154,7 @@ pub const fn cloud_billing_confirm(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_billing_usage_shared(
+pub(crate) fn cloud_billing_usage_shared(
     daily: u64,
     monthly: u64,
     soft_pct: u64,
@@ -2147,7 +2177,7 @@ pub fn cloud_billing_usage_shared(
     }
 }
 
-pub fn cloud_billing_usage_per_plan(
+pub(crate) fn cloud_billing_usage_per_plan(
     daily: u64,
     monthly: u64,
     soft_pct: u64,
@@ -2170,7 +2200,7 @@ pub fn cloud_billing_usage_per_plan(
     }
 }
 
-pub const fn cloud_billing_support_btn(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_support_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Support / Donate",
@@ -2180,7 +2210,7 @@ pub const fn cloud_billing_support_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_support_contact_hint(
+pub(crate) const fn cloud_billing_support_contact_hint(
     locale: Locale,
 ) -> &'static str {
     pick(
@@ -2193,7 +2223,7 @@ pub const fn cloud_billing_support_contact_hint(
     )
 }
 
-pub const fn cloud_billing_select_plan(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_select_plan(locale: Locale) -> &'static str {
     pick(
         locale,
         "Choose a Cloud Pro plan",
@@ -2203,7 +2233,9 @@ pub const fn cloud_billing_select_plan(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_creating_order(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_creating_order(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Connecting to payment gateway to create Alipay QR (may take \
@@ -2214,7 +2246,7 @@ pub const fn cloud_billing_creating_order(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_scan_qr_hint(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_scan_qr_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan the QR code with Alipay on your phone",
@@ -2224,7 +2256,10 @@ pub const fn cloud_billing_scan_qr_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_billing_expiry_minutes(mins: u64, locale: Locale) -> String {
+pub(crate) fn cloud_billing_expiry_minutes(
+    mins: u64,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Order expires in ~{mins} min"),
         Locale::Zh => {
@@ -2241,7 +2276,9 @@ pub fn cloud_billing_expiry_minutes(mins: u64, locale: Locale) -> String {
     }
 }
 
-pub const fn cloud_billing_polling_status(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_polling_status(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Waiting for payment confirmation (auto-checking every 3s)\u{2026}",
@@ -2251,7 +2288,9 @@ pub const fn cloud_billing_polling_status(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_poll_timed_out(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_poll_timed_out(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Auto-polling timed out after 5 minutes. If you already paid, \
@@ -2262,7 +2301,9 @@ pub const fn cloud_billing_poll_timed_out(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_mobile_only_hint(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_mobile_only_hint(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "No HTTPS checkout page returned; please scan the QR code with \
@@ -2273,7 +2314,7 @@ pub const fn cloud_billing_mobile_only_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_open_browser(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_open_browser(locale: Locale) -> &'static str {
     pick(
         locale,
         "Open in Browser",
@@ -2283,7 +2324,7 @@ pub const fn cloud_billing_open_browser(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_refresh_now(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_refresh_now(locale: Locale) -> &'static str {
     pick(
         locale,
         "Paid? Refresh Now",
@@ -2293,7 +2334,9 @@ pub const fn cloud_billing_refresh_now(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_back_to_plans(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_back_to_plans(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Change Plan",
@@ -2303,7 +2346,7 @@ pub const fn cloud_billing_back_to_plans(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_billing_retry(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_billing_retry(locale: Locale) -> &'static str {
     pick(
         locale,
         "Retry",
@@ -2313,7 +2356,10 @@ pub const fn cloud_billing_retry(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_billing_duration_label(period: &str, locale: Locale) -> String {
+pub(crate) fn cloud_billing_duration_label(
+    period: &str,
+    locale: Locale,
+) -> String {
     match period.trim().to_ascii_lowercase().as_str() {
         "month" | "monthly" => pick(
             locale,
@@ -2343,9 +2389,9 @@ pub fn cloud_billing_duration_label(period: &str, locale: Locale) -> String {
     }
 }
 
-pub const CLOUD_REDEEM_PLACEHOLDER: &str = "RUUM-XXXX-XXXX-XXXX";
+pub(crate) const CLOUD_REDEEM_PLACEHOLDER: &str = "RUUM-XXXX-XXXX-XXXX";
 
-pub const fn cloud_redeem_title(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_redeem_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Redemption Code",
@@ -2355,7 +2401,7 @@ pub const fn cloud_redeem_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_redeem_submit(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_redeem_submit(locale: Locale) -> &'static str {
     pick(
         locale,
         "Redeem",
@@ -2365,7 +2411,7 @@ pub const fn cloud_redeem_submit(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cloud_redeem_empty_hint(locale: Locale) -> &'static str {
+pub(crate) const fn cloud_redeem_empty_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Enter a redemption code (e.g. RUUM-XXXX-XXXX-XXXX).",
@@ -2375,7 +2421,10 @@ pub const fn cloud_redeem_empty_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cloud_redeem_succeeded(valid_until_ymd: &str, locale: Locale) -> String {
+pub(crate) fn cloud_redeem_succeeded(
+    valid_until_ymd: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!(
             "Code redeemed! Ruum Cloud Pro valid until {valid_until_ymd}."
@@ -2392,7 +2441,7 @@ pub fn cloud_redeem_succeeded(valid_until_ymd: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn cloud_redeem_succeeded_notif_title(
+pub(crate) const fn cloud_redeem_succeeded_notif_title(
     locale: Locale,
 ) -> &'static str {
     pick(
@@ -2404,7 +2453,7 @@ pub const fn cloud_redeem_succeeded_notif_title(
     )
 }
 
-pub const fn ai_mode_acp(locale: Locale) -> &'static str {
+pub(crate) const fn ai_mode_acp(locale: Locale) -> &'static str {
     pick(
         locale,
         "ACP Agents",
@@ -2414,7 +2463,7 @@ pub const fn ai_mode_acp(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_mode_cli(locale: Locale) -> &'static str {
+pub(crate) const fn ai_mode_cli(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local CLI",
@@ -2424,7 +2473,7 @@ pub const fn ai_mode_cli(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_detect_local_btn(locale: Locale) -> &'static str {
+pub(crate) const fn ai_detect_local_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Detect Installed",
@@ -2434,7 +2483,7 @@ pub const fn ai_detect_local_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_detecting_local_hint(locale: Locale) -> &'static str {
+pub(crate) const fn ai_detecting_local_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Detecting installed local tools...",
@@ -2444,7 +2493,7 @@ pub const fn ai_detecting_local_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_no_installed_acp_hint(locale: Locale) -> &'static str {
+pub(crate) const fn ai_no_installed_acp_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "No installed usable ACP agents detected. Configure a custom command \
@@ -2455,7 +2504,7 @@ pub const fn ai_no_installed_acp_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_no_installed_cli_hint(locale: Locale) -> &'static str {
+pub(crate) const fn ai_no_installed_cli_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "No installed usable CLI tools detected. Configure a custom command \
@@ -2466,7 +2515,7 @@ pub const fn ai_no_installed_cli_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_acp_session_label(locale: Locale) -> &'static str {
+pub(crate) const fn ai_acp_session_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "ACP Session Mode:",
@@ -2476,7 +2525,7 @@ pub const fn ai_acp_session_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_sync_mcp_btn(locale: Locale) -> &'static str {
+pub(crate) const fn ai_sync_mcp_btn(locale: Locale) -> &'static str {
     pick(
         locale,
         "Sync Ruum MCP",
@@ -2486,7 +2535,7 @@ pub const fn ai_sync_mcp_btn(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_mcp_synced_badge(locale: Locale) -> &'static str {
+pub(crate) const fn ai_mcp_synced_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "MCP Synced",
@@ -2496,7 +2545,7 @@ pub const fn ai_mcp_synced_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn ai_mcp_not_synced_badge(locale: Locale) -> &'static str {
+pub(crate) const fn ai_mcp_not_synced_badge(locale: Locale) -> &'static str {
     pick(
         locale,
         "MCP Not Synced",

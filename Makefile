@@ -50,7 +50,7 @@ define check_install_path
 	fi
 endef
 
-.PHONY: help build run install install-scan uninstall bundle bundle-all lint cross-lint test test-ssh ci fmt clean
+.PHONY: help build run install install-scan uninstall bundle bundle-all lint cross-lint machete test test-ssh ci fmt clean
 
 help:
 	@echo "ruum"
@@ -65,6 +65,7 @@ help:
 	@echo "  make uninstall   remove what install put there"
 	@echo "  make lint        rustfmt --check and clippy -D warnings"
 	@echo "  make cross-lint  Windows MSVC clippy cross-check via cargo-xwin"
+	@echo "  make machete     check for unused dependencies via cargo-machete"
 	@echo "  make test        core and window-harness tests"
 	@echo "  make test-ssh    real localhost SSH tests (Linux: bun, openssh)"
 	@echo "  make ci          lint, then test"
@@ -96,6 +97,9 @@ lint:
 
 cross-lint:
 	$(CARGO) xtask cross-lint
+
+machete:
+	$(CARGO) xtask machete
 
 test:
 	$(CARGO) xtask test

@@ -26,7 +26,7 @@ fn pick_reason(
 /// Translate known `ruum_core::removal::Blocked` guard reasons for display
 /// without modifying core guard payloads.
 #[must_use]
-pub fn blocked_reason(reason: &str, locale: Locale) -> String {
+pub(crate) fn blocked_reason(reason: &str, locale: Locale) -> String {
     if locale == Locale::En {
         return reason.to_owned();
     }
@@ -194,7 +194,7 @@ fn translate_dynamic_blocked_reason(reason: &str, locale: Locale) -> String {
     reason.to_owned()
 }
 
-pub const fn save_list(locale: Locale) -> &'static str {
+pub(crate) const fn save_list(locale: Locale) -> &'static str {
     pick(
         locale,
         "Save list\u{2026}",
@@ -204,7 +204,7 @@ pub const fn save_list(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn copy_prompt(locale: Locale) -> &'static str {
+pub(crate) const fn copy_prompt(locale: Locale) -> &'static str {
     pick(
         locale,
         "Copy as prompt",
@@ -214,7 +214,7 @@ pub const fn copy_prompt(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn save_script(locale: Locale) -> &'static str {
+pub(crate) const fn save_script(locale: Locale) -> &'static str {
     pick(
         locale,
         "Save delete script\u{2026}",
@@ -224,7 +224,7 @@ pub const fn save_script(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn copy_script(locale: Locale) -> &'static str {
+pub(crate) const fn copy_script(locale: Locale) -> &'static str {
     pick(
         locale,
         "Copy delete script",
@@ -234,11 +234,11 @@ pub const fn copy_script(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn back(locale: Locale) -> &'static str {
+pub(crate) const fn back(locale: Locale) -> &'static str {
     pick(locale, "Back", "返回", "戻る", "뒤로")
 }
 
-pub fn move_to_trash_button(count: usize, locale: Locale) -> String {
+pub(crate) fn move_to_trash_button(count: usize, locale: Locale) -> String {
     let items = item_count(count, locale);
     match locale {
         Locale::En => format!("Move {items} to trash"),
@@ -248,7 +248,7 @@ pub fn move_to_trash_button(count: usize, locale: Locale) -> String {
     }
 }
 
-pub fn delete_button(count: usize, locale: Locale) -> String {
+pub(crate) fn delete_button(count: usize, locale: Locale) -> String {
     let items = item_count(count, locale);
     match locale {
         Locale::En => format!("Delete {items}\u{2026}"),
@@ -258,7 +258,7 @@ pub fn delete_button(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn commit_trash_hint(locale: Locale) -> &'static str {
+pub(crate) const fn commit_trash_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "move to trash",
@@ -268,7 +268,7 @@ pub const fn commit_trash_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn commit_delete_hint(locale: Locale) -> &'static str {
+pub(crate) const fn commit_delete_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "delete\u{2026}",
@@ -278,15 +278,15 @@ pub const fn commit_delete_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn trash_hint(locale: Locale) -> &'static str {
+pub(crate) const fn trash_hint(locale: Locale) -> &'static str {
     pick(locale, "trash", "废纸篓", "ゴミ箱", "휴지통")
 }
 
-pub const fn permanent_hint(locale: Locale) -> &'static str {
+pub(crate) const fn permanent_hint(locale: Locale) -> &'static str {
     pick(locale, "permanent", "永久删除", "完全削除", "영구 삭제")
 }
 
-pub const fn save_script_hint(locale: Locale) -> &'static str {
+pub(crate) const fn save_script_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "save script",
@@ -296,7 +296,7 @@ pub const fn save_script_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn copy_script_hint(locale: Locale) -> &'static str {
+pub(crate) const fn copy_script_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "copy script",
@@ -306,15 +306,15 @@ pub const fn copy_script_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn unmark_all_hint(locale: Locale) -> &'static str {
+pub(crate) const fn unmark_all_hint(locale: Locale) -> &'static str {
     pick(locale, "unmark all", "全部取消", "全解除", "모두 해제")
 }
 
-pub const fn save_list_hint(locale: Locale) -> &'static str {
+pub(crate) const fn save_list_hint(locale: Locale) -> &'static str {
     pick(locale, "save list", "保存列表", "リスト保存", "목록 저장")
 }
 
-pub const fn copy_prompt_hint(locale: Locale) -> &'static str {
+pub(crate) const fn copy_prompt_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "copy as prompt",
@@ -324,11 +324,11 @@ pub const fn copy_prompt_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn back_hint(locale: Locale) -> &'static str {
+pub(crate) const fn back_hint(locale: Locale) -> &'static str {
     pick(locale, "back", "返回", "戻る", "뒤로")
 }
 
-pub fn available_footer(avail: &str, locale: Locale) -> String {
+pub(crate) fn available_footer(avail: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{avail} available"),
         Locale::Zh => format!("可用 {avail}"),

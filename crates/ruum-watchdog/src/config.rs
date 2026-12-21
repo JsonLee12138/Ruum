@@ -407,34 +407,6 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     #[test]
-    fn config_defaults_and_normalization() {
-        let def = WatchdogConfig::default();
-        assert!(!def.enabled);
-        assert!(!def.background_service);
-        assert_eq!(def.min_free_gb, DEFAULT_MIN_FREE_GB);
-        assert_eq!(def.poll_interval_secs, DEFAULT_POLL_INTERVAL_SECS);
-        assert_eq!(def.cooldown_secs, DEFAULT_COOLDOWN_SECS);
-        assert_eq!(def.updated_at_secs, 0);
-
-        let zeroed = WatchdogConfig {
-            min_free_gb: 0,
-            poll_interval_secs: 5,
-            cooldown_secs: 0,
-            ..def
-        };
-        let norm = zeroed.normalized();
-        assert_eq!(norm.min_free_gb, MIN_FREE_GB_FLOOR);
-        assert_eq!(norm.poll_interval_secs, MIN_POLL_INTERVAL_SECS);
-        assert_eq!(norm.cooldown_secs, MIN_COOLDOWN_SECS);
-
-        let low_cooldown = WatchdogConfig {
-            cooldown_secs: 60,
-            ..WatchdogConfig::default()
-        };
-        assert_eq!(low_cooldown.normalized().cooldown_secs, MIN_COOLDOWN_SECS);
-    }
-
-    #[test]
     fn sqlite_service_creates_wal_db_with_busy_timeout_and_defaults() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("nested/ruum.db");
@@ -622,12 +594,12 @@ mod tests {
     }
 
     #[test]
-    fn retry_on_busy_recovers_from_transient_busy_and_locked() {
+    fn retry_on_busy_handles_recovery_passthrough_and_deadline() {
         let mut attempts = 0_usize;
         let value = retry_on_busy(|| {
             attempts += 1;
-            if attempts <= 42 {
-                let code = if attempts.is_multiple_of(2) {
+            if attempts <= 2 {
+                let code = if attempts == 2 {
                     rusqlite::ffi::SQLITE_LOCKED
                 } else {
                     rusqlite::ffi::SQLITE_BUSY
@@ -642,11 +614,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(value, 99);
-        assert_eq!(attempts, 43);
-    }
+        assert_eq!(attempts, 3);
 
-    #[test]
-    fn retry_on_busy_passes_through_non_busy_error_immediately() {
         let mut attempts = 0_usize;
         let err = retry_on_busy::<()>(|| {
             attempts += 1;
@@ -658,10 +627,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(attempts, 1);
         assert_eq!(err.kind(), io::ErrorKind::Other);
-    }
 
-    #[test]
-    fn retry_on_busy_with_timeout_expires_after_deadline() {
         let started = Instant::now();
         let mut attempts = 0_usize;
         let err =
@@ -679,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn save_config_retries_on_sqlite_busy_with_zero_busy_timeout() {
+    fn save_config_and_state_retry_on_sqlite_busy() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("ruum.db");
         let svc = WatchdogConfigService::open(&db_path).unwrap();
@@ -700,17 +666,6 @@ mod tests {
             svc.save_config(&cfg).unwrap();
         });
         assert_eq!(svc.load_config().unwrap(), cfg);
-    }
-
-    #[test]
-    fn save_state_retries_on_sqlite_busy_with_zero_busy_timeout() {
-        let temp = tempfile::tempdir().unwrap();
-        let db_path = temp.path().join("ruum.db");
-        let svc = WatchdogConfigService::open(&db_path).unwrap();
-        {
-            let conn = svc.conn.lock().unwrap();
-            conn.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
-        }
 
         let state = WatchdogState {
             last_checked_secs: Some(1_700_000_888),

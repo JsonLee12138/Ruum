@@ -4,7 +4,7 @@ use ruum_core::size::human_count;
 
 use crate::i18n::{Locale, dir_count, file_count, pick};
 
-pub const fn scan_failed(locale: Locale) -> &'static str {
+pub(crate) const fn scan_failed(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan failed",
@@ -14,7 +14,7 @@ pub const fn scan_failed(locale: Locale) -> &'static str {
     )
 }
 
-pub fn last_directory(path: &str, locale: Locale) -> String {
+pub(crate) fn last_directory(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Last directory: {path}"),
         Locale::Zh => format!("\u{6700}\u{540e}\u{76ee}\u{5f55}\u{ff1a}{path}"),
@@ -27,7 +27,7 @@ pub fn last_directory(path: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn retry_scan(locale: Locale) -> &'static str {
+pub(crate) const fn retry_scan(locale: Locale) -> &'static str {
     pick(
         locale,
         "retry scan",
@@ -37,7 +37,7 @@ pub const fn retry_scan(locale: Locale) -> &'static str {
     )
 }
 
-pub fn stopped_reading(root: &str, locale: Locale) -> String {
+pub(crate) fn stopped_reading(root: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Stopped reading {root}"),
         Locale::Zh => {
@@ -52,7 +52,7 @@ pub fn stopped_reading(root: &str, locale: Locale) -> String {
     }
 }
 
-pub fn reading_root(root: &str, locale: Locale) -> String {
+pub(crate) fn reading_root(root: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Reading {root}"),
         Locale::Zh => format!("\u{6b63}\u{5728}\u{8bfb}\u{53d6} {root}"),
@@ -63,7 +63,7 @@ pub fn reading_root(root: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn stat_files(locale: Locale) -> &'static str {
+pub(crate) const fn stat_files(locale: Locale) -> &'static str {
     pick(
         locale,
         "files",
@@ -73,7 +73,7 @@ pub const fn stat_files(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_directories(locale: Locale) -> &'static str {
+pub(crate) const fn stat_directories(locale: Locale) -> &'static str {
     pick(
         locale,
         "directories",
@@ -83,7 +83,7 @@ pub const fn stat_directories(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_measured(locale: Locale) -> &'static str {
+pub(crate) const fn stat_measured(locale: Locale) -> &'static str {
     pick(
         locale,
         "measured",
@@ -93,7 +93,7 @@ pub const fn stat_measured(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn stat_unreadable(locale: Locale) -> &'static str {
+pub(crate) const fn stat_unreadable(locale: Locale) -> &'static str {
     pick(
         locale,
         "unreadable",
@@ -103,7 +103,7 @@ pub const fn stat_unreadable(locale: Locale) -> &'static str {
     )
 }
 
-pub fn recent_directory(path: &str, locale: Locale) -> String {
+pub(crate) fn recent_directory(path: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Recent directory: {path}"),
         Locale::Zh => format!("\u{5f53}\u{524d}\u{76ee}\u{5f55}\u{ff1a}{path}"),
@@ -116,7 +116,7 @@ pub fn recent_directory(path: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn scan_cancelled_note(locale: Locale) -> &'static str {
+pub(crate) const fn scan_cancelled_note(locale: Locale) -> &'static str {
     pick(
         locale,
         "Nothing is shown from a scan that did not finish.",
@@ -126,7 +126,7 @@ pub const fn scan_cancelled_note(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn scan_running_note(locale: Locale) -> &'static str {
+pub(crate) const fn scan_running_note(locale: Locale) -> &'static str {
     pick(
         locale,
         "Marking, zooming and the free-space meter all work as soon as it \
@@ -137,7 +137,7 @@ pub const fn scan_running_note(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn scan_again(locale: Locale) -> &'static str {
+pub(crate) const fn scan_again(locale: Locale) -> &'static str {
     pick(
         locale,
         "Scan again",
@@ -147,7 +147,7 @@ pub const fn scan_again(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cancel(locale: Locale) -> &'static str {
+pub(crate) const fn cancel(locale: Locale) -> &'static str {
     pick(
         locale,
         "Cancel",
@@ -157,7 +157,7 @@ pub const fn cancel(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn find_searching(locale: Locale) -> &'static str {
+pub(crate) const fn find_searching(locale: Locale) -> &'static str {
     pick(
         locale,
         "searching\u{2026}",
@@ -167,7 +167,7 @@ pub const fn find_searching(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn find_type_to_filter(locale: Locale) -> &'static str {
+pub(crate) const fn find_type_to_filter(locale: Locale) -> &'static str {
     pick(
         locale,
         "type to filter",
@@ -177,7 +177,7 @@ pub const fn find_type_to_filter(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn find_no_matches(locale: Locale) -> &'static str {
+pub(crate) const fn find_no_matches(locale: Locale) -> &'static str {
     pick(
         locale,
         "no matches",
@@ -187,7 +187,7 @@ pub const fn find_no_matches(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn find_esc_clears(locale: Locale) -> &'static str {
+pub(crate) const fn find_esc_clears(locale: Locale) -> &'static str {
     pick(
         locale,
         "esc clears",
@@ -197,7 +197,7 @@ pub const fn find_esc_clears(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn find_enter_shows_only(locale: Locale) -> &'static str {
+pub(crate) const fn find_enter_shows_only(locale: Locale) -> &'static str {
     pick(
         locale,
         "enter shows only these",
@@ -207,7 +207,11 @@ pub const fn find_enter_shows_only(locale: Locale) -> &'static str {
     )
 }
 
-pub fn find_matches(count: usize, bytes: &str, locale: Locale) -> String {
+pub(crate) fn find_matches(
+    count: usize,
+    bytes: &str,
+    locale: Locale,
+) -> String {
     let formatted = human_count(count as u64);
     match locale {
         Locale::En => {
@@ -226,7 +230,7 @@ pub fn find_matches(count: usize, bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn find_placeholder(locale: Locale) -> &'static str {
+pub(crate) const fn find_placeholder(locale: Locale) -> &'static str {
     pick(
         locale,
         "Filter by name",
@@ -236,7 +240,7 @@ pub const fn find_placeholder(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn hover_keys(is_dir: bool, locale: Locale) -> &'static str {
+pub(crate) const fn hover_keys(is_dir: bool, locale: Locale) -> &'static str {
     if is_dir {
         pick(
             locale,
@@ -256,7 +260,7 @@ pub const fn hover_keys(is_dir: bool, locale: Locale) -> &'static str {
     }
 }
 
-pub fn node_card_counts(
+pub(crate) fn node_card_counts(
     files: u64,
     dirs: u64,
     direct_bytes: &str,
@@ -280,7 +284,7 @@ pub fn node_card_counts(
     }
 }
 
-pub const fn badge_hidden(locale: Locale) -> &'static str {
+pub(crate) const fn badge_hidden(locale: Locale) -> &'static str {
     pick(
         locale,
         "Hidden",
@@ -290,7 +294,7 @@ pub const fn badge_hidden(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn badge_marked_for_removal(locale: Locale) -> &'static str {
+pub(crate) const fn badge_marked_for_removal(locale: Locale) -> &'static str {
     pick(
         locale,
         "Marked for removal",
@@ -300,7 +304,7 @@ pub const fn badge_marked_for_removal(locale: Locale) -> &'static str {
     )
 }
 
-pub fn badge_inside_marked(ancestor: &str, locale: Locale) -> String {
+pub(crate) fn badge_inside_marked(ancestor: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Inside marked {ancestor}"),
         Locale::Zh => format!(

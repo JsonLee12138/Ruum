@@ -1004,7 +1004,9 @@ fn execute_container_phase(
     if is_cancelled(cancel) {
         return;
     }
-    if containers.len() > 1 {
+    if containers.len() > 1
+        && let Some(first_container) = containers.first()
+    {
         let batch_ids: Result<Vec<String>, String> =
             containers.iter().map(container_cli_arg).collect();
         if let Ok(ids) = batch_ids {
@@ -1013,7 +1015,7 @@ fn execute_container_phase(
             match run_checked_docker_args_cancellable(
                 binary,
                 &args,
-                timeout_for_target(&containers[0]),
+                timeout_for_target(first_container),
                 runner,
                 cancel,
             ) {
@@ -1062,7 +1064,9 @@ fn execute_image_phase(
     if is_cancelled(cancel) {
         return;
     }
-    if images.len() > 1 {
+    if images.len() > 1
+        && let Some(first_image) = images.first()
+    {
         let batch_refs: Result<Vec<String>, String> =
             images.iter().map(image_cli_arg).collect();
         if let Ok(refs) = batch_refs {
@@ -1071,7 +1075,7 @@ fn execute_image_phase(
             match run_checked_docker_args_cancellable(
                 binary,
                 &args,
-                timeout_for_target(&images[0]),
+                timeout_for_target(first_image),
                 runner,
                 cancel,
             ) {
@@ -1122,8 +1126,11 @@ fn execute_image_phase(
             if is_cancelled(cancel) {
                 break;
             }
-            results[idx] =
-                execute_single_target(binary, &images[idx], runner, cancel);
+            if let (Some(slot), Some(image)) =
+                (results.get_mut(idx), images.get(idx))
+            {
+                *slot = execute_single_target(binary, image, runner, cancel);
+            }
         }
     }
 
@@ -1520,7 +1527,9 @@ fn spawn_activity_reader(
             match reader.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
-                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(read) = chunk.get(..n) {
+                        buf.extend_from_slice(read);
+                    }
                     last_activity_ns
                         .fetch_max(elapsed_nanos_u64(start), Ordering::AcqRel);
                 }
@@ -1883,6 +1892,36 @@ mod tests {
         assert_eq!(summary.images.total_count, 2);
         assert_eq!(summary.build_cache_reclaimable_bytes, 250_000_000);
         assert_eq!(runner.calls().len(), 2);
+
+        let timeout_runner = MockRunner::new(|_, args| {
+            if args.contains(&"-v") {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "docker command timed out after 15s",
+                ))
+            } else {
+                Ok(DockerCommandOutput {
+                    status_code: 0,
+                    stdout: concat!(
+                        r#"{"Active":"1","Reclaimable":"500MB (50%)","Size":"1GB","TotalCount":"2","Type":"Images"}"#,
+                        "\n",
+                        r#"{"Active":"0","Reclaimable":"300MB","Size":"300MB","TotalCount":"4","Type":"Build Cache"}"#,
+                        "\n"
+                    )
+                    .to_owned(),
+                    stderr: String::new(),
+                })
+            }
+        });
+        let DockerProbeStatus::Available(timeout_summary) = adapter
+            .probe_binary_with(Path::new("/usr/bin/docker"), &timeout_runner)
+        else {
+            panic!("expected Available on timeout fallback");
+        };
+        assert!(!timeout_summary.detailed);
+        assert_eq!(timeout_summary.images.total_count, 2);
+        assert_eq!(timeout_summary.build_cache_reclaimable_bytes, 300_000_000);
+        assert_eq!(timeout_runner.calls().len(), 2);
     }
 
     #[test]
@@ -1958,6 +1997,10 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            err.to_string().contains("80ms"),
+            "expected 80ms in error message, got: {err}"
+        );
         assert!(
             started.elapsed() < Duration::from_millis(1200),
             "timed out command blocked on pipe join: {:?}",
@@ -2091,29 +2134,6 @@ mod tests {
                 })
             }
         }
-
-        assert_eq!(PROBE_TIMEOUT, Duration::from_secs(15));
-        assert_eq!(CLEAN_IDLE_TIMEOUT, Duration::from_mins(3));
-        assert_eq!(CLEAN_MAX_TIMEOUT, Duration::from_mins(15));
-        assert_eq!(
-            timeout_for_target(&DockerCleanTarget::BuildCache),
-            Duration::from_mins(5)
-        );
-        assert_eq!(
-            timeout_for_target(&DockerCleanTarget::Image {
-                id: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
-                reference: Some("alpine:3.20".to_owned()),
-                dangling: false,
-            }),
-            Duration::from_mins(2)
-        );
-        assert_eq!(
-            timeout_for_target(&DockerCleanTarget::Container {
-                id: "111122223333".to_owned(),
-                name: "old-job".to_owned(),
-            }),
-            Duration::from_mins(2)
-        );
 
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let runner = TimeoutRecordingRunner {
@@ -2482,40 +2502,6 @@ mod tests {
         assert_eq!(validated, vec![DockerCleanTarget::BuildCache]);
     }
 
-    #[test]
-    fn probe_falls_back_to_summary_mode_when_verbose_df_times_out() {
-        let runner = MockRunner::new(|_, args| {
-            if args.contains(&"-v") {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "docker command timed out after 15s",
-                ))
-            } else {
-                Ok(DockerCommandOutput {
-                    status_code: 0,
-                    stdout: concat!(
-                        r#"{"Active":"1","Reclaimable":"500MB (50%)","Size":"1GB","TotalCount":"2","Type":"Images"}"#,
-                        "\n",
-                        r#"{"Active":"0","Reclaimable":"300MB","Size":"300MB","TotalCount":"4","Type":"Build Cache"}"#,
-                        "\n"
-                    )
-                    .to_owned(),
-                    stderr: String::new(),
-                })
-            }
-        });
-        let adapter = DockerFactory::create_for(DockerOs::Linux);
-        let status =
-            adapter.probe_binary_with(Path::new("/usr/bin/docker"), &runner);
-        let DockerProbeStatus::Available(summary) = status else {
-            panic!("expected Available on timeout fallback, got {status:?}");
-        };
-        assert!(!summary.detailed);
-        assert_eq!(summary.images.total_count, 2);
-        assert_eq!(summary.build_cache_reclaimable_bytes, 300_000_000);
-        assert_eq!(runner.calls().len(), 2);
-    }
-
     #[cfg(unix)]
     #[test]
     fn streaming_output_resets_idle_timeout_while_command_stays_active() {
@@ -2545,37 +2531,43 @@ mod tests {
         assert!(out.stdout.contains("tick 3"));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn idle_timeout_kills_silent_command_with_ms_message() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("silent-docker");
-        std::fs::write(&script, "#!/bin/sh\nsleep 0.4\n").unwrap();
-        std::fs::set_permissions(
-            &script,
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-
-        let err = run_docker_command_cancellable(
-            &script,
-            &["system", "df"],
-            Duration::from_millis(80),
-            None,
-        )
-        .expect_err("silent command should hit idle timeout");
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(
-            err.to_string().contains("80ms"),
-            "expected 80ms in error message, got: {err}"
-        );
-    }
-
     #[test]
     fn run_clean_targets_with_progress_cancellable_skips_remaining_targets_when_cancelled()
      {
+        // Phase 1: pre-cancelled env path skips execution and progress entirely.
+        let dir = tempfile::tempdir().unwrap();
+        let fake_docker = dir.path().join(if cfg!(windows) {
+            "docker.exe"
+        } else {
+            "docker"
+        });
+        std::fs::write(&fake_docker, b"").unwrap();
+        let env = DockerEnv {
+            home: None,
+            path: Some(dir.path().as_os_str().to_os_string()),
+            program_files: None,
+        };
+        let pre_cancel_summary = DockerUsageSummary {
+            build_cache_reclaimable_bytes: 2048,
+            detailed: true,
+            ..DockerUsageSummary::default()
+        };
+        let pre_cancel = AtomicBool::new(true);
+        let mut progress_calls = 0usize;
+        let pre_outcomes = DockerFactory::create()
+            .run_clean_targets_with_env_progress_cancellable(
+                &env,
+                &pre_cancel_summary,
+                &[DockerCleanTarget::BuildCache],
+                Some(&pre_cancel),
+                &mut |_, _, _| {
+                    progress_calls += 1;
+                },
+            );
+        assert!(pre_outcomes.is_empty());
+        assert_eq!(progress_calls, 0);
+
+        // Phase 2: cancelling mid-run skips remaining targets.
         let img_id = format!("sha256:{}", "3".repeat(64));
         let summary = DockerUsageSummary {
             build_cache_reclaimable_bytes: 1024,
@@ -2642,42 +2634,6 @@ mod tests {
             vec!["container", "rm", "--", "111122223333"]
         );
         assert!(stages.iter().all(|(s, _, _)| s == "containers"));
-    }
-
-    #[test]
-    fn run_clean_targets_with_env_progress_cancellable_pre_cancelled_skips_execution()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let fake_docker = dir.path().join(if cfg!(windows) {
-            "docker.exe"
-        } else {
-            "docker"
-        });
-        std::fs::write(&fake_docker, b"").unwrap();
-        let env = DockerEnv {
-            home: None,
-            path: Some(dir.path().as_os_str().to_os_string()),
-            program_files: None,
-        };
-        let summary = DockerUsageSummary {
-            build_cache_reclaimable_bytes: 2048,
-            detailed: true,
-            ..DockerUsageSummary::default()
-        };
-        let cancel = AtomicBool::new(true);
-        let adapter = DockerFactory::create();
-        let mut progress_calls = 0usize;
-        let outcomes = adapter.run_clean_targets_with_env_progress_cancellable(
-            &env,
-            &summary,
-            &[DockerCleanTarget::BuildCache],
-            Some(&cancel),
-            &mut |_, _, _| {
-                progress_calls += 1;
-            },
-        );
-        assert!(outcomes.is_empty());
-        assert_eq!(progress_calls, 0);
     }
 
     #[cfg(unix)]

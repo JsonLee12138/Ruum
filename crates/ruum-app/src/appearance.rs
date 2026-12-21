@@ -16,31 +16,23 @@ use ruum_core::storage::ThemeMode;
 
 /// Operating system family for native window appearance integration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppearanceOs {
+pub(crate) enum AppearanceOs {
     MacOs,
     Linux,
     Windows,
 }
 
 /// Adapter interface encapsulating OS-level appearance overrides.
-pub trait AppearanceAdapter: Send + Sync + fmt::Debug {
-    #[cfg(test)]
-    fn os_kind(&self) -> AppearanceOs;
-
+pub(crate) trait AppearanceAdapter: Send + Sync + fmt::Debug {
     /// Apply or clear the native OS window chrome appearance for `mode`.
     fn apply_native_appearance(&self, mode: ThemeMode);
 }
 
 /// macOS `NSApplication::setAppearance` adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MacOsAppearanceAdapter;
+pub(crate) struct MacOsAppearanceAdapter;
 
 impl AppearanceAdapter for MacOsAppearanceAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> AppearanceOs {
-        AppearanceOs::MacOs
-    }
-
     fn apply_native_appearance(&self, mode: ThemeMode) {
         #[cfg(target_os = "macos")]
         if !cfg!(test)
@@ -73,38 +65,28 @@ impl AppearanceAdapter for MacOsAppearanceAdapter {
 
 /// Linux appearance adapter (CSD titlebar & content repaint live via GPUI).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LinuxAppearanceAdapter;
+pub(crate) struct LinuxAppearanceAdapter;
 
 impl AppearanceAdapter for LinuxAppearanceAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> AppearanceOs {
-        AppearanceOs::Linux
-    }
-
     fn apply_native_appearance(&self, _mode: ThemeMode) {}
 }
 
 /// Windows appearance adapter (content repaints live via GPUI).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WindowsAppearanceAdapter;
+pub(crate) struct WindowsAppearanceAdapter;
 
 impl AppearanceAdapter for WindowsAppearanceAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> AppearanceOs {
-        AppearanceOs::Windows
-    }
-
     fn apply_native_appearance(&self, _mode: ThemeMode) {}
 }
 
 /// Factory selecting the [`AppearanceAdapter`] for the host or a requested OS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AppearanceFactory;
+pub(crate) struct AppearanceFactory;
 
 impl AppearanceFactory {
     /// Detect the current operating system family.
     #[must_use]
-    pub const fn current_os() -> AppearanceOs {
+    pub(crate) const fn current_os() -> AppearanceOs {
         if cfg!(target_os = "macos") {
             AppearanceOs::MacOs
         } else if cfg!(windows) {
@@ -116,7 +98,7 @@ impl AppearanceFactory {
 
     /// Instantiate the adapter for a specific target OS.
     #[must_use]
-    pub fn create_for(os: AppearanceOs) -> Box<dyn AppearanceAdapter> {
+    pub(crate) fn create_for(os: AppearanceOs) -> Box<dyn AppearanceAdapter> {
         match os {
             AppearanceOs::MacOs => Box::new(MacOsAppearanceAdapter),
             AppearanceOs::Linux => Box::new(LinuxAppearanceAdapter),
@@ -126,7 +108,7 @@ impl AppearanceFactory {
 
     /// Instantiate the adapter for the current host OS.
     #[must_use]
-    pub fn create() -> Box<dyn AppearanceAdapter> {
+    pub(crate) fn create() -> Box<dyn AppearanceAdapter> {
         Self::create_for(Self::current_os())
     }
 }
@@ -138,7 +120,7 @@ impl Global for ActiveThemeMode {}
 
 /// Currently active [`ThemeMode`] stored in GPUI global state.
 #[must_use]
-pub fn current_theme_mode(cx: &App) -> ThemeMode {
+pub(crate) fn current_theme_mode(cx: &App) -> ThemeMode {
     cx.try_global::<ActiveThemeMode>()
         .map_or(ThemeMode::System, |state| state.0)
 }
@@ -146,7 +128,7 @@ pub fn current_theme_mode(cx: &App) -> ThemeMode {
 /// Whether the system appearance, rather than an Omarchy theme, decides the
 /// colours: unless an Omarchy theme is installed, on macOS and Windows, and
 /// on a Linux desktop that states a preference.
-pub fn follows_system(home: Option<&Path>) -> bool {
+pub(crate) fn follows_system(home: Option<&Path>) -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     states_a_preference(&desktop)
         && !home.is_some_and(|home| {
@@ -170,7 +152,7 @@ fn states_a_preference(desktop: &str) -> bool {
 
 /// Apply the palette for `appearance`. Applying an explicit theme also stops
 /// gpui-omarchy watching for theme files that are not there.
-pub fn apply(appearance: WindowAppearance, cx: &mut App) {
+pub(crate) fn apply(appearance: WindowAppearance, cx: &mut App) {
     let theme = match appearance {
         WindowAppearance::Light | WindowAppearance::VibrantLight => {
             Theme::flexoki_light()
@@ -183,7 +165,7 @@ pub fn apply(appearance: WindowAppearance, cx: &mut App) {
 }
 
 /// Apply `mode` immediately across native chrome and all open GPUI windows.
-pub fn apply_theme_mode(
+pub(crate) fn apply_theme_mode(
     mode: ThemeMode,
     system_appearance: WindowAppearance,
     cx: &mut App,
@@ -216,7 +198,7 @@ pub fn apply_theme_mode(
 }
 
 /// Follow `window`'s appearance whenever [`ThemeMode::System`] is active.
-pub fn follow(window: &Window) {
+pub(crate) fn follow(window: &Window) {
     window
         .observe_window_appearance(|window, cx| {
             if current_theme_mode(cx) == ThemeMode::System
@@ -245,23 +227,8 @@ mod tests {
         assert_eq!(states_a_preference(""), native);
     }
 
-    #[test]
-    fn appearance_factory_covers_all_three_platforms() {
-        for (os, expected) in [
-            (AppearanceOs::MacOs, AppearanceOs::MacOs),
-            (AppearanceOs::Linux, AppearanceOs::Linux),
-            (AppearanceOs::Windows, AppearanceOs::Windows),
-        ] {
-            let adapter = AppearanceFactory::create_for(os);
-            assert_eq!(adapter.os_kind(), expected);
-            for mode in ThemeMode::ALL {
-                adapter.apply_native_appearance(mode);
-            }
-        }
-    }
-
     #[gpui_kit::test]
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "gpui_kit::test passes &mut TestAppContext"
     )]

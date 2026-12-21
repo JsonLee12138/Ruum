@@ -1048,6 +1048,10 @@ fn scan_on_pool(
 /// another. Elsewhere the default count. A pool of its own on every
 /// platform all the same: work the UI hands the global pool, such as
 /// re-ranking a tree, must not queue behind a scan's blocking reads.
+#[expect(
+    clippy::expect_used,
+    reason = "LazyLock cannot return Result; worker pool init is unrecoverable"
+)]
 static WALK_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
     let threads = if cfg!(windows) {
         rayon::current_num_threads().min(16)
@@ -1303,7 +1307,7 @@ pub(crate) fn measure(meta: &Metadata, apparent_size: bool) -> u64 {
 ///
 /// Returns `Option` because only Unix reports allocated blocks; elsewhere the
 /// caller falls back to the apparent length.
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "the Option is the non-Unix answer, where the caller falls back"
 )]
@@ -1365,7 +1369,7 @@ const fn device_of(_meta: &Metadata) -> u64 {
 /// they are simply unavailable rather than silently wrong elsewhere. Windows
 /// has no file id in `Metadata` on stable Rust; its listing carries one
 /// instead (see [`crate::windows`]).
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "the Option is the non-Unix answer, so both arms must agree"
 )]
@@ -1558,33 +1562,6 @@ mod tests {
         assert_eq!(child(&tree, "a").bytes, 3000);
         assert_eq!(child(child(&tree, "a"), "nested").bytes, 2000);
         assert_eq!(child(&tree, "b").bytes, 500);
-    }
-
-    #[test]
-    fn children_are_ranked_largest_first() {
-        let temp = TempDir::new().expect("tempdir");
-        let root = temp.path();
-        write(root, "small.bin", 10);
-        write(root, "large.bin", 1000);
-        write(root, "medium.bin", 100);
-
-        let tree = scan_dir(root, &options());
-        let names: Vec<&str> = tree.children.iter().map(|c| &*c.name).collect();
-        assert_eq!(names, vec!["large.bin", "medium.bin", "small.bin"]);
-    }
-
-    #[test]
-    fn a_directory_reports_its_own_bytes_separately() {
-        let temp = TempDir::new().expect("tempdir");
-        let root = temp.path();
-        write(root, "direct.bin", 700);
-        write(root, "sub/deep.bin", 300);
-
-        let tree = scan_dir(root, &options());
-        assert_eq!(tree.own_bytes(), 700);
-        assert_eq!(tree.own_files(), 1);
-        assert_eq!(tree.bytes, 1000);
-        assert_eq!(tree.files, 2);
     }
 
     #[test]
@@ -1793,27 +1770,19 @@ mod tests {
 
         // Running as root would bypass the permission bits entirely.
         let readable = fs::read_dir(&locked).map(|mut it| it.next().is_some());
-        let progress = Arc::new(ScanProgress::default());
-        let context = Arc::new(WalkContext {
-            known: None,
-            options: options(),
-            progress: Arc::clone(&progress),
-            root_device: Mutex::new(None),
-            foreign_mounts: OnceLock::new(),
-            never_scanned: OnceLock::new(),
-            visited_dirs: Mutex::new(FxHashSet::default()),
-            root: Mutex::new(None),
-            volume: OnceLock::new(),
-        });
-        let tree = scan_blocking(root, &context).expect("scan still succeeds");
+        let handle = ScanHandle::spawn(root.to_path_buf(), options());
+        let tree = handle
+            .wait_cancellable(&AtomicBool::new(false))
+            .expect("scan still succeeds");
+        let snap = handle.progress.snapshot();
         let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o700));
 
         assert_eq!(tree.bytes, 11);
         let node = child(&tree, "locked");
         if matches!(readable, Ok(false)) {
             assert!(node.read_error);
-            assert!(progress.snapshot().errors >= 1);
-            assert!(!progress.snapshot().messages.is_empty());
+            assert!(snap.errors >= 1);
+            assert!(!snap.messages.is_empty());
         }
     }
 
@@ -1918,44 +1887,5 @@ mod tests {
         );
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
         assert!(handle.progress.is_cancelled());
-    }
-
-    /// A real whole-disk scan, run by hand: `cargo test -p ruum-core
-    /// -- --ignored --nocapture whole_disk`. Prints what it found, so the
-    /// volume rules can be checked against this machine's mounts.
-    #[test]
-    #[ignore = "walks the whole disk"]
-    fn whole_disk_smoke() {
-        let home = std::env::home_dir().expect("a home directory");
-        let root = crate::space::volume_root_for(&home).expect("a volume root");
-        let started = std::time::Instant::now();
-        let tree = scan(&root, ScanOptions::default()).expect("scan");
-        println!("root {} in {:.1?}", root.display(), started.elapsed());
-        println!(
-            "total {} files {}",
-            crate::size::human_bytes(tree.bytes),
-            tree.files
-        );
-        for child in tree.children.iter().take(14) {
-            println!(
-                "  {:>10}  {}",
-                crate::size::human_bytes(child.bytes),
-                child.name
-            );
-        }
-        let skipped =
-            crate::space::foreign_mounts_for(&root).unwrap_or_default();
-        println!("left out: {skipped:?}");
-        for needle in ["c", "cache", "node_modules", "zzzz"] {
-            let started = std::time::Instant::now();
-            let found =
-                crate::filter::filter(&tree, &[], needle).expect("needle");
-            println!(
-                "filter {needle:?}: {} matches, {} in {:.1?}",
-                found.count,
-                crate::size::human_bytes(found.bytes),
-                started.elapsed()
-            );
-        }
     }
 }

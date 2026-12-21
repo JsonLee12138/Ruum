@@ -434,7 +434,7 @@ struct CpuSampler {
 
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux")),
-    allow(
+    expect(
         clippy::missing_const_for_fn,
         clippy::unused_self,
         reason = "The fallback mirrors the stateful, non-const native API."

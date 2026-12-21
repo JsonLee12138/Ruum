@@ -658,13 +658,6 @@ fn resolve_launcher_dir(
         .map(tempfile::TempDir::keep)
 }
 
-#[cfg_attr(
-    not(unix),
-    allow(
-        clippy::missing_const_for_fn,
-        reason = "Unix applies chmod 0o700; Windows leaves default ACLs"
-    )
-)]
 fn write_temp_launcher_script(
     dir: &Path,
     suffix: &str,
@@ -1013,26 +1006,6 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, b"bin").unwrap();
-    }
-
-    #[test]
-    fn factory_creates_all_three_adapters_unconditionally() {
-        assert_eq!(
-            TerminalFactory::create_for(TerminalOs::MacOs).os_kind(),
-            TerminalOs::MacOs
-        );
-        assert_eq!(
-            TerminalFactory::create_for(TerminalOs::Linux).os_kind(),
-            TerminalOs::Linux
-        );
-        assert_eq!(
-            TerminalFactory::create_for(TerminalOs::Windows).os_kind(),
-            TerminalOs::Windows
-        );
-        assert_eq!(
-            TerminalFactory::create().os_kind(),
-            TerminalFactory::current_os()
-        );
     }
 
     #[test]

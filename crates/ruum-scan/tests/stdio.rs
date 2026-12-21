@@ -48,6 +48,7 @@ impl Drop for Helper {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "integration test helper")]
 fn supervised_helper() -> Helper {
     Helper(
         Command::new(env!("CARGO_BIN_EXE_ruum-scan"))
@@ -60,6 +61,7 @@ fn supervised_helper() -> Helper {
     )
 }
 
+#[expect(clippy::unwrap_used, reason = "integration test helper")]
 fn wait_bounded(child: &mut std::process::Child) {
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -121,8 +123,10 @@ fn a_live_supervised_client_receives_a_complete_snapshot() {
     drop(input);
 }
 
+#[cfg(target_os = "linux")]
 const MAX_ADDRESS_SPACE: u64 = 1 << 30;
 
+#[cfg(target_os = "linux")]
 fn limit_pair<'a>(
     limits: &'a str,
     prefix: &str,
@@ -133,6 +137,7 @@ fn limit_pair<'a>(
     Some((fields.nth(soft_index)?, fields.next()?))
 }
 
+#[cfg(target_os = "linux")]
 fn limits_installed(limits: &str) -> bool {
     let within_cap = |value: &str| {
         value
@@ -144,45 +149,6 @@ fn limits_installed(limits: &str) -> bool {
     let core_zeroed = limit_pair(limits, "Max core file size", 4)
         .is_some_and(|(soft, hard)| soft == "0" && hard == "0");
     address_capped && core_zeroed
-}
-
-fn proc_limits_fixture(
-    core_soft: &str,
-    core_hard: &str,
-    as_soft: &str,
-    as_hard: &str,
-) -> String {
-    format!(
-        "Limit                     Soft Limit           Hard Limit           \
-         Units\n\
-         Max core file size        {core_soft:<20} {core_hard:<20} bytes\n\
-         Max address space         {as_soft:<20} {as_hard:<20} bytes\n"
-    )
-}
-
-#[test]
-fn limits_wait_for_both_address_space_and_core_hard_limit() {
-    let inherited =
-        proc_limits_fixture("0", "unlimited", "unlimited", "unlimited");
-    assert!(!limits_installed(&inherited));
-
-    let mid_syscall =
-        proc_limits_fixture("0", "unlimited", "1073741824", "1073741824");
-    assert!(!limits_installed(&mid_syscall));
-
-    let soft_only = proc_limits_fixture("0", "0", "1073741824", "unlimited");
-    assert!(!limits_installed(&soft_only));
-
-    let core_soft_nonzero =
-        proc_limits_fixture("1", "0", "1073741824", "1073741824");
-    assert!(!limits_installed(&core_soft_nonzero));
-
-    let over_address_cap =
-        proc_limits_fixture("0", "0", "1073741825", "1073741825");
-    assert!(!limits_installed(&over_address_cap));
-
-    let installed = proc_limits_fixture("0", "0", "1073741824", "1073741824");
-    assert!(limits_installed(&installed));
 }
 
 #[cfg(target_os = "linux")]

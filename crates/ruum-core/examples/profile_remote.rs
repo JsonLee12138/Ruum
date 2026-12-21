@@ -78,7 +78,10 @@ fn main() -> io::Result<()> {
                 .stdin(std::process::Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()?;
-            let mut input = child.stdin.take().expect("piped stdin");
+            let mut input = child
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("missing piped stdin"))?;
             writeln!(
                 input,
                 "{}",
@@ -88,9 +91,11 @@ fn main() -> io::Result<()> {
                 })
             )?;
             drop(input);
-            let snapshot = read_snapshot(&mut BufReader::new(
-                child.stdout.take().expect("piped stdout"),
-            ))?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| io::Error::other("missing piped stdout"))?;
+            let snapshot = read_snapshot(&mut BufReader::new(stdout))?;
             if !child.wait()?.success() {
                 return Err(io::Error::other("fixture SSH failed"));
             }

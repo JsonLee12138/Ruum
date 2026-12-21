@@ -591,12 +591,15 @@ where
                 "download cancelled",
             ));
         }
-        if let Err(e) = out.write_all(&buf[..n]) {
+        let Some(chunk) = buf.get(..n) else {
+            break;
+        };
+        if let Err(e) = out.write_all(chunk) {
             drop(out);
             let _ = fs::remove_file(part_path);
             return Err(e);
         }
-        hasher.update(&buf[..n]);
+        hasher.update(chunk);
         downloaded = downloaded.saturating_add(n as u64);
         on_progress(downloaded, total);
     }

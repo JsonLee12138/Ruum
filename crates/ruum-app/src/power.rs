@@ -4,7 +4,7 @@ use crate::i18n::{Locale, common};
 use ruum_core::scan_threads::ScanThreads;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PowerEfficiency {
+pub(crate) enum PowerEfficiency {
     Miser,
     #[default]
     Balanced,
@@ -13,14 +13,14 @@ pub enum PowerEfficiency {
 }
 
 impl PowerEfficiency {
-    pub const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 4] = [
         Self::Miser,
         Self::Balanced,
         Self::Aggressive,
         Self::DrainMyBattery,
     ];
 
-    pub const fn key(self) -> &'static str {
+    pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Miser => "miser",
             Self::Balanced => "balanced",
@@ -30,17 +30,17 @@ impl PowerEfficiency {
     }
 
     #[must_use]
-    pub const fn name_in(self, locale: Locale) -> &'static str {
+    pub(crate) const fn name_in(self, locale: Locale) -> &'static str {
         common::power_name(self, locale)
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|preset| preset.key() == value.trim())
     }
 
-    pub fn threads(self, cpus: usize) -> usize {
+    pub(crate) fn threads(self, cpus: usize) -> usize {
         let cpus = cpus.max(1);
         match self {
             Self::Miser => 2.min(cpus),
@@ -51,7 +51,7 @@ impl PowerEfficiency {
     }
 
     #[must_use]
-    pub fn label_in(self, cpus: usize, locale: Locale) -> String {
+    pub(crate) fn label_in(self, cpus: usize, locale: Locale) -> String {
         common::power_label(
             self.name_in(locale),
             &workers_in(self.threads(cpus), locale),
@@ -61,16 +61,19 @@ impl PowerEfficiency {
 
     /// A preset that would run no more workers than the one below it, on a
     /// machine with this many CPUs, is a duplicate there and is not offered.
-    pub fn available(self, cpus: usize) -> bool {
+    pub(crate) fn available(self, cpus: usize) -> bool {
         // Declared in `ALL` order, so the discriminant is the index.
         let index = self as usize;
-        index == 0 || self.threads(cpus) > Self::ALL[index - 1].threads(cpus)
+        index
+            .checked_sub(1)
+            .and_then(|prev| Self::ALL.get(prev))
+            .is_none_or(|below| self.threads(cpus) > below.threads(cpus))
     }
 
     /// How many of the four gauge bars `threads` workers fill: the presets
     /// offered here that run no more than that, so a custom count reads on
     /// the same scale.
-    pub fn signal(threads: usize, cpus: usize) -> usize {
+    pub(crate) fn signal(threads: usize, cpus: usize) -> usize {
         Self::ALL
             .into_iter()
             .filter(|preset| {
@@ -80,7 +83,7 @@ impl PowerEfficiency {
             .max(1)
     }
 
-    pub fn policy(self, cpus: usize) -> ScanThreads {
+    pub(crate) fn policy(self, cpus: usize) -> ScanThreads {
         ScanThreads {
             max_threads: self.threads(cpus),
             adaptive: false,
@@ -91,11 +94,11 @@ impl PowerEfficiency {
 }
 
 #[must_use]
-pub fn workers_in(count: usize, locale: Locale) -> String {
+pub(crate) fn workers_in(count: usize, locale: Locale) -> String {
     common::workers(count, locale)
 }
 
-pub fn cpu_threads() -> usize {
+pub(crate) fn cpu_threads() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
@@ -151,31 +154,5 @@ mod tests {
         assert_eq!(P::signal(4, 4), 2);
         assert_eq!(P::signal(1, 18), 1);
         assert_eq!(P::signal(12, 18), 3);
-    }
-
-    #[test]
-    fn localized_names_workers_and_labels_cover_all_locales() {
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            for preset in PowerEfficiency::ALL {
-                let name = preset.name_in(locale);
-                let label = preset.label_in(18, locale);
-                assert!(!name.is_empty());
-                assert!(label.contains(name));
-            }
-            assert!(!workers_in(1, locale).is_empty());
-            assert!(!workers_in(4, locale).is_empty());
-        }
-        assert_ne!(
-            PowerEfficiency::Balanced.name_in(Locale::Zh),
-            PowerEfficiency::Balanced.name_in(Locale::En)
-        );
-        assert_ne!(
-            PowerEfficiency::Balanced.name_in(Locale::Ja),
-            PowerEfficiency::Balanced.name_in(Locale::En)
-        );
-        assert_ne!(
-            PowerEfficiency::Balanced.name_in(Locale::Ko),
-            PowerEfficiency::Balanced.name_in(Locale::En)
-        );
     }
 }

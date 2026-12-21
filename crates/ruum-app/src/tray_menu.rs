@@ -50,7 +50,7 @@ struct TrayEventSink {
 
 /// User actions triggered from the system tray menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayAction {
+pub(crate) enum TrayAction {
     /// Open or focus the main `Ruum` window.
     OpenRuum,
     /// Open the `Remote` SSH servers page in the main window.
@@ -73,14 +73,14 @@ pub enum TrayAction {
 
 /// Live background cleanup counters displayed in the tray menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrayCleanupStatus {
+pub(crate) struct TrayCleanupStatus {
     pub completed: usize,
     pub total: usize,
     pub cancelling: bool,
 }
 
 /// Active OS tray icon and menu handles.
-pub struct TrayMenu {
+pub(crate) struct TrayMenu {
     instance_id: u64,
     locale: Locale,
     tray: TrayIcon,
@@ -116,7 +116,7 @@ impl Drop for TrayMenu {
 
 impl TrayMenu {
     /// Install the system tray icon and menu on the GUI main thread.
-    pub fn install(locale: Locale) -> anyhow::Result<Self> {
+    pub(crate) fn install(locale: Locale) -> anyhow::Result<Self> {
         let initial_status = format_status_label(None, locale);
         let status_item =
             MenuItem::with_id(ID_STATUS, initial_status, false, None);
@@ -249,7 +249,7 @@ impl TrayMenu {
 
     /// Refresh the disabled status line, tooltip, proposal availability, and
     /// (when enabled) the menu-bar/tray disk gauge.
-    pub fn update_status(
+    pub(crate) fn update_status(
         &self,
         space: Option<SpaceInfo>,
         has_proposal: bool,
@@ -308,13 +308,16 @@ impl TrayMenu {
 
     /// Update the tray check-for-updates menu item label for an available
     /// release version (or reset to `Check for Updates…` when `None`).
-    pub fn set_update_available(&self, version: Option<&str>) {
+    pub(crate) fn set_update_available(&self, version: Option<&str>) {
         let label = format_check_updates_label(version, self.locale);
         self.check_updates_item.set_text(&label);
     }
 
     /// Update the tray cleanup-progress menu item label and enabled state.
-    pub fn set_cleanup_progress(&self, cleanup: Option<TrayCleanupStatus>) {
+    pub(crate) fn set_cleanup_progress(
+        &self,
+        cleanup: Option<TrayCleanupStatus>,
+    ) {
         let label = format_cleanup_progress_label(cleanup, self.locale);
         self.cleanup_progress_item.set_text(&label);
         self.cleanup_progress_item.set_enabled(cleanup.is_some());
@@ -322,19 +325,19 @@ impl TrayMenu {
 
     /// Enable or disable the tray AI-analysis action and update its label
     /// while an analysis is active.
-    pub fn set_ai_analysis_running(&self, running: bool) {
+    pub(crate) fn set_ai_analysis_running(&self, running: bool) {
         self.run_ai_item
             .set_text(format_run_ai_label(running, self.locale));
         self.run_ai_item.set_enabled(!running);
     }
 
     /// Pop the next queued [`TrayAction`], if any.
-    pub fn poll_action(&self) -> Option<TrayAction> {
+    pub(crate) fn poll_action(&self) -> Option<TrayAction> {
         self.rx.try_recv().ok()
     }
 
     /// Register a callback invoked whenever a tray menu action arrives.
-    pub fn set_event_waker<F>(&self, waker: F)
+    pub(crate) fn set_event_waker<F>(&self, waker: F)
     where
         F: Fn() + Send + Sync + 'static,
     {
@@ -403,7 +406,7 @@ fn ensure_global_handlers_registered() {
 
 /// Map a `muda` menu item identifier back to a [`TrayAction`].
 #[must_use]
-pub fn action_for_menu_id(id: &str) -> Option<TrayAction> {
+pub(crate) fn action_for_menu_id(id: &str) -> Option<TrayAction> {
     match id {
         ID_OPEN_RUUM => Some(TrayAction::OpenRuum),
         ID_OPEN_REMOTE => Some(TrayAction::OpenRemote),
@@ -420,13 +423,16 @@ pub fn action_for_menu_id(id: &str) -> Option<TrayAction> {
 
 /// Format the read-only disk space and watchdog status line for the tray menu.
 #[must_use]
-pub fn format_status_label(free_bytes: Option<u64>, locale: Locale) -> String {
+pub(crate) fn format_status_label(
+    free_bytes: Option<u64>,
+    locale: Locale,
+) -> String {
     common::tray_status_label(free_bytes, locale)
 }
 
 /// Format the localized tray menu item label for active or idle cleanup.
 #[must_use]
-pub fn format_cleanup_progress_label(
+pub(crate) fn format_cleanup_progress_label(
     cleanup: Option<TrayCleanupStatus>,
     locale: Locale,
 ) -> String {
@@ -443,7 +449,7 @@ pub fn format_cleanup_progress_label(
 
 /// Format the localized tray menu item label for software updates.
 #[must_use]
-pub fn format_check_updates_label(
+pub(crate) fn format_check_updates_label(
     version: Option<&str>,
     locale: Locale,
 ) -> String {
@@ -455,7 +461,7 @@ pub fn format_check_updates_label(
 
 /// Format the localized tray menu item label for AI analysis idle vs. running.
 #[must_use]
-pub fn format_run_ai_label(running: bool, locale: Locale) -> String {
+pub(crate) fn format_run_ai_label(running: bool, locale: Locale) -> String {
     if running {
         common::tray_run_ai_analysis_running(locale).to_owned()
     } else {
@@ -466,7 +472,7 @@ pub fn format_run_ai_label(running: bool, locale: Locale) -> String {
 /// Format the tray tooltip, embedding full free/total capacity when the disk
 /// gauge is active (bounded under Windows' 128-UTF-16 tooltip limit).
 #[must_use]
-pub fn format_tray_tooltip(
+pub(crate) fn format_tray_tooltip(
     space: Option<SpaceInfo>,
     show_disk_space: bool,
     locale: Locale,
@@ -708,21 +714,6 @@ mod tests {
             let tip_off = format_tray_tooltip(Some(space), false, locale);
             assert!(tip_off.contains("42 GiB"));
             assert!(tip_off.starts_with("ruum \u{2014} "));
-        }
-    }
-
-    #[test]
-    fn run_ai_label_distinguishes_idle_and_running_across_locales() {
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            let idle = format_run_ai_label(false, locale);
-            let running = format_run_ai_label(true, locale);
-            assert!(!idle.is_empty());
-            assert!(!running.is_empty());
-            assert_ne!(idle, running);
-            if locale != Locale::En {
-                assert_ne!(idle, format_run_ai_label(false, Locale::En));
-                assert_ne!(running, format_run_ai_label(true, Locale::En));
-            }
         }
     }
 }

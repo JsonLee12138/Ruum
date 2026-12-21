@@ -422,17 +422,17 @@ fn normalize_for_os(raw: &str, os: ToolCleanerOs) -> Option<LexicalPath> {
                 .strip_prefix(r"\\?\")
                 .or_else(|| trimmed.strip_prefix("//?/"))
                 .unwrap_or(trimmed);
-            let bytes = stripped.as_bytes();
-            if bytes.len() < 3
-                || !bytes[0].is_ascii_alphabetic()
-                || bytes[1] != b':'
-                || !matches!(bytes[2], b'\\' | b'/')
-            {
+            let [drive_byte, b':', b'\\' | b'/', ..] = stripped.as_bytes()
+            else {
+                return None;
+            };
+            if !drive_byte.is_ascii_alphabetic() {
                 return None;
             }
-            let drive = char::from(bytes[0]).to_ascii_uppercase();
+            let drive = char::from(*drive_byte).to_ascii_uppercase();
             let mut parts: Vec<&str> = Vec::new();
-            for seg in stripped[3..].split(['\\', '/']) {
+            for seg in stripped.get(3..).unwrap_or_default().split(['\\', '/'])
+            {
                 match seg {
                     "" | "." => {}
                     ".." => {
@@ -1474,14 +1474,21 @@ fn extract_npm_shim_script_path(
         let path_start = match_start + prefix.len();
         cursor = path_start;
 
-        let quoted =
-            match_start > 0 && content.as_bytes()[match_start - 1] == b'"';
-        let tail = &content[path_start..];
+        let quoted = match_start
+            .checked_sub(1)
+            .and_then(|p| content.as_bytes().get(p))
+            == Some(&b'"');
+        let Some(tail) = content.get(path_start..) else {
+            break;
+        };
         let path_len = if quoted {
             let Some(end_quote) = tail.find('"') else {
                 continue;
             };
-            if tail[..end_quote].contains(['\r', '\n']) {
+            if tail
+                .get(..end_quote)
+                .is_some_and(|s| s.contains(['\r', '\n']))
+            {
                 continue;
             }
             end_quote
@@ -1588,7 +1595,9 @@ fn spawn_activity_reader<R: io::Read + Send + 'static>(
             match reader.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
-                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(read) = chunk.get(..n) {
+                        buf.extend_from_slice(read);
+                    }
                     let elapsed = u64::try_from(start.elapsed().as_nanos())
                         .unwrap_or(u64::MAX);
                     last_activity_ns.fetch_max(elapsed, Ordering::AcqRel);

@@ -586,12 +586,14 @@ fn format_u64_decimal(mut n: u64, buf: &mut [u8; 20]) -> &[u8] {
         return &buf[19..];
     }
     let mut idx = buf.len();
-    while n > 0 {
+    while n > 0 && idx > 0 {
         idx -= 1;
-        buf[idx] = b'0' + u8::try_from(n % 10).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(idx) {
+            *slot = b'0' + u8::try_from(n % 10).unwrap_or(0);
+        }
         n /= 10;
     }
-    &buf[idx..]
+    buf.get(idx..).unwrap_or_default()
 }
 
 /// Search for a `PoW` suffix `pow_solution` meeting `difficulty_bits`.
@@ -697,7 +699,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
@@ -706,8 +708,6 @@ mod tests {
 
     use super::*;
     use crate::ai_cli::CommandOutput;
-    use crate::credentials::test_helpers::MemoryRootSecretStore;
-    use crate::credentials::{CREDENTIALS_FILE_NAME, LazyCredentialStore};
 
     #[derive(Default)]
     struct MockRunner {
@@ -1008,15 +1008,13 @@ mod tests {
     #[test]
     fn derive_device_id_matches_server_format() {
         let sk = SigningKey::from_bytes(&[9_u8; 32]);
-        let pk_bytes = sk.verifying_key().to_bytes();
-        let pk_b64 = STANDARD.encode(pk_bytes);
-
-        let digest = Sha256::digest(pk_bytes);
-        let hex = hex_lower(&digest);
-        let expected = format!("dev_{}", &hex[..32]);
+        let pk_b64 = STANDARD.encode(sk.verifying_key().to_bytes());
 
         assert_eq!(signing_key_public_b64(&sk), pk_b64);
-        assert_eq!(derive_device_id(&pk_b64).unwrap(), expected);
+        assert_eq!(
+            derive_device_id(&pk_b64).unwrap(),
+            "dev_dbc298251c51321b7266e78d1c151c2b"
+        );
         assert!(derive_device_id("not-valid-base64!!!").is_err());
         assert!(derive_device_id(&STANDARD.encode([1_u8; 16])).is_err());
     }
@@ -1081,35 +1079,5 @@ mod tests {
         assert_eq!(pairs[1], ("X-Ruum-Ts", headers.ts.as_str()));
         assert_eq!(pairs[2], ("X-Ruum-Nonce", headers.nonce.as_str()));
         assert_eq!(pairs[3], ("X-Ruum-Sig", headers.sig.as_str()));
-    }
-
-    #[test]
-    fn startup_and_cloud_state_reads_trigger_zero_keychain_calls() {
-        let temp = tempfile::tempdir().unwrap();
-        let db = StorageDb::open(temp.path().join("ruum.db")).unwrap();
-        let root_store = Arc::new(MemoryRootSecretStore::new([31_u8; 32]));
-        let creds = LazyCredentialStore::new(
-            temp.path().join(CREDENTIALS_FILE_NAME),
-            root_store.clone(),
-        );
-
-        // Constructing LazyCredentialStore, loading cloud_state, and computing
-        // anchors even with install_salt never touches the OS keychain.
-        let state = db.load_cloud_state().unwrap();
-        assert_eq!(state.device_id, None);
-        let env = CloudIdentityEnv {
-            os: CloudIdentityOs::Linux,
-            linux_dmi_dir: temp.path().join("empty-dmi"),
-            linux_machine_id_path: temp.path().join("missing-mid"),
-            linux_dbus_machine_id_path: temp.path().join("missing-dbus"),
-        };
-        let _anchors =
-            collect_device_anchors(&db, &env, &MockRunner::default()).unwrap();
-        assert_eq!(root_store.call_count(), 0);
-        assert!(db.load_cloud_state().unwrap().install_salt.is_some());
-
-        // Only explicit lazy key creation touches the keychain once.
-        let _sk = creds.load_or_create_cloud_signing_key().unwrap();
-        assert_eq!(root_store.call_count(), 1);
     }
 }

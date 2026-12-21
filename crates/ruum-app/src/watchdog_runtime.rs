@@ -17,7 +17,7 @@ use ruum_core::watchdog_config::ipc_token_path;
 
 /// Events received from external processes over the local IPC channel.
 #[derive(Debug)]
-pub enum WatchdogIpcEvent {
+pub(crate) enum WatchdogIpcEvent {
     /// External process requests user confirmation for cleanup candidates.
     Confirm {
         request: CleanupConfirmRequest,
@@ -42,7 +42,7 @@ pub enum WatchdogIpcEvent {
 
 /// Handle to the background IPC server thread.
 #[derive(Debug)]
-pub struct WatchdogIpcServer {
+pub(crate) struct WatchdogIpcServer {
     cancelled: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     #[cfg(unix)]
@@ -55,7 +55,7 @@ impl WatchdogIpcServer {
     /// Start listening on the standard IPC socket/port in a background thread.
     ///
     /// Returns the receiver for [`WatchdogIpcEvent`]s along with the server.
-    pub fn start() -> io::Result<(Self, Receiver<WatchdogIpcEvent>)> {
+    pub(crate) fn start() -> io::Result<(Self, Receiver<WatchdogIpcEvent>)> {
         let token_path = ipc_token_path().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "no ipc.token path")
         })?;
@@ -74,7 +74,7 @@ impl WatchdogIpcServer {
     }
 
     /// Start the IPC server with an explicit listener guard and token.
-    pub fn start_with_listener(
+    pub(crate) fn start_with_listener(
         listener: IpcListenerGuard,
         token: String,
     ) -> io::Result<(Self, Receiver<WatchdogIpcEvent>)> {

@@ -1354,12 +1354,6 @@ struct ApiEnvelope<T> {
 struct ChallengeResponse {
     nonce: String,
     difficulty_bits: u8,
-    #[serde(default)]
-    #[allow(
-        dead_code,
-        reason = "deserialized from challenge payload for protocol parity"
-    )]
-    expires_at_secs: u64,
 }
 
 #[derive(Serialize)]
@@ -1381,9 +1375,6 @@ struct RegisterResponse {
     subject_id: String,
     access_token: String,
     expires_at_secs: u64,
-    #[serde(default)]
-    #[allow(dead_code, reason = "deserialized from registration response")]
-    trial_remaining: u64,
     #[serde(default)]
     is_new_subject: bool,
 }
@@ -2137,136 +2128,6 @@ mod tests {
     }
 
     #[test]
-    fn fetch_virtual_models_parses_bare_openai_json_and_selects_best_available()
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let exp = future_ts();
-        let server = StubServer::start(vec![StubResponse::json(
-            200,
-            &json!({
-                "object": "list",
-                "traceId": "tr-models",
-                "data": [
-                    {
-                        "id": "ruum-pro",
-                        "object": "model",
-                        "owned_by": "ruum-cloud",
-                        "display_name": "Ruum Pro",
-                        "description": "Paid flagship",
-                        "tier": "paid",
-                        "available": false
-                    },
-                    {
-                        "id": "ruum-fast",
-                        "object": "model",
-                        "owned_by": "ruum-cloud",
-                        "display_name": "Ruum Fast",
-                        "description": "Trial friendly",
-                        "tier": "trial",
-                        "available": true
-                    }
-                ]
-            }),
-        )]);
-
-        let (client, db, creds) = test_client(temp.path(), &server.base_url);
-        let _ = creds.load_or_create_cloud_signing_key().unwrap();
-        db.save_cloud_state(&CloudState {
-            gateway_base_url: server.base_url.clone(),
-            device_id: Some("dev_1".to_owned()),
-            subject_id: Some("sub_1".to_owned()),
-            access_token: Some("jwt-valid".to_owned()),
-            token_expires_at_secs: exp,
-            ..CloudState::default()
-        })
-        .unwrap();
-
-        let models = client.fetch_virtual_models().unwrap();
-        assert_eq!(models.len(), 2);
-        assert_eq!(models[0].tier, "paid");
-        assert!(!models[0].available);
-        assert_eq!(models[0].description.as_deref(), Some("Paid flagship"));
-
-        let chosen =
-            select_best_available_model(&models, Some("ruum-pro")).unwrap();
-        assert_eq!(chosen.id, "ruum-fast");
-
-        let none_available = vec![models[0].clone()];
-        assert!(select_best_available_model(&none_available, None).is_none());
-    }
-
-    #[test]
-    fn billing_plans_non_enabled_or_empty_is_treated_as_unavailable_and_redeem_hides_secret()
-     {
-        let temp = tempfile::tempdir().unwrap();
-        let exp = future_ts();
-        let server = StubServer::start(vec![
-            StubResponse::json(
-                200,
-                &json!({
-                    "code": "OK",
-                    "message": "success",
-                    "data": {
-                        "capabilityStatus": "DISABLED",
-                        "productName": "Ruum Pro",
-                        "billingMode": "TIME_BASED",
-                        "chargingOptions": []
-                    },
-                    "traceId": "tr-plans"
-                }),
-            ),
-            StubResponse::json(
-                404,
-                &json!({
-                    "code": "REDEMPTION_CODE_INVALID",
-                    "message": "invalid code",
-                    "data": null,
-                    "traceId": "tr-redeem-404"
-                }),
-            )
-            .with_header("X-Trace-ID", "tr-redeem-404"),
-        ]);
-
-        let (client, db, creds) = test_client(temp.path(), &server.base_url);
-        let _ = creds.load_or_create_cloud_signing_key().unwrap();
-        db.save_cloud_state(&CloudState {
-            gateway_base_url: server.base_url.clone(),
-            device_id: Some("dev_1".to_owned()),
-            subject_id: Some("sub_1".to_owned()),
-            access_token: Some("jwt-valid".to_owned()),
-            token_expires_at_secs: exp,
-            ..CloudState::default()
-        })
-        .unwrap();
-
-        let plans = client.fetch_billing_plans().unwrap();
-        assert!(!plans.is_available());
-        let avail_err = plans.ensure_available().unwrap_err();
-        assert!(avail_err.is_billing_unavailable());
-
-        let secret_code = "RUUM-SECRET-CODE-9999";
-        let err = client.redeem_code(secret_code).unwrap_err();
-        assert_eq!(err.http_status, Some(404));
-        assert_eq!(err.code.as_deref(), Some("REDEMPTION_CODE_INVALID"));
-        assert_eq!(err.trace_id.as_deref(), Some("tr-redeem-404"));
-        assert!(!err.to_string().contains(secret_code));
-    }
-
-    #[test]
-    fn normalize_redemption_code_input_handles_whitespace_and_case() {
-        assert_eq!(normalize_redemption_code_input("   \t\n "), "");
-        assert_eq!(
-            normalize_redemption_code_input("  ruum-2345-6789-abcd  "),
-            "RUUM-2345-6789-ABCD"
-        );
-        assert_eq!(
-            normalize_redemption_code_input("ruum - 2345 - 6789 - abcd"),
-            "RUUM-2345-6789-ABCD"
-        );
-        assert_eq!(normalize_redemption_code_input("bad"), "BAD");
-    }
-
-    #[test]
     fn redeem_code_syncs_jwt_expiry_and_entitlement_into_cloud_state() {
         let temp = tempfile::tempdir().unwrap();
         let exp = future_ts();
@@ -2419,41 +2280,66 @@ mod tests {
     #[test]
     fn fetch_billing_plans_is_public_caches_json_and_policy() {
         let temp = tempfile::tempdir().unwrap();
-        let server = StubServer::start(vec![StubResponse::json(
-            200,
-            &json!({
-                "code": "OK",
-                "message": "success",
-                "data": {
-                    "capabilityStatus": "ENABLED",
-                    "productName": "Ruum Cloud",
-                    "billingMode": "TIME_BASED",
-                    "usagePolicy": {
-                        "dailyBudgetMicroCny": 250_000,
-                        "monthlyBudgetMicroCny": 1_800_000,
-                        "estimatedDailyAnalyses": 25,
-                        "estimatedMonthlyAnalyses": 180,
-                        "softFallbackPercent": 70,
-                        "resetTimezone": "Asia/Shanghai"
-                    },
-                    "chargingOptions": [
-                        {
-                            "skuId": "sku_month",
-                            "displayName": "Monthly Pass",
-                            "price": "9.90",
-                            "durationPeriod": "MONTH"
+        let server = StubServer::start(vec![
+            StubResponse::json(
+                503,
+                &json!({
+                    "code": "BILLING_UNAVAILABLE",
+                    "message": "temporary upstream blip",
+                    "data": null,
+                    "traceId": "tr-plans-503"
+                }),
+            ),
+            StubResponse::json(
+                200,
+                &json!({
+                    "code": "OK",
+                    "message": "success",
+                    "data": {
+                        "capabilityStatus": "ENABLED",
+                        "productName": "Ruum Cloud",
+                        "billingMode": "TIME_BASED",
+                        "usagePolicy": {
+                            "dailyBudgetMicroCny": 250_000,
+                            "monthlyBudgetMicroCny": 1_800_000,
+                            "estimatedDailyAnalyses": 25,
+                            "estimatedMonthlyAnalyses": 180,
+                            "softFallbackPercent": 70,
+                            "resetTimezone": "Asia/Shanghai"
                         },
-                        {
-                            "skuId": "sku_year",
-                            "displayName": "Yearly Pass",
-                            "price": "99.00",
-                            "durationPeriod": "YEAR"
-                        }
-                    ]
-                },
-                "traceId": "tr-plans-public"
-            }),
-        )]);
+                        "chargingOptions": [
+                            {
+                                "skuId": "sku_month",
+                                "displayName": "Monthly Pass",
+                                "price": "9.90",
+                                "durationPeriod": "MONTH"
+                            },
+                            {
+                                "skuId": "sku_year",
+                                "displayName": "Yearly Pass",
+                                "price": "99.00",
+                                "durationPeriod": "YEAR"
+                            }
+                        ]
+                    },
+                    "traceId": "tr-plans-public"
+                }),
+            ),
+            StubResponse::json(
+                200,
+                &json!({
+                    "code": "OK",
+                    "message": "success",
+                    "data": {
+                        "capabilityStatus": "DISABLED",
+                        "productName": "Ruum Pro",
+                        "billingMode": "TIME_BASED",
+                        "chargingOptions": []
+                    },
+                    "traceId": "tr-plans-disabled"
+                }),
+            ),
+        ]);
 
         let (client, db, creds) = test_client(temp.path(), &server.base_url);
         let plans = client.fetch_billing_plans().unwrap();
@@ -2468,13 +2354,16 @@ mod tests {
         assert_eq!(policy.reset_timezone, "Asia/Shanghai");
         assert_eq!(plans.uniform_usage_policy(), Some(policy));
 
-        // Must be completely unauthenticated with 0 PoW/keychain calls.
+        // Must be completely unauthenticated with 0 PoW/keychain calls
+        // (and retries once on transient 503).
         assert!(!creds.has_cloud_signing_key().unwrap());
         let reqs = server.recorded();
-        assert_eq!(reqs.len(), 1);
-        assert_eq!(reqs[0].method, "GET");
-        assert_eq!(reqs[0].path, "/v1/billing/plans");
-        assert_eq!(reqs[0].header("authorization"), None);
+        assert_eq!(reqs.len(), 2);
+        for req in &reqs {
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.path, "/v1/billing/plans");
+            assert_eq!(req.header("authorization"), None);
+        }
 
         // Best-effort cached in cloud_state.
         let saved = db.load_cloud_state().unwrap();
@@ -2482,6 +2371,16 @@ mod tests {
         let cached: BillingPlansSnapshot =
             serde_json::from_str(saved.plans_json.as_deref().unwrap()).unwrap();
         assert_eq!(cached, plans);
+
+        // Disabled / empty chargingOptions is unavailable.
+        let disabled = client.fetch_billing_plans().unwrap();
+        assert!(!disabled.is_available());
+        assert!(
+            disabled
+                .ensure_available()
+                .unwrap_err()
+                .is_billing_unavailable()
+        );
     }
 
     #[test]
@@ -2584,12 +2483,14 @@ mod tests {
                 {
                     "id": "ruum-fast",
                     "display_name": "Ruum Fast",
+                    "description": "Trial friendly",
                     "tier": "trial",
                     "available": true
                 },
                 {
                     "id": "ruum-pro",
                     "display_name": "Ruum Pro",
+                    "description": "Paid flagship",
                     "tier": "paid",
                     "available": false
                 }
@@ -2621,7 +2522,15 @@ mod tests {
         // 1. None (Auto) must stay None — never overwritten with first model.
         seed_selected(None);
         assert_eq!(client.cached_selected_model_id(), None);
-        let _ = client.fetch_virtual_models().unwrap();
+        let models = client.fetch_virtual_models().unwrap();
+        assert_eq!(models[1].description.as_deref(), Some("Paid flagship"));
+        assert_eq!(
+            select_best_available_model(&models, Some("ruum-pro"))
+                .unwrap()
+                .id,
+            "ruum-fast"
+        );
+        assert!(select_best_available_model(&models[1..], None).is_none());
         assert_eq!(db.load_cloud_state().unwrap().selected_model_id, None);
         assert_eq!(client.cached_selected_model_id(), None);
 
@@ -2649,24 +2558,14 @@ mod tests {
     }
 
     #[test]
-    fn create_purchase_timeout_constant_and_request_no_generation() {
-        assert_eq!(CLOUD_BILLING_TIMEOUT, Duration::from_mins(2));
-        assert_eq!(CLOUD_CONTROL_TIMEOUT, Duration::from_mins(2));
-        assert_eq!(CLOUD_CONNECT_TIMEOUT, Duration::from_mins(1));
-        let req_a = generate_purchase_request_no();
-        let req_b = generate_purchase_request_no();
-        assert!(req_a.starts_with("req_"));
-        assert_eq!(req_a.len(), 36);
-        assert!(req_b.starts_with("req_"));
-        assert_ne!(req_a, req_b);
-    }
-
-    #[test]
     fn create_purchase_with_request_no_does_not_retry_503_504_or_timeouts() {
         let exp = future_ts();
         for (status, code, req_no) in [
             (503_u16, "BILLING_UNAVAILABLE", "req_no_retry_503"),
             (504_u16, "COMMON_UPSTREAM_TIMEOUT", "req_no_retry_504"),
+            (400_u16, "BILLING_INVALID_SKU", "req_no_retry_400"),
+            (409_u16, "COMMON_IDEMPOTENCY_CONFLICT", "req_no_retry_409"),
+            (503_u16, "BILLING_PRODUCT_DISABLED", "req_no_retry_disabled"),
         ] {
             let temp = tempfile::tempdir().unwrap();
             let server = StubServer::start(vec![
@@ -2853,106 +2752,5 @@ mod tests {
         .unwrap();
         assert!(!client.cached_plans_need_refresh(now, 3600));
         assert!(client.cached_plans_need_refresh(now + 1, 3600));
-    }
-
-    #[test]
-    fn create_purchase_with_request_no_does_not_retry_400_409_or_disabled() {
-        let exp = future_ts();
-        for (status, code) in [
-            (400_u16, "BILLING_INVALID_SKU"),
-            (409_u16, "COMMON_IDEMPOTENCY_CONFLICT"),
-            (503_u16, "BILLING_PRODUCT_DISABLED"),
-        ] {
-            let temp = tempfile::tempdir().unwrap();
-            let server = StubServer::start(vec![
-                StubResponse::json(
-                    status,
-                    &json!({
-                        "code": code,
-                        "message": "non-retryable billing error",
-                        "data": null,
-                        "traceId": "tr-no-retry"
-                    }),
-                ),
-                StubResponse::json(
-                    200,
-                    &json!({
-                        "code": "OK",
-                        "message": "unexpected second attempt",
-                        "data": {
-                            "decision": "PENDING",
-                            "outRequestNo": "req_should_not_send"
-                        }
-                    }),
-                ),
-            ]);
-            let (client, db, creds) =
-                test_client(temp.path(), &server.base_url);
-            let _ = creds.load_or_create_cloud_signing_key().unwrap();
-            db.save_cloud_state(&CloudState {
-                gateway_base_url: server.base_url.clone(),
-                device_id: Some("dev_1".to_owned()),
-                subject_id: Some("sub_1".to_owned()),
-                access_token: Some("jwt-valid".to_owned()),
-                token_expires_at_secs: exp,
-                ..CloudState::default()
-            })
-            .unwrap();
-
-            let err = client
-                .create_purchase_with_request_no("sku_month", "req_once")
-                .unwrap_err();
-            assert_eq!(err.http_status, Some(status));
-            assert_eq!(err.code.as_deref(), Some(code));
-            let reqs = server.recorded();
-            assert_eq!(reqs.len(), 1, "must not retry {status} {code}");
-            assert_eq!(
-                reqs[0].json_body()["outRequestNo"].as_str(),
-                Some("req_once")
-            );
-        }
-    }
-
-    #[test]
-    fn fetch_billing_plans_retries_once_on_503() {
-        let temp = tempfile::tempdir().unwrap();
-        let server = StubServer::start(vec![
-            StubResponse::json(
-                503,
-                &json!({
-                    "code": "BILLING_UNAVAILABLE",
-                    "message": "temporary upstream blip",
-                    "data": null,
-                    "traceId": "tr-plans-503"
-                }),
-            ),
-            StubResponse::json(
-                200,
-                &json!({
-                    "code": "OK",
-                    "message": "success",
-                    "data": {
-                        "capabilityStatus": "ENABLED",
-                        "productName": "Ruum",
-                        "billingMode": "ONE_TIME_DURATION",
-                        "chargingOptions": [
-                            {
-                                "skuId": "sku_month",
-                                "displayName": "月卡",
-                                "price": "2.90",
-                                "durationPeriod": "MONTH"
-                            }
-                        ]
-                    },
-                    "traceId": "tr-plans-ok"
-                }),
-            ),
-        ]);
-
-        let (client, _db, _creds) = test_client(temp.path(), &server.base_url);
-        let plans = client.fetch_billing_plans().unwrap();
-        assert!(plans.is_available());
-        assert_eq!(plans.charging_options.len(), 1);
-        assert_eq!(server.recorded().len(), 2);
     }
 }

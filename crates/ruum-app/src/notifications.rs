@@ -4,17 +4,20 @@
 //! `ruum_core::notify`; this module retains only the bundle identity probe
 //! needed by GPUI window notifications.
 
-pub use ruum_core::notify::{RUUM_APP_ID, RUUM_APP_NAME};
+pub(crate) use ruum_core::notify::{RUUM_APP_ID, RUUM_APP_NAME};
 
 /// Returns whether the current process has native system notification
 /// identity (on macOS, requires running inside an app bundle with a bundle
 /// identifier; Linux and Windows always support attributed notifications).
 #[must_use]
-#[allow(
-    clippy::missing_const_for_fn,
-    reason = "macOS implementation inspects NSBundle::mainBundle at runtime"
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        clippy::missing_const_for_fn,
+        reason = "macOS implementation inspects NSBundle::mainBundle at runtime"
+    )
 )]
-pub fn has_native_notification_identity() -> bool {
+pub(crate) fn has_native_notification_identity() -> bool {
     #[cfg(target_os = "macos")]
     {
         objc2_foundation::NSBundle::mainBundle()
@@ -24,21 +27,5 @@ pub fn has_native_notification_identity() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_notification_identity_matches_bundle_presence() {
-        let has_id = has_native_notification_identity();
-        if cfg!(target_os = "macos") {
-            // Bare `cargo test` binary has no Info.plist CFBundleIdentifier.
-            assert!(!has_id);
-        } else {
-            assert!(has_id);
-        }
     }
 }

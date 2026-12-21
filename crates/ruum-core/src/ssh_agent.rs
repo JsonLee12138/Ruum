@@ -555,8 +555,9 @@ pub fn handle_agent_stream(
             break;
         }
 
-        let msg_type = msg_buf[0];
-        let payload = &msg_buf[1..];
+        let Some((&msg_type, payload)) = msg_buf.split_first() else {
+            continue;
+        };
 
         match msg_type {
             SSH2_AGENTC_REQUEST_IDENTITIES => {
@@ -680,23 +681,23 @@ fn process_sign_request(payload: &[u8], key: &PrivateKey) -> Option<Vec<u8>> {
     if payload.len() < 4 {
         return None;
     }
-    let key_len = u32::from_be_bytes(payload[0..4].try_into().ok()?) as usize;
+    let key_len =
+        u32::from_be_bytes(payload.get(0..4)?.try_into().ok()?) as usize;
     let offset1 = 4_usize.checked_add(key_len)?;
-    if payload.len() < offset1.checked_add(4)? {
-        return None;
-    }
-    let data_len =
-        u32::from_be_bytes(payload[offset1..offset1 + 4].try_into().ok()?)
-            as usize;
-    let offset2 = offset1 + 4;
+    let data_len = u32::from_be_bytes(
+        payload
+            .get(offset1..offset1.checked_add(4)?)?
+            .try_into()
+            .ok()?,
+    ) as usize;
+    let offset2 = offset1.checked_add(4)?;
     let offset3 = offset2.checked_add(data_len)?;
-    if payload.len() < offset3 {
-        return None;
-    }
-    let data = &payload[offset2..offset3];
+    let data = payload.get(offset2..offset3)?;
 
-    let flags = if payload.len() >= offset3.checked_add(4)? {
-        u32::from_be_bytes(payload[offset3..offset3 + 4].try_into().ok()?)
+    let flags = if let Some(end) = offset3.checked_add(4)
+        && let Some(flag_bytes) = payload.get(offset3..end)
+    {
+        u32::from_be_bytes(flag_bytes.try_into().ok()?)
     } else {
         0
     };

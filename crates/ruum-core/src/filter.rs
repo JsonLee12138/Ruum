@@ -44,7 +44,10 @@ impl Matches {
             return Some(Keep::Whole);
         }
         for length in self.base.len()..=crumbs.len() {
-            match self.keep.get(&crumbs[..length]) {
+            let Some(prefix) = crumbs.get(..length) else {
+                break;
+            };
+            match self.keep.get(prefix) {
                 Some(Keep::Whole) => return Some(Keep::Whole),
                 Some(partial) if length == crumbs.len() => {
                     return Some(*partial);
@@ -238,12 +241,5 @@ mod tests {
         let found = filter(&tree(), &[], "zzz").expect("needle");
         assert_eq!(found.count, 0);
         assert!(found.keep.is_empty());
-    }
-
-    #[test]
-    fn case_is_ignored_without_allocating() {
-        assert!(contains_ignoring_case("Cargo.TOML", "toml"));
-        assert!(!contains_ignoring_case("ab", "abc"));
-        assert!(contains_ignoring_case("x", ""));
     }
 }

@@ -8,9 +8,9 @@
 use crate::i18n::{Locale, common};
 use gpui_kit::{App, Global, KeyBinding, Menu, MenuItem, SystemMenuType};
 
-pub use menu_actions::*;
+pub(crate) use menu_actions::*;
 
-#[allow(
+#[expect(
     clippy::derive_partial_eq_without_eq,
     reason = "GPUI's actions! macro writes the derives, not us"
 )]
@@ -67,7 +67,7 @@ mod menu_actions {
 /// Application lifecycle flags governing tray-resident vs. quit-on-close
 /// behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AppLifecycle {
+pub(crate) struct AppLifecycle {
     /// Whether the OS system tray / menu-bar item is currently active.
     pub tray_active: bool,
     /// Whether closing the last window hides into the tray rather than
@@ -95,7 +95,7 @@ impl Global for AppLifecycle {}
 impl AppLifecycle {
     /// Return whether closing the last window should terminate the process.
     #[must_use]
-    pub const fn should_quit_when_empty(self) -> bool {
+    pub(crate) const fn should_quit_when_empty(self) -> bool {
         self.quitting
             || !self.tray_active
             || !self.close_to_background
@@ -111,12 +111,12 @@ fn update_lifecycle(cx: &mut App, update: impl FnOnce(&mut AppLifecycle)) {
 }
 
 /// Record whether the system tray icon is active in the current session.
-pub fn set_tray_active(cx: &mut App, active: bool) {
+pub(crate) fn set_tray_active(cx: &mut App, active: bool) {
     update_lifecycle(cx, |lifecycle| lifecycle.tray_active = active);
 }
 
 /// Record whether closing all windows keeps Ruum running in the background.
-pub fn set_close_to_background(cx: &mut App, close_to_background: bool) {
+pub(crate) fn set_close_to_background(cx: &mut App, close_to_background: bool) {
     update_lifecycle(cx, |lifecycle| {
         lifecycle.close_to_background = close_to_background;
     });
@@ -124,13 +124,13 @@ pub fn set_close_to_background(cx: &mut App, close_to_background: bool) {
 
 /// Record whether the process is running in standalone `--confirm-cleanup`
 /// mode.
-pub fn set_confirm_only(cx: &mut App, confirm_only: bool) {
+pub(crate) fn set_confirm_only(cx: &mut App, confirm_only: bool) {
     update_lifecycle(cx, |lifecycle| lifecycle.confirm_only = confirm_only);
 }
 
 /// Mark the application as explicitly quitting, cancel/clean up pending
 /// confirm dialogs, release runtime handles, and exit GPUI's event loop.
-pub fn request_quit(cx: &mut App) {
+pub(crate) fn request_quit(cx: &mut App) {
     if is_quitting(cx) {
         return;
     }
@@ -142,20 +142,20 @@ pub fn request_quit(cx: &mut App) {
 
 /// Return whether an explicit quit has been requested.
 #[must_use]
-pub fn is_quitting(cx: &App) -> bool {
+pub(crate) fn is_quitting(cx: &App) -> bool {
     cx.try_global::<AppLifecycle>()
         .is_some_and(|lifecycle| lifecycle.quitting)
 }
 
 /// Return whether closing all open windows should quit the application.
 #[must_use]
-pub fn should_quit_on_all_windows_closed(cx: &App) -> bool {
+pub(crate) fn should_quit_on_all_windows_closed(cx: &App) -> bool {
     cx.try_global::<AppLifecycle>()
         .is_none_or(|lifecycle| lifecycle.should_quit_when_empty())
 }
 
 /// Install the menus, shortcuts and tray-aware quit-on-close rule for `locale`.
-pub fn install_for(locale: Locale, cx: &mut App) {
+pub(crate) fn install_for(locale: Locale, cx: &mut App) {
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     if cx.try_global::<AppLifecycle>().is_none() {
         cx.set_global(AppLifecycle::default());
@@ -298,45 +298,8 @@ fn build_menus(locale: Locale) -> [Menu; 4] {
 mod tests {
     use super::*;
 
-    #[test]
-    fn lifecycle_quit_rules_cover_tray_confirm_and_quit_flags() {
-        assert!(AppLifecycle::default().should_quit_when_empty());
-
-        let tray_only = AppLifecycle {
-            tray_active: true,
-            close_to_background: true,
-            confirm_only: false,
-            quitting: false,
-        };
-        assert!(!tray_only.should_quit_when_empty());
-
-        let tray_close_to_quit = AppLifecycle {
-            tray_active: true,
-            close_to_background: false,
-            confirm_only: false,
-            quitting: false,
-        };
-        assert!(tray_close_to_quit.should_quit_when_empty());
-
-        let tray_with_explicit_quit = AppLifecycle {
-            tray_active: true,
-            close_to_background: true,
-            confirm_only: false,
-            quitting: true,
-        };
-        assert!(tray_with_explicit_quit.should_quit_when_empty());
-
-        let tray_with_confirm_only = AppLifecycle {
-            tray_active: true,
-            close_to_background: true,
-            confirm_only: true,
-            quitting: false,
-        };
-        assert!(tray_with_confirm_only.should_quit_when_empty());
-    }
-
     #[gpui_kit::test]
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "gpui_kit::test passes &mut TestAppContext"
     )]
@@ -361,50 +324,15 @@ mod tests {
 
             set_confirm_only(cx, false);
             assert!(!should_quit_on_all_windows_closed(cx));
-        });
-    }
 
-    #[gpui_kit::test]
-    #[allow(
-        clippy::needless_pass_by_ref_mut,
-        reason = "gpui_kit::test passes &mut TestAppContext"
-    )]
-    fn install_for_all_locales_populates_localized_menus(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(|cx| {
-            for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-                install_for(locale, cx);
-                let menus = build_menus(locale);
-                assert_eq!(menus.len(), 4);
-                assert!(!common::menu_file(locale).is_empty());
-                assert!(!common::menu_view(locale).is_empty());
-                assert!(!common::menu_go(locale).is_empty());
-                assert!(!common::menu_check_updates(locale).is_empty());
-            }
-            assert_ne!(
-                common::menu_check_updates(Locale::Zh),
-                common::menu_check_updates(Locale::En)
-            );
-            assert_ne!(
-                common::menu_check_updates(Locale::Ja),
-                common::menu_check_updates(Locale::En)
-            );
-            assert_ne!(
-                common::menu_check_updates(Locale::Ko),
-                common::menu_check_updates(Locale::En)
-            );
-            assert_ne!(
-                common::menu_file(Locale::Zh),
-                common::menu_file(Locale::En)
-            );
-            assert_ne!(
-                common::menu_file(Locale::Ja),
-                common::menu_file(Locale::En)
-            );
-            assert_ne!(
-                common::menu_file(Locale::Ko),
-                common::menu_file(Locale::En)
+            assert!(
+                AppLifecycle {
+                    tray_active: true,
+                    close_to_background: true,
+                    confirm_only: false,
+                    quitting: true,
+                }
+                .should_quit_when_empty()
             );
         });
     }

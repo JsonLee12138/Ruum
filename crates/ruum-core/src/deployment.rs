@@ -87,16 +87,15 @@ pub(crate) fn deploy_with_progress(
     let hello = control_line(input)?;
     progress(crate::remote_progress::Stage::CheckingHelper);
     let parts: Vec<_> = hello.split_whitespace().collect();
-    if parts.len() != 3 || parts[0] != "RUUM_BOOTSTRAP_V1" {
+    let ["RUUM_BOOTSTRAP_V1", os, raw_arch] = parts.as_slice() else {
         return Err(io::Error::other("unexpected SSH deployment handshake"));
-    }
-    if parts[1] != "Linux" {
+    };
+    if *os != "Linux" {
         return Err(io::Error::other(format!(
-            "embedded scanners support Linux, not {}",
-            parts[1],
+            "embedded scanners support Linux, not {os}",
         )));
     }
-    let arch = match parts[2] {
+    let arch = match *raw_arch {
         "x86_64" => "x86_64",
         "aarch64" | "arm64" => "aarch64",
         other => {

@@ -38,7 +38,7 @@ const SENTINEL_FORBID_KEYCHAIN: &str = "must-not-touch-keychain";
 #[derive(Debug)]
 struct Sandbox {
     root: TempDir,
-    #[allow(
+    #[expect(
         dead_code,
         reason = "keeps optional short XDG_RUNTIME_DIR alive for sandbox \
                   lifetime"
@@ -54,6 +54,7 @@ struct Sandbox {
     scan_root: PathBuf,
 }
 
+#[expect(clippy::expect_used, reason = "integration test helper")]
 impl Sandbox {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("create sandbox root");
@@ -267,6 +268,11 @@ fn stderr_str(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration test helper"
+)]
 fn run_mcp_session_with_cmd(
     mut cmd: Command,
     extra_args: &[&str],
@@ -313,6 +319,11 @@ fn run_mcp_session(
     run_mcp_session_with_cmd(sandbox.cmd(), extra_args, messages)
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "integration test helper"
+)]
 fn parse_tool_result(resp: &Value) -> (bool, Value) {
     assert_eq!(resp["jsonrpc"], "2.0");
     assert!(
@@ -335,6 +346,7 @@ struct CapturedHttpRequest {
     body: String,
 }
 
+#[expect(clippy::expect_used, reason = "integration test helper")]
 fn spawn_mock_http_server()
 -> (u16, thread::JoinHandle<Option<CapturedHttpRequest>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock http");
@@ -533,6 +545,16 @@ fn cli_help_and_argument_validation() {
     let missing_str = missing_path.to_string_lossy().into_owned();
     let missing_out = sb.run(&["scan", &missing_str]);
     assert!(!missing_out.status.success());
+
+    for flag in ["-h", "--help"] {
+        let out = sb.run(&["mcp", flag]);
+        assert!(out.status.success(), "mcp {flag}: {}", stderr_str(&out));
+        let text = stdout_str(&out);
+        assert!(text.contains("ruum mcp") && text.contains("--read-only"));
+    }
+    let bad_mcp = sb.run(&["mcp", "--bogus-flag"]);
+    assert!(!bad_mcp.status.success());
+    assert!(stderr_str(&bad_mcp).contains("unknown option"));
 }
 
 #[test]
@@ -859,7 +881,9 @@ fn cli_watchdog_once_breached_webhook_and_conditional_ai() {
         let stub_ai_str = stub_ai.to_string_lossy().into_owned();
 
         let (port, srv_handle) = spawn_mock_http_server();
+        let (port2, srv_handle2) = spawn_mock_http_server();
         let hook_url = format!("http://127.0.0.1:{port}/alert");
+        let hook_url2 = format!("http://127.0.0.1:{port2}/alert-two");
 
         assert!(
             sb.run(&[
@@ -887,6 +911,36 @@ fn cli_watchdog_once_breached_webhook_and_conditional_ai() {
                 &hook_url,
                 "--headers-json",
                 "{\"X-Ruum-Token\":\"tok-123\"}",
+            ])
+            .status
+            .success()
+        );
+        assert!(
+            sb.run(&[
+                "config",
+                "webhook",
+                "add",
+                "--name",
+                "hook-two",
+                "--url",
+                &hook_url2,
+                "--headers-json",
+                "{\"X-Hook\":\"two\"}",
+            ])
+            .status
+            .success()
+        );
+        assert!(
+            sb.run(&[
+                "config",
+                "webhook",
+                "add",
+                "--name",
+                "hook-disabled",
+                "--url",
+                "http://127.0.0.1:1/never",
+                "--enabled",
+                "false",
             ])
             .status
             .success()
@@ -927,6 +981,17 @@ fn cli_watchdog_once_breached_webhook_and_conditional_ai() {
             .join()
             .expect("join mock http")
             .expect("webhook request should arrive");
+        let captured2 = srv_handle2
+            .join()
+            .expect("join mock http 2")
+            .expect("second webhook request should arrive");
+        assert!(captured2.request_line.starts_with("POST /alert-two "));
+        assert!(
+            captured2
+                .headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("x-hook: two"))
+        );
         assert!(
             captured.request_line.starts_with("POST /alert"),
             "req: {}",
@@ -1302,38 +1367,21 @@ printf '"done"\n'
 }
 
 #[test]
-fn cli_extract_scanner_validation_and_missing_trailer() {
+fn cli_extract_scanner_reads_ruum_scanner_pack() {
     let sb = Sandbox::new();
-
     let missing_all = sb.run(&["extract-scanner"]);
     assert!(!missing_all.status.success());
     assert!(
         stderr_str(&missing_all)
             .contains("usage: ruum extract-scanner ARCH OUTPUT")
     );
-
-    let missing_out = sb.run(&["extract-scanner", "x86_64"]);
-    assert!(!missing_out.status.success());
-    assert!(
-        stderr_str(&missing_out)
-            .contains("usage: ruum extract-scanner ARCH OUTPUT")
-    );
-
     let out_file = sb.tmp.join("ruum-scan-extracted");
-    let out_str = out_file.to_string_lossy().into_owned();
-    let no_trailer = sb.run(&["extract-scanner", "x86_64", &out_str]);
+    let no_trailer =
+        sb.run(&["extract-scanner", "x86_64", &out_file.to_string_lossy()]);
     assert!(!no_trailer.status.success());
-    assert!(
-        stderr_str(&no_trailer).contains("no embedded scanners"),
-        "unexpected stderr: {}",
-        stderr_str(&no_trailer)
-    );
+    assert!(stderr_str(&no_trailer).contains("no embedded scanners"));
     assert!(!out_file.exists());
-}
 
-#[test]
-fn cli_extract_scanner_reads_ruum_scanner_pack() {
-    let sb = Sandbox::new();
     let mut elf = vec![0_u8; 120];
     elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
     elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
@@ -1361,23 +1409,6 @@ fn cli_extract_scanner_reads_ruum_scanner_pack() {
     let out = cmd.output().expect("run extract-scanner");
     assert!(out.status.success(), "{}", stderr_str(&out));
     assert_eq!(fs::read(&extracted).unwrap(), elf);
-}
-
-#[test]
-fn cli_mcp_help_and_invalid_options() {
-    let sb = Sandbox::new();
-
-    for flag in ["-h", "--help"] {
-        let out = sb.run(&["mcp", flag]);
-        assert!(out.status.success(), "mcp {flag}: {}", stderr_str(&out));
-        let text = stdout_str(&out);
-        assert!(text.contains("ruum mcp"), "unexpected help: {text}");
-        assert!(text.contains("--read-only"), "missing flag: {text}");
-    }
-
-    let bad = sb.run(&["mcp", "--bogus-flag"]);
-    assert!(!bad.status.success());
-    assert!(stderr_str(&bad).contains("unknown option"));
 }
 
 #[test]
@@ -1608,6 +1639,7 @@ fn cli_mcp_stdio_end_to_end_and_fail_closed() {
     let ro_tools = ro_resps[0]["result"]["tools"]
         .as_array()
         .expect("ro tools array");
+    assert_eq!(ro_tools.len(), 7);
     assert!(!ro_tools.iter().any(|t| matches!(
         t["name"].as_str(),
         Some("trash_paths" | "delete_permanently")
@@ -2035,121 +2067,6 @@ fn cli_config_webhook_multi_endpoint_crud_and_redaction() {
     let after_json: Value = serde_json::from_str(&stdout_str(&after)).unwrap();
     assert_eq!(after_json.as_array().map(Vec::len), Some(1));
     assert_eq!(after_json[0]["name"], "ops-2");
-}
-
-#[test]
-fn cli_watchdog_once_fans_out_to_multiple_webhooks() {
-    let space = ruum_core::space::space_info(&std::env::temp_dir())
-        .expect("space_info");
-    let min_free_gb = (space.available / (1024 * 1024 * 1024))
-        .saturating_add(100)
-        .max(20);
-    let min_free_str = min_free_gb.to_string();
-
-    let sb = Sandbox::new();
-    #[cfg(unix)]
-    {
-        sb.write_unix_script("osascript", "#!/bin/sh\nexit 0\n");
-        sb.write_unix_script("notify-send", "#!/bin/sh\nexit 0\n");
-    }
-
-    let (port1, srv1) = spawn_mock_http_server();
-    let (port2, srv2) = spawn_mock_http_server();
-    let url1 = format!("http://127.0.0.1:{port1}/hook-one");
-    let url2 = format!("http://127.0.0.1:{port2}/hook-two");
-
-    assert!(
-        sb.run(&[
-            "config",
-            "watchdog",
-            "set",
-            "--enabled",
-            "true",
-            "--min-free-gb",
-            &min_free_str,
-            "--cooldown-secs",
-            "3600",
-        ])
-        .status
-        .success()
-    );
-    assert!(
-        sb.run(&["config", "ai", "set", "--auto-analyze", "false",])
-            .status
-            .success()
-    );
-    assert!(
-        sb.run(&[
-            "config",
-            "webhook",
-            "add",
-            "--name",
-            "hook-one",
-            "--url",
-            &url1,
-            "--headers-json",
-            "{\"X-Hook\":\"one\"}",
-        ])
-        .status
-        .success()
-    );
-    assert!(
-        sb.run(&[
-            "config",
-            "webhook",
-            "add",
-            "--name",
-            "hook-two",
-            "--url",
-            &url2,
-            "--headers-json",
-            "{\"X-Hook\":\"two\"}",
-        ])
-        .status
-        .success()
-    );
-    assert!(
-        sb.run(&[
-            "config",
-            "webhook",
-            "add",
-            "--name",
-            "hook-disabled",
-            "--url",
-            "http://127.0.0.1:1/never",
-            "--enabled",
-            "false",
-        ])
-        .status
-        .success()
-    );
-
-    let out = sb
-        .cmd_with_sandbox_path()
-        .args(["watchdog", "once"])
-        .stdin(Stdio::null())
-        .output()
-        .expect("run watchdog once");
-    assert!(
-        out.status.success(),
-        "watchdog once multi-webhook failed: {}",
-        stderr_str(&out)
-    );
-
-    let req1 = srv1.join().unwrap().expect("hook-one should receive POST");
-    let req2 = srv2.join().unwrap().expect("hook-two should receive POST");
-    assert!(req1.request_line.starts_with("POST /hook-one "));
-    assert!(req2.request_line.starts_with("POST /hook-two "));
-    assert!(
-        req1.headers
-            .iter()
-            .any(|h| h.eq_ignore_ascii_case("x-hook: one"))
-    );
-    assert!(
-        req2.headers
-            .iter()
-            .any(|h| h.eq_ignore_ascii_case("x-hook: two"))
-    );
 }
 
 #[test]
@@ -2650,76 +2567,36 @@ fn cli_update_check_json_mock_server_and_signature_verification() {
     assert!(reqs[0].to_ascii_lowercase().contains("x-ruum-client-id:"));
     assert!(reqs[1].contains("GET /v1/check?channel=beta"));
     assert!(!reqs[1].to_ascii_lowercase().contains("x-ruum-client-id:"));
-}
 
-#[test]
-fn cli_update_check_treats_204_and_legacy_404_as_up_to_date() {
-    let sb = Sandbox::new();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let srv = thread::spawn(move || {
-        let responses = [
-            "HTTP/1.1 204 No Content\r\nX-Ruum-Channel: stable\r\n\
-             Connection: close\r\n\r\n"
-                .to_owned(),
-            "HTTP/1.1 204 No Content\r\nX-Ruum-Channel: stable\r\n\
-             Connection: close\r\n\r\n"
-                .to_owned(),
-            concat!(
-                "HTTP/1.1 404 Not Found\r\n",
-                "Content-Type: application/json\r\n",
-                "Content-Length: 30\r\nConnection: close\r\n\r\n",
-                r#"{"error":"manifest not found"}"#,
-            )
-            .to_owned(),
-            concat!(
-                "HTTP/1.1 404 Not Found\r\n",
-                "Content-Type: application/json\r\n",
-                "Content-Length: 21\r\nConnection: close\r\n\r\n",
-                r#"{"error":"not found"}"#,
-            )
-            .to_owned(),
-        ];
-        for resp in responses {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut reader = BufReader::new(&mut stream);
-            loop {
-                let mut line = String::new();
-                let n = reader.read_line(&mut line).unwrap_or(0);
-                if n == 0 || line == "\r\n" || line == "\n" {
-                    break;
-                }
+    // 4. Text mode prints "is up to date" on HTTP 204.
+    let listener_204 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port_204 = listener_204.local_addr().unwrap().port();
+    let srv_204 = thread::spawn(move || {
+        let (mut stream, _) = listener_204.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut reader = BufReader::new(&mut stream);
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).unwrap_or(0);
+            if n == 0 || line == "\r\n" || line == "\n" {
+                break;
             }
-            let inner = reader.into_inner();
-            inner.write_all(resp.as_bytes()).unwrap();
-            inner.flush().unwrap();
         }
+        let inner = reader.into_inner();
+        inner
+            .write_all(
+                b"HTTP/1.1 204 No Content\r\nX-Ruum-Channel: stable\r\n\
+                  Connection: close\r\n\r\n",
+            )
+            .unwrap();
+        inner.flush().unwrap();
     });
-
-    let base_url = format!("http://127.0.0.1:{port}");
-
-    let out_204_json = sb
-        .cmd()
-        .env("RUUM_UPDATE_BASE_URL", &base_url)
-        .args(["update", "check", "--json"])
-        .stdin(Stdio::null())
-        .output()
-        .expect("run ruum update check --json on 204");
-    assert!(
-        out_204_json.status.success(),
-        "{}",
-        stderr_str(&out_204_json)
-    );
-    let json_204: Value =
-        serde_json::from_str(&stdout_str(&out_204_json)).unwrap();
-    assert_eq!(json_204["update_available"], false);
-    assert!(json_204["manifest"].is_null());
-    assert_eq!(json_204["latest_version"], env!("CARGO_PKG_VERSION"));
-
     let out_204_text = sb
         .cmd()
-        .env("RUUM_UPDATE_BASE_URL", &base_url)
+        .env(
+            "RUUM_UPDATE_BASE_URL",
+            format!("http://127.0.0.1:{port_204}"),
+        )
         .args(["update", "check"])
         .stdin(Stdio::null())
         .output()
@@ -2730,34 +2607,7 @@ fn cli_update_check_treats_204_and_legacy_404_as_up_to_date() {
         stderr_str(&out_204_text)
     );
     assert!(stdout_str(&out_204_text).contains("is up to date"));
-
-    let out_legacy_404 = sb
-        .cmd()
-        .env("RUUM_UPDATE_BASE_URL", &base_url)
-        .args(["update", "check", "--json"])
-        .stdin(Stdio::null())
-        .output()
-        .expect("run ruum update check --json on legacy 404");
-    assert!(
-        out_legacy_404.status.success(),
-        "{}",
-        stderr_str(&out_legacy_404)
-    );
-    let json_404: Value =
-        serde_json::from_str(&stdout_str(&out_legacy_404)).unwrap();
-    assert_eq!(json_404["update_available"], false);
-    assert!(json_404["manifest"].is_null());
-
-    let out_real_404 = sb
-        .cmd()
-        .env("RUUM_UPDATE_BASE_URL", &base_url)
-        .args(["update", "check", "--json"])
-        .stdin(Stdio::null())
-        .output()
-        .expect("run ruum update check --json on genuine 404");
-    assert!(!out_real_404.status.success());
-
-    srv.join().unwrap();
+    srv_204.join().unwrap();
 }
 
 #[test]

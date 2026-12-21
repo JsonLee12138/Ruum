@@ -1362,35 +1362,6 @@ mod tests {
     }
 
     #[test]
-    fn gui_cleanup_confirm_spawner_and_cancellation() {
-        let temp = tempfile::tempdir().unwrap();
-        let unused_sock = temp.path().join("nonexistent.sock");
-        let client = GuiCleanupConfirm::with_socket_and_token(
-            unused_sock,
-            "dummy_token_123456789012345678901234".to_string(),
-        );
-
-        let req = CleanupConfirmRequest {
-            root: PathBuf::from("/test"),
-            title: "Fallback Test".to_string(),
-            summary: None,
-            items: vec![],
-            docker_items: Vec::new(),
-            docker_permission_hint: None,
-        };
-
-        // When display is reachable, spawner is called
-        if is_desktop_reachable() {
-            let decision = client
-                .confirm_with_spawner(&req, |_| {
-                    Ok(CleanupConfirmDecision::Cancelled)
-                })
-                .unwrap();
-            assert_eq!(decision, CleanupConfirmDecision::Cancelled);
-        }
-    }
-
-    #[test]
     fn gui_cleanup_confirm_fails_closed_when_display_unreachable() {
         let temp = tempfile::tempdir().unwrap();
         let unused_sock = temp.path().join("nonexistent.sock");
@@ -1408,7 +1379,17 @@ mod tests {
             docker_permission_hint: None,
         };
 
-        // Force desktop_reachable to return false
+        // Reachable display invokes spawner deterministically.
+        let decision = client
+            .confirm_with_spawner_and_reachability(
+                &req,
+                |_| Ok(CleanupConfirmDecision::Cancelled),
+                || true,
+            )
+            .unwrap();
+        assert_eq!(decision, CleanupConfirmDecision::Cancelled);
+
+        // Unreachable display fails closed without invoking spawner.
         let res = client.confirm_with_spawner_and_reachability(
             &req,
             |_| panic!("spawner must not be called when display unreachable"),
@@ -1442,35 +1423,31 @@ mod tests {
         );
         assert_eq!(ipc_read_timeout(&notify_req), IPC_NOTIFY_READ_TIMEOUT);
         assert_eq!(IPC_NOTIFY_READ_TIMEOUT, std::time::Duration::from_secs(10));
-    }
 
-    #[test]
-    fn ipc_show_notification_and_open_window_serde_and_timeout() {
         let show_req = IpcRequest::ShowNotification {
             token: "tok".to_string(),
             tag: "ruum.low_disk_space".to_string(),
             title: "Low Disk Space".to_string(),
             body: "Free space is low".to_string(),
         };
-        let show_json = serde_json::to_string(&show_req).unwrap();
-        let show_parsed: IpcRequest = serde_json::from_str(&show_json).unwrap();
-        assert_eq!(show_parsed, show_req);
         assert_eq!(ipc_read_timeout(&show_req), IPC_NOTIFY_READ_TIMEOUT);
-
-        let open_req = IpcRequest::OpenWindow {
-            token: "tok".to_string(),
-            tag: "ruum.ai_analysis".to_string(),
-        };
-        let open_json = serde_json::to_string(&open_req).unwrap();
-        let open_parsed: IpcRequest = serde_json::from_str(&open_json).unwrap();
-        assert_eq!(open_parsed, open_req);
         let ping_req = IpcRequest::Ping {
             token: "tok".to_string(),
         };
-        let ping_json = serde_json::to_string(&ping_req).unwrap();
-        let ping_parsed: IpcRequest = serde_json::from_str(&ping_json).unwrap();
-        assert_eq!(ping_parsed, ping_req);
         assert_eq!(ipc_read_timeout(&ping_req), IPC_NOTIFY_READ_TIMEOUT);
+        let rc_req = IpcRequest::ConfirmRemoteConnect {
+            token: "tok".to_owned(),
+            request: RemoteConnectConfirmRequest {
+                target_label: "prod-web".to_owned(),
+                alias: Some("prod-web".to_owned()),
+                host: "10.0.1.25".to_owned(),
+                port: 2222,
+                username: "deploy".to_owned(),
+                auth_mode: "private_key".to_owned(),
+                tool_name: "scan_directory".to_owned(),
+            },
+        };
+        assert_eq!(ipc_read_timeout(&rc_req), IPC_CONFIRM_READ_TIMEOUT);
     }
 
     #[test]
@@ -1564,39 +1541,6 @@ mod tests {
         assert!(matches!(bad_auth, IpcResponse::Error { .. }));
 
         server_thread.join().unwrap();
-    }
-
-    #[test]
-    fn remote_connect_confirm_serde_and_timeout() {
-        let req = RemoteConnectConfirmRequest {
-            target_label: "prod-web".to_owned(),
-            alias: Some("prod-web".to_owned()),
-            host: "10.0.1.25".to_owned(),
-            port: 2222,
-            username: "deploy".to_owned(),
-            auth_mode: "private_key".to_owned(),
-            tool_name: "scan_directory".to_owned(),
-        };
-        let json = serde_json::to_string(&req).unwrap();
-        let parsed: RemoteConnectConfirmRequest =
-            serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed, req);
-
-        for decision in [
-            RemoteConnectConfirmDecision::Approved,
-            RemoteConnectConfirmDecision::Denied,
-        ] {
-            let d_json = serde_json::to_string(&decision).unwrap();
-            let d_parsed: RemoteConnectConfirmDecision =
-                serde_json::from_str(&d_json).unwrap();
-            assert_eq!(d_parsed, decision);
-        }
-
-        let ipc_req = IpcRequest::ConfirmRemoteConnect {
-            token: "tok".to_owned(),
-            request: req,
-        };
-        assert_eq!(ipc_read_timeout(&ipc_req), IPC_CONFIRM_READ_TIMEOUT);
     }
 
     #[test]

@@ -4,11 +4,11 @@ use ruum_core::size::human_count;
 
 use crate::i18n::{Locale, pick};
 
-pub const fn selection_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn selection_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Selection", "当前选中", "選択中", "선택 항목")
 }
 
-pub const fn selection_empty(locale: Locale) -> &'static str {
+pub(crate) const fn selection_empty(locale: Locale) -> &'static str {
     pick(
         locale,
         "Point at a tile or select one with the arrows",
@@ -18,16 +18,16 @@ pub const fn selection_empty(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn unit_files(locale: Locale) -> &'static str {
+pub(crate) const fn unit_files(locale: Locale) -> &'static str {
     pick(locale, "files", "个文件", "ファイル", "개 파일")
 }
 
-pub const fn git_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn git_eyebrow(locale: Locale) -> &'static str {
     let _ = locale;
     "Git"
 }
 
-pub const fn git_not_readable(locale: Locale) -> &'static str {
+pub(crate) const fn git_not_readable(locale: Locale) -> &'static str {
     pick(
         locale,
         "not readable",
@@ -37,7 +37,7 @@ pub const fn git_not_readable(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn git_asking(locale: Locale) -> &'static str {
+pub(crate) const fn git_asking(locale: Locale) -> &'static str {
     pick(
         locale,
         "asking\u{2026}",
@@ -47,27 +47,27 @@ pub const fn git_asking(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn kind_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn kind_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Kind", "类型", "種類", "종류")
 }
 
-pub const fn of_scan_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn of_scan_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Of scan", "占比", "割合", "비율")
 }
 
-pub const fn files_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn files_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Files", "文件数", "ファイル数", "파일 수")
 }
 
-pub const fn last_write_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn last_write_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Last write", "最近修改", "最終更新", "마지막 수정")
 }
 
-pub const fn badge_marked(locale: Locale) -> &'static str {
+pub(crate) const fn badge_marked(locale: Locale) -> &'static str {
     pick(locale, "Marked", "已标记", "マーク済み", "표시됨")
 }
 
-pub fn badge_goes_with(ancestor: &str, locale: Locale) -> String {
+pub(crate) fn badge_goes_with(ancestor: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Goes with {ancestor}"),
         Locale::Zh => format!("随 {ancestor} 一同清理"),
@@ -76,7 +76,7 @@ pub fn badge_goes_with(ancestor: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn badge_partly_unreadable(locale: Locale) -> &'static str {
+pub(crate) const fn badge_partly_unreadable(locale: Locale) -> &'static str {
     pick(
         locale,
         "Partly unreadable",
@@ -86,11 +86,11 @@ pub const fn badge_partly_unreadable(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn action_open(locale: Locale) -> &'static str {
+pub(crate) const fn action_open(locale: Locale) -> &'static str {
     pick(locale, "Open", "打开", "開く", "열기")
 }
 
-pub fn action_unmark_ancestor(name: &str, locale: Locale) -> String {
+pub(crate) fn action_unmark_ancestor(name: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Unmark {name}"),
         Locale::Zh => format!("取消标记 {name}"),
@@ -99,11 +99,11 @@ pub fn action_unmark_ancestor(name: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn action_unmark(locale: Locale) -> &'static str {
+pub(crate) const fn action_unmark(locale: Locale) -> &'static str {
     pick(locale, "Unmark", "取消标记", "マーク解除", "표시 해제")
 }
 
-pub const fn action_mark_for_removal(locale: Locale) -> &'static str {
+pub(crate) const fn action_mark_for_removal(locale: Locale) -> &'static str {
     pick(
         locale,
         "Mark for removal",
@@ -113,7 +113,7 @@ pub const fn action_mark_for_removal(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn worth_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn worth_eyebrow(locale: Locale) -> &'static str {
     pick(
         locale,
         "Worth a look",
@@ -123,7 +123,7 @@ pub const fn worth_eyebrow(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn worth_empty_done(locale: Locale) -> &'static str {
+pub(crate) const fn worth_empty_done(locale: Locale) -> &'static str {
     pick(
         locale,
         "Nothing obviously disposable",
@@ -133,7 +133,7 @@ pub const fn worth_empty_done(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn worth_empty_waiting(locale: Locale) -> &'static str {
+pub(crate) const fn worth_empty_waiting(locale: Locale) -> &'static str {
     pick(
         locale,
         "Waiting for the scan",
@@ -143,7 +143,7 @@ pub const fn worth_empty_waiting(locale: Locale) -> &'static str {
     )
 }
 
-pub fn insight_worktrees(
+pub(crate) fn insight_worktrees(
     count: usize,
     oldest_days: u64,
     locale: Locale,
@@ -165,7 +165,7 @@ pub fn insight_worktrees(
     }
 }
 
-pub fn insight_stale_title(
+pub(crate) fn insight_stale_title(
     tail: &str,
     stale_days: u64,
     locale: Locale,
@@ -178,7 +178,7 @@ pub fn insight_stale_title(
     }
 }
 
-pub fn insight_stale_detail(count: usize, locale: Locale) -> String {
+pub(crate) fn insight_stale_detail(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => {
             let s = if count == 1 { "" } else { "s" };
@@ -190,7 +190,7 @@ pub fn insight_stale_detail(count: usize, locale: Locale) -> String {
     }
 }
 
-pub fn marked_header(count: usize, locale: Locale) -> String {
+pub(crate) fn marked_header(count: usize, locale: Locale) -> String {
     if count == 0 {
         return pick(locale, "Marked", "已标记", "マーク済み", "표시됨")
             .to_owned();
@@ -203,7 +203,7 @@ pub fn marked_header(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn marked_empty(locale: Locale) -> &'static str {
+pub(crate) const fn marked_empty(locale: Locale) -> &'static str {
     pick(
         locale,
         "Space marks the tile you point at",
@@ -213,7 +213,7 @@ pub const fn marked_empty(locale: Locale) -> &'static str {
     )
 }
 
-pub fn marked_more_on_review(extra: usize, locale: Locale) -> String {
+pub(crate) fn marked_more_on_review(extra: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("+{extra} more on the review screen"),
         Locale::Zh => format!("还有 {extra} 项，请在审核页面查看"),
@@ -222,7 +222,7 @@ pub fn marked_more_on_review(extra: usize, locale: Locale) -> String {
     }
 }
 
-pub fn marked_nested_blocked(
+pub(crate) fn marked_nested_blocked(
     covered: usize,
     blocked: usize,
     locale: Locale,
@@ -237,7 +237,7 @@ pub fn marked_nested_blocked(
     }
 }
 
-pub fn privacy_message(errors: u64, locale: Locale) -> String {
+pub(crate) fn privacy_message(errors: u64, locale: Locale) -> String {
     let count = human_count(errors);
     match locale {
         Locale::En => {
@@ -264,7 +264,7 @@ pub fn privacy_message(errors: u64, locale: Locale) -> String {
     }
 }
 
-pub const fn privacy_button(locale: Locale) -> &'static str {
+pub(crate) const fn privacy_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Open Privacy Settings",
@@ -274,7 +274,7 @@ pub const fn privacy_button(locale: Locale) -> &'static str {
     )
 }
 
-pub fn admin_unreadable(
+pub(crate) fn admin_unreadable(
     errors: u64,
     follow_links: bool,
     locale: Locale,
@@ -329,7 +329,7 @@ pub fn admin_unreadable(
     }
 }
 
-pub const fn admin_file_table(locale: Locale) -> &'static str {
+pub(crate) const fn admin_file_table(locale: Locale) -> &'static str {
     pick(
         locale,
         "Run as administrator to read the whole drive from its file table: \
@@ -342,7 +342,7 @@ pub const fn admin_file_table(locale: Locale) -> &'static str {
     )
 }
 
-pub fn admin_marks_warning(message: &str, locale: Locale) -> String {
+pub(crate) fn admin_marks_warning(message: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{message} Restarting drops the marks."),
         Locale::Zh => format!("{message} 重启将清空当前标记。"),
@@ -351,7 +351,7 @@ pub fn admin_marks_warning(message: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn admin_button(locale: Locale) -> &'static str {
+pub(crate) const fn admin_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Restart as Administrator",
@@ -361,11 +361,11 @@ pub const fn admin_button(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn disk_eyebrow(locale: Locale) -> &'static str {
+pub(crate) const fn disk_eyebrow(locale: Locale) -> &'static str {
     pick(locale, "Disk", "磁盘", "ディスク", "디스크")
 }
 
-pub const fn source_button(locale: Locale) -> &'static str {
+pub(crate) const fn source_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Source\u{2026}",
@@ -375,7 +375,7 @@ pub const fn source_button(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn free_space_unavailable(locale: Locale) -> &'static str {
+pub(crate) const fn free_space_unavailable(locale: Locale) -> &'static str {
     pick(
         locale,
         "Free space is not available here",
@@ -385,7 +385,7 @@ pub const fn free_space_unavailable(locale: Locale) -> &'static str {
     )
 }
 
-pub fn unit_free(unit: &str, locale: Locale) -> String {
+pub(crate) fn unit_free(unit: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{unit} free"),
         Locale::Zh => format!("{unit} 可用"),
@@ -394,7 +394,7 @@ pub fn unit_free(unit: &str, locale: Locale) -> String {
     }
 }
 
-pub fn arrow_free(available: &str, locale: Locale) -> String {
+pub(crate) fn arrow_free(available: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("\u{2192} {available} free"),
         Locale::Zh => format!("\u{2192} {available} 可用"),
@@ -403,7 +403,7 @@ pub fn arrow_free(available: &str, locale: Locale) -> String {
     }
 }
 
-pub fn not_counted_here(left_out: &str, locale: Locale) -> String {
+pub(crate) fn not_counted_here(left_out: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("not counted here: {left_out}"),
         Locale::Zh => format!("未计入此卷：{left_out}"),
@@ -412,7 +412,7 @@ pub fn not_counted_here(left_out: &str, locale: Locale) -> String {
     }
 }
 
-pub fn other_volumes(bytes: &str, locale: Locale) -> String {
+pub(crate) fn other_volumes(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{bytes} on other volumes"),
         Locale::Zh => format!("{bytes} 位于其他卷"),
@@ -421,7 +421,7 @@ pub fn other_volumes(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn unattributed_bytes(bytes: &str, locale: Locale) -> String {
+pub(crate) fn unattributed_bytes(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{bytes} could not be placed"),
         Locale::Zh => format!("{bytes} 无法归属卷"),
@@ -430,7 +430,7 @@ pub fn unattributed_bytes(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn used_amount(bytes: &str, locale: Locale) -> String {
+pub(crate) fn used_amount(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{bytes} used"),
         Locale::Zh => format!("已用 {bytes}"),
@@ -439,7 +439,7 @@ pub fn used_amount(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn total_amount(bytes: &str, locale: Locale) -> String {
+pub(crate) fn total_amount(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{bytes} total"),
         Locale::Zh => format!("共 {bytes}"),
@@ -448,7 +448,7 @@ pub fn total_amount(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn review_marked_button(
+pub(crate) fn review_marked_button(
     count: usize,
     reclaiming: &str,
     locale: Locale,

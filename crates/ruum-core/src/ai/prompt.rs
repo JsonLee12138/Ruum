@@ -565,47 +565,60 @@ fn is_shared_umbrella_dir(rel_segments: &[&str]) -> bool {
             "Music",
             "Public",
         ];
-        return TOP_UMBRELLAS
-            .iter()
-            .any(|u| rel_segments[0].eq_ignore_ascii_case(u));
+        return TOP_UMBRELLAS.iter().any(|u| {
+            rel_segments
+                .first()
+                .is_some_and(|s| s.eq_ignore_ascii_case(u))
+        });
     }
-    let last2 = (rel_segments[len - 2], rel_segments[len - 1]);
-    (last2.0.eq_ignore_ascii_case("Library")
-        && (last2.1.eq_ignore_ascii_case("Caches")
-            || last2.1.eq_ignore_ascii_case("Logs")
-            || last2.1.eq_ignore_ascii_case("pnpm")))
-        || (last2.0.eq_ignore_ascii_case("AppData")
-            && last2.1.eq_ignore_ascii_case("Local"))
-        || (last2.0.eq_ignore_ascii_case(".local")
-            && last2.1.eq_ignore_ascii_case("share"))
-        || (len >= 3
-            && rel_segments[len - 3].eq_ignore_ascii_case("AppData")
-            && rel_segments[len - 2].eq_ignore_ascii_case("Local")
-            && (rel_segments[len - 1].eq_ignore_ascii_case("pnpm")
-                || rel_segments[len - 1].eq_ignore_ascii_case("uv")))
-        || (len >= 3
-            && rel_segments[len - 3].eq_ignore_ascii_case(".local")
-            && rel_segments[len - 2].eq_ignore_ascii_case("share")
-            && rel_segments[len - 1].eq_ignore_ascii_case("pnpm"))
+    let (Some(&prev), Some(&last)) =
+        (rel_segments.get(len - 2), rel_segments.last())
+    else {
+        return false;
+    };
+    let prev2 = len
+        .checked_sub(3)
+        .and_then(|i| rel_segments.get(i))
+        .copied();
+    (prev.eq_ignore_ascii_case("Library")
+        && (last.eq_ignore_ascii_case("Caches")
+            || last.eq_ignore_ascii_case("Logs")
+            || last.eq_ignore_ascii_case("pnpm")))
+        || (prev.eq_ignore_ascii_case("AppData")
+            && last.eq_ignore_ascii_case("Local"))
+        || (prev.eq_ignore_ascii_case(".local")
+            && last.eq_ignore_ascii_case("share"))
+        || (prev2.is_some_and(|s| s.eq_ignore_ascii_case("AppData"))
+            && prev.eq_ignore_ascii_case("Local")
+            && (last.eq_ignore_ascii_case("pnpm")
+                || last.eq_ignore_ascii_case("uv")))
+        || (prev2.is_some_and(|s| s.eq_ignore_ascii_case(".local"))
+            && prev.eq_ignore_ascii_case("share")
+            && last.eq_ignore_ascii_case("pnpm"))
 }
 
 fn is_shared_umbrella_reclaim_parent(rel_segments: &[&str]) -> bool {
-    let len = rel_segments.len();
-    if len >= 2
-        && rel_segments[len - 2].eq_ignore_ascii_case("Library")
-        && (rel_segments[len - 1].eq_ignore_ascii_case("Caches")
-            || rel_segments[len - 1].eq_ignore_ascii_case("Logs"))
-    {
-        return true;
+    match rel_segments {
+        [.., parent, last]
+            if parent.eq_ignore_ascii_case("Library")
+                && (last.eq_ignore_ascii_case("Caches")
+                    || last.eq_ignore_ascii_case("Logs")) =>
+        {
+            true
+        }
+        [.., grand, parent, last]
+            if grand.eq_ignore_ascii_case("AppData")
+                && parent.eq_ignore_ascii_case("Local")
+                && last.eq_ignore_ascii_case("Temp") =>
+        {
+            true
+        }
+        _ => false,
     }
-    len >= 3
-        && rel_segments[len - 3].eq_ignore_ascii_case("AppData")
-        && rel_segments[len - 2].eq_ignore_ascii_case("Local")
-        && rel_segments[len - 1].eq_ignore_ascii_case("Temp")
 }
 
 fn is_downloads_rel(rel_segments: &[&str]) -> bool {
-    rel_segments.len() == 1 && rel_segments[0].eq_ignore_ascii_case("Downloads")
+    matches!(rel_segments, [only] if only.eq_ignore_ascii_case("Downloads"))
 }
 
 fn downloads_has_notable_subdir(tree: &Node, downloads_node: &Node) -> bool {
@@ -1482,11 +1495,14 @@ fn accumulate_tree_overview(
         if matches!(node.kind, NodeKind::Symlink | NodeKind::Other) {
             return;
         }
-        let slot = category_slot_index(node.category);
-        cat_totals[slot].0 = cat_totals[slot].0.saturating_add(node.bytes);
-        if node.reclaim.is_some() {
-            cat_totals[slot].1 = cat_totals[slot].1.saturating_add(node.bytes);
-            *hatched_total = hatched_total.saturating_add(node.bytes);
+        if let Some(entry) =
+            cat_totals.get_mut(category_slot_index(node.category))
+        {
+            entry.0 = entry.0.saturating_add(node.bytes);
+            if node.reclaim.is_some() {
+                entry.1 = entry.1.saturating_add(node.bytes);
+                *hatched_total = hatched_total.saturating_add(node.bytes);
+            }
         }
         return;
     }
@@ -1623,7 +1639,7 @@ fn format_treemap_overview_block(ptx: &PromptTreeContext<'_>) -> String {
         .iter()
         .copied()
         .filter_map(|cat| {
-            let (total, hatched) = cat_totals[category_slot_index(cat)];
+            let &(total, hatched) = cat_totals.get(category_slot_index(cat))?;
             (total > 0).then_some((cat, total, hatched))
         })
         .collect();
@@ -1889,12 +1905,14 @@ fn enrich_candidate_from_tree(
             collect_umbrella_sub_entries(ptx, &resolved_norm, &segments, node);
         return (None, true, subs);
     }
-    let project_active = if segments.len() >= 2
+    let project_active = if let Some((_, parent_segments)) =
+        segments.split_last()
+        && !parent_segments.is_empty()
         && is_project_artifact_node(node)
         && let Some((_, parent_node)) = resolve_node_in_tree(
             ptx.tree,
             &root_norm,
-            &segments[..segments.len() - 1],
+            parent_segments,
             ptx.target_os,
         ) {
         project_source_active_modified(parent_node)
@@ -2443,22 +2461,6 @@ pub(crate) fn build_v2_prompt_parts_scoped(
     (instruction, user_prompt)
 }
 
-#[cfg(test)]
-pub(super) fn build_v2_prompt_parts(
-    ctx: &PromptContext<'_>,
-    tool_mode: PromptToolMode<'_>,
-    cand_block: &str,
-    docker_block: &str,
-) -> (String, String) {
-    build_v2_prompt_parts_scoped(
-        ctx,
-        tool_mode,
-        PromptSystemScope::Full,
-        cand_block,
-        docker_block,
-    )
-}
-
 fn format_tree_candidates_block(
     candidates: &TreeCandidates,
     now_secs: u64,
@@ -2569,22 +2571,6 @@ pub(crate) fn build_direct_api_analysis_prompt_parts_scoped(
         ctx,
         PromptToolMode::DirectTools,
         system_scope,
-        candidates,
-        docker,
-        tree,
-    )
-}
-
-#[cfg(test)]
-pub(super) fn build_direct_api_analysis_prompt_with_context(
-    ctx: &PromptContext<'_>,
-    candidates: &[ReclaimCandidateSummary],
-    docker: Option<&DockerUsageSummary>,
-    tree: Option<&Node>,
-) -> (String, String) {
-    build_direct_api_analysis_prompt_parts_scoped(
-        ctx,
-        PromptSystemScope::Full,
         candidates,
         docker,
         tree,

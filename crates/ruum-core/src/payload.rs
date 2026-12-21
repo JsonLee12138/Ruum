@@ -304,31 +304,52 @@ pub fn write_pack(
     std::fs::rename(&tmp, out)
 }
 
+fn read_le_bytes<const N: usize>(
+    bytes: &[u8],
+    offset: usize,
+    invalid: impl FnOnce() -> io::Error,
+) -> io::Result<[u8; N]> {
+    let end = offset
+        .checked_add(N)
+        .ok_or_else(|| io::Error::other("overflow"))?;
+    let slice = bytes.get(offset..end).ok_or_else(invalid)?;
+    slice
+        .try_into()
+        .map_err(|_| io::Error::other("invalid ELF field length"))
+}
+
 /// Our portability promise is static ELF64, not merely a musl filename.
 pub fn validate_static_elf(bytes: &[u8], arch: &str) -> io::Result<()> {
     let invalid = || io::Error::other("scanner must be static Linux ELF64");
-    if bytes.len() < 64 || &bytes[..6] != b"\x7fELF\x02\x01" {
+    if bytes.get(..6) != Some(b"\x7fELF\x02\x01".as_slice()) || bytes.len() < 64
+    {
         return Err(invalid());
     }
-    let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
+    let machine = u16::from_le_bytes(read_le_bytes::<2>(bytes, 18, invalid)?);
     if !matches!((arch, machine), ("x86_64", 62) | ("aarch64", 183)) {
         return Err(io::Error::other("scanner ELF architecture mismatch"));
     }
-    let start = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
-    let size = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as u64;
-    let count = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as u64;
+    let start = u64::from_le_bytes(read_le_bytes::<8>(bytes, 32, invalid)?);
+    let size =
+        u64::from(u16::from_le_bytes(read_le_bytes::<2>(bytes, 54, invalid)?));
+    let count =
+        u64::from(u16::from_le_bytes(read_le_bytes::<2>(bytes, 56, invalid)?));
+    let Some(table_bytes) = size.checked_mul(count) else {
+        return Err(invalid());
+    };
     if size < 56
         || count == 0
         || start
-            .checked_add(size * count)
+            .checked_add(table_bytes)
             .is_none_or(|end| end > bytes.len() as u64)
     {
         return Err(invalid());
     }
     for index in 0..count {
-        let offset = (start + index * size) as usize;
+        let offset =
+            usize::try_from(start + index * size).map_err(|_| invalid())?;
         let kind =
-            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            u32::from_le_bytes(read_le_bytes::<4>(bytes, offset, invalid)?);
         // PT_INTERP would require a particular libc loader on the server.
         if kind == 3 {
             return Err(io::Error::other("scanner has a dynamic ELF loader"));

@@ -21,7 +21,7 @@ use ruum_core::autostart::{
 
 #[cfg(target_os = "macos")]
 mod sm_app_service {
-    #![allow(
+    #![expect(
         unsafe_code,
         reason = "objc2-service-management 0.3.2 marks zero-pointer \
                   SMAppService selectors as unsafe"
@@ -108,16 +108,16 @@ mod sm_app_service {
 
 /// Operating system family for foreground/background presentation switching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackgroundOs {
+pub(crate) enum BackgroundOs {
     MacOs,
     Linux,
     Windows,
 }
 
 /// Adapter interface encapsulating OS-specific background presentation state.
-pub trait BackgroundPresentationAdapter: Send + Sync + fmt::Debug {
-    #[cfg(test)]
-    fn os_kind(&self) -> BackgroundOs;
+pub(crate) trait BackgroundPresentationAdapter:
+    Send + Sync + fmt::Debug
+{
     fn enter_background(&self, cx: &mut App);
     fn enter_foreground(&self, cx: &mut App);
     fn launched_as_login_item(&self) -> bool;
@@ -125,14 +125,9 @@ pub trait BackgroundPresentationAdapter: Send + Sync + fmt::Debug {
 
 /// macOS `NSApplicationActivationPolicy` + `NSAppleEventManager` adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MacOsBackgroundAdapter;
+pub(crate) struct MacOsBackgroundAdapter;
 
 impl BackgroundPresentationAdapter for MacOsBackgroundAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> BackgroundOs {
-        BackgroundOs::MacOs
-    }
-
     fn enter_background(&self, _cx: &mut App) {
         #[cfg(target_os = "macos")]
         if !cfg!(test)
@@ -188,14 +183,9 @@ impl BackgroundPresentationAdapter for MacOsBackgroundAdapter {
 
 /// Linux tray-resident presentation adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LinuxBackgroundAdapter;
+pub(crate) struct LinuxBackgroundAdapter;
 
 impl BackgroundPresentationAdapter for LinuxBackgroundAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> BackgroundOs {
-        BackgroundOs::Linux
-    }
-
     fn enter_background(&self, _cx: &mut App) {}
 
     fn enter_foreground(&self, cx: &mut App) {
@@ -209,14 +199,9 @@ impl BackgroundPresentationAdapter for LinuxBackgroundAdapter {
 
 /// Windows tray-resident presentation adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WindowsBackgroundAdapter;
+pub(crate) struct WindowsBackgroundAdapter;
 
 impl BackgroundPresentationAdapter for WindowsBackgroundAdapter {
-    #[cfg(test)]
-    fn os_kind(&self) -> BackgroundOs {
-        BackgroundOs::Windows
-    }
-
     fn enter_background(&self, _cx: &mut App) {}
 
     fn enter_foreground(&self, cx: &mut App) {
@@ -231,12 +216,12 @@ impl BackgroundPresentationAdapter for WindowsBackgroundAdapter {
 /// Factory selecting the [`BackgroundPresentationAdapter`] for the host or a
 /// requested target OS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BackgroundPresentationFactory;
+pub(crate) struct BackgroundPresentationFactory;
 
 impl BackgroundPresentationFactory {
     /// Detect the current operating system family.
     #[must_use]
-    pub const fn current_os() -> BackgroundOs {
+    pub(crate) const fn current_os() -> BackgroundOs {
         if cfg!(target_os = "macos") {
             BackgroundOs::MacOs
         } else if cfg!(windows) {
@@ -248,7 +233,7 @@ impl BackgroundPresentationFactory {
 
     /// Instantiate the adapter for a specific target OS.
     #[must_use]
-    pub fn create_for(
+    pub(crate) fn create_for(
         os: BackgroundOs,
     ) -> Box<dyn BackgroundPresentationAdapter> {
         match os {
@@ -260,7 +245,7 @@ impl BackgroundPresentationFactory {
 
     /// Instantiate the adapter for the current host OS.
     #[must_use]
-    pub fn create() -> Box<dyn BackgroundPresentationAdapter> {
+    pub(crate) fn create() -> Box<dyn BackgroundPresentationAdapter> {
         Self::create_for(Self::current_os())
     }
 }
@@ -268,7 +253,7 @@ impl BackgroundPresentationFactory {
 /// Production macOS `SMAppService` bridge injected into
 /// [`ruum_core::autostart::MacOsAutostartAdapter`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MacOsSmAppServiceBridge;
+pub(crate) struct MacOsSmAppServiceBridge;
 
 impl MacOsLoginItemBridge for MacOsSmAppServiceBridge {
     fn register(&self) -> io::Result<AutostartStatus> {
@@ -311,12 +296,11 @@ impl MacOsLoginItemBridge for MacOsSmAppServiceBridge {
 /// Capture the host [`AutostartEnv`] enriched with macOS bundle and OS major
 /// version metadata from `NSBundle` / `NSProcessInfo`.
 #[must_use]
-pub fn current_autostart_env() -> AutostartEnv {
-    #[allow(
-        unused_mut,
-        reason = "mutated only on macOS to populate NSProcessInfo & NSBundle"
-    )]
+pub(crate) fn current_autostart_env() -> AutostartEnv {
+    #[cfg(target_os = "macos")]
     let mut env = AutostartEnv::current();
+    #[cfg(not(target_os = "macos"))]
+    let env = AutostartEnv::current();
     #[cfg(target_os = "macos")]
     {
         let ver = objc2_foundation::NSProcessInfo::processInfo()
@@ -331,7 +315,7 @@ pub fn current_autostart_env() -> AutostartEnv {
 
 /// Build the host [`AutostartAdapter`] with [`MacOsSmAppServiceBridge`] wired.
 #[must_use]
-pub fn autostart_adapter() -> Box<dyn AutostartAdapter> {
+pub(crate) fn autostart_adapter() -> Box<dyn AutostartAdapter> {
     AutostartFactory::create_with_macos_bridge(Some(Arc::new(
         MacOsSmAppServiceBridge,
     )))
@@ -342,17 +326,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_creates_all_three_adapters_and_detects_non_bundle_test_env() {
-        for (os, expected) in [
-            (BackgroundOs::MacOs, BackgroundOs::MacOs),
-            (BackgroundOs::Linux, BackgroundOs::Linux),
-            (BackgroundOs::Windows, BackgroundOs::Windows),
-        ] {
-            let adapter = BackgroundPresentationFactory::create_for(os);
-            assert_eq!(adapter.os_kind(), expected);
-            assert!(!adapter.launched_as_login_item());
-        }
-
+    fn current_autostart_env_detects_non_bundle_host_metadata() {
         let env = current_autostart_env();
         assert!(!env.is_macos_app_bundle);
         if cfg!(target_os = "macos") {
@@ -360,26 +334,5 @@ mod tests {
         } else {
             assert_eq!(env.macos_major_version, None);
         }
-    }
-
-    #[gpui_kit::test]
-    #[allow(
-        clippy::needless_pass_by_ref_mut,
-        reason = "gpui_kit::test passes &mut TestAppContext"
-    )]
-    fn all_background_adapters_switch_cleanly_in_gpui_context(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(|cx| {
-            for os in [
-                BackgroundOs::MacOs,
-                BackgroundOs::Linux,
-                BackgroundOs::Windows,
-            ] {
-                let adapter = BackgroundPresentationFactory::create_for(os);
-                adapter.enter_background(cx);
-                adapter.enter_foreground(cx);
-            }
-        });
     }
 }

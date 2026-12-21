@@ -29,7 +29,7 @@ use crate::state::{Filtered, Label, Ruum, View};
 /// How one tile should be drawn, resolved before the paint callback runs so
 /// that painting never has to look anything up.
 #[derive(Clone, Debug)]
-pub struct TileDeco {
+pub(crate) struct TileDeco {
     /// Base-space rectangle: the view transform is applied while painting.
     pub rect: Rect,
     /// Nesting depth in this view; `0` is the first level.
@@ -53,89 +53,18 @@ pub struct TileDeco {
 
 /// Everything the mosaic needs for one frame.
 #[derive(Clone, Debug, Default)]
-pub struct Mosaic {
+pub(crate) struct Mosaic {
     pub tiles: Vec<TileDeco>,
     pub labels: Vec<Label>,
     pub view: View,
 }
 
 /// Build the treemap viewport: canvas, input, and the cursor tooltip.
-pub fn mosaic(
+pub(crate) fn mosaic(
     mosaic: Mosaic,
     app: &Ruum,
     window: &Window,
     cx: &Context<'_, Ruum>,
-) -> impl IntoElement {
-    mosaic_inner(mosaic, app, window, cx, true)
-}
-
-/// A coarse, explicitly non-actionable picture of measured contributions.
-#[allow(dead_code, reason = "kept for optional live scan preview rendering")]
-pub fn preview(
-    preview: &ruum_core::scan_preview::Preview,
-    app: &Ruum,
-    window: &Window,
-    cx: &Context<'_, Ruum>,
-) -> impl IntoElement {
-    use ruum_core::tree::{Node, NodeKind};
-    use ruum_core::treemap::{LayoutOptions, layout};
-    let mut root = Node::directory("preview");
-    // These are display buckets, never exposed through state.tree/path_at.
-    for entry in &preview.entries {
-        let mut node =
-            Node::entry(entry.name.as_str(), NodeKind::File, entry.bytes);
-        node.files = entry.files;
-        root.children.push(node);
-    }
-    let area = app.treemap_size.get();
-    let tiles = layout(
-        &root,
-        &[],
-        Rect::new(0., 0., area.width.as_f32(), area.height.as_f32()),
-        app.options.metric,
-        &LayoutOptions {
-            max_depth: 1,
-            max_children: 129,
-            ..LayoutOptions::default()
-        },
-    );
-    let mut mosaic = Mosaic::default();
-    for tile in tiles {
-        let Some(node) = root.resolve(tile.crumbs()) else {
-            continue;
-        };
-        mosaic.labels.push(Label {
-            text: node.name.to_string(),
-            rect: tile.rect,
-            header: None,
-            depth: 0,
-            dim: false,
-            marked: false,
-            size_text: crate::widgets::short_value(node, app.options.metric),
-        });
-        mosaic.tiles.push(TileDeco {
-            rect: tile.rect,
-            depth: 0,
-            category: Category::Other,
-            age_bucket: None,
-            reclaimable: false,
-            filtered: Filtered::Shown,
-            unreadable: false,
-            marked: false,
-            covered: false,
-            hovered: false,
-            selected: false,
-        });
-    }
-    mosaic_inner(mosaic, app, window, cx, false)
-}
-
-fn mosaic_inner(
-    mosaic: Mosaic,
-    app: &Ruum,
-    window: &Window,
-    cx: &Context<'_, Ruum>,
-    interactive: bool,
 ) -> impl IntoElement {
     let theme = cx.omarchy().clone();
     let rem = window.rem_size();
@@ -157,40 +86,36 @@ fn mosaic_inner(
 
     div()
         .id("ruum-treemap")
-        .debug_selector(move || if interactive { "treemap" } else { "scan-preview" }.into())
+        .debug_selector(|| "treemap".into())
         .relative()
         .flex_1()
         .min_h_0()
         .min_w_0()
         .overflow_hidden()
         .bg(theme.inset)
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-            if interactive && !hovered {
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            if !hovered {
                 this.on_mouse_leave(cx);
             }
         }))
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            if interactive { this.on_mouse_move(event, cx); }
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            this.on_mouse_move(event, cx);
         }))
         // One listener for every button, because the interesting ones are not
         // the three the platform names: buttons 8 and 9 arrive as
         // `MouseButton::Navigate`, and a per-button registration would have
         // to be repeated for each.
         .on_any_mouse_down(cx.listener(
-            move |this, event: &MouseDownEvent, window, cx| {
+            |this, event: &MouseDownEvent, window, cx| {
                 if this.is_editing(window, cx) {
                     window.focus(&this.focus, cx);
                 }
-                if interactive {
-                    this.on_mouse_down(event, cx);
-                }
+                this.on_mouse_down(event, cx);
             },
         ))
-        .on_scroll_wheel(cx.listener(
-            move |this, event: &ScrollWheelEvent, _, cx| {
-                if interactive { this.on_scroll_wheel(event, cx); }
-            },
-        ))
+        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            this.on_scroll_wheel(event, cx);
+        }))
         .child(
             canvas(
                 move |bounds, window, _| {
@@ -308,8 +233,18 @@ impl Colors {
         }
         let depth = (tile.depth as usize).min(DEPTHS - 1);
         let fill = match tile.age_bucket {
-            Some(bucket) => self.age[bucket.min(self.age.len() - 1)][depth],
-            None => self.fill[category_index(tile.category)][depth],
+            Some(bucket) => self
+                .age
+                .get(bucket.min(self.age.len().saturating_sub(1)))
+                .and_then(|row| row.get(depth))
+                .copied()
+                .unwrap_or(self.inset),
+            None => self
+                .fill
+                .get(category_index(tile.category))
+                .and_then(|row| row.get(depth))
+                .copied()
+                .unwrap_or(self.inset),
         };
         // Only what matches keeps its colour; a directory holding matches
         // steps back less, so the way to them stays readable.
@@ -321,7 +256,8 @@ impl Colors {
     }
 
     const fn label(&self, depth: u32) -> Hsla {
-        self.label[if depth == 0 { 0 } else { 1 }]
+        let [top, inner] = self.label;
+        if depth == 0 { top } else { inner }
     }
 }
 
@@ -392,7 +328,11 @@ fn paint_tiles(
             window.paint_quad(quad(
                 strip,
                 Corners::default(),
-                colors.strip[category_index(tile.category)],
+                colors
+                    .strip
+                    .get(category_index(tile.category))
+                    .copied()
+                    .unwrap_or(colors.inset),
                 none,
                 colors.hover_border,
                 solid,

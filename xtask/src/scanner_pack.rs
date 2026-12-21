@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const MUSL_ARCHES: [&str; 2] = ["x86_64", "aarch64"];
+pub(super) const MUSL_ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 
 const USAGE: &str = "\
 usage: cargo xtask scanner-pack [--out <path>] [--strict]
@@ -40,34 +40,34 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(opts)
 }
 
-pub const fn rust_lld_filename(windows: bool) -> &'static str {
+pub(super) const fn rust_lld_filename(windows: bool) -> &'static str {
     if windows { "rust-lld.exe" } else { "rust-lld" }
 }
 
-pub fn target_triple(arch: &str) -> String {
+pub(super) fn target_triple(arch: &str) -> String {
     format!("{arch}-unknown-linux-musl")
 }
 
-pub fn linker_env_key(triple: &str) -> String {
+pub(super) fn linker_env_key(triple: &str) -> String {
     format!(
         "CARGO_TARGET_{}_LINKER",
         triple.to_uppercase().replace('-', "_")
     )
 }
 
-pub fn default_pack_path(target_dir: &Path) -> PathBuf {
+pub(super) fn default_pack_path(target_dir: &Path) -> PathBuf {
     target_dir
         .join("scanner")
         .join(ruum_core::payload::PACK_FILE_NAME)
 }
 
-pub fn workspace_root() -> PathBuf {
+pub(super) fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
-pub fn target_dir_for(root: &Path) -> PathBuf {
+pub(super) fn target_dir_for(root: &Path) -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| root.join("target"), PathBuf::from)
 }
@@ -83,7 +83,7 @@ fn rustc_output(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
 
-pub fn missing_musl_targets(sysroot: &Path) -> Vec<String> {
+pub(super) fn missing_musl_targets(sysroot: &Path) -> Vec<String> {
     MUSL_ARCHES
         .iter()
         .map(|arch| target_triple(arch))
@@ -97,7 +97,7 @@ pub fn missing_musl_targets(sysroot: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn find_rust_lld(sysroot: &Path, host: &str) -> Option<PathBuf> {
+pub(super) fn find_rust_lld(sysroot: &Path, host: &str) -> Option<PathBuf> {
     let path = sysroot
         .join("lib/rustlib")
         .join(host)
@@ -106,7 +106,7 @@ pub fn find_rust_lld(sysroot: &Path, host: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-pub fn build_musl_scanners(
+pub(super) fn build_musl_scanners(
     root: &Path,
     target_dir: &Path,
     strict: bool,
@@ -189,7 +189,7 @@ pub fn build_musl_scanners(
     Ok(Some(helpers))
 }
 
-pub fn ensure_pack(
+pub(super) fn ensure_pack(
     root: &Path,
     target_dir: &Path,
     out: Option<&Path>,
@@ -206,7 +206,7 @@ pub fn ensure_pack(
     Ok(Some(out_path))
 }
 
-pub fn run(args: &[String]) -> Result<(), String> {
+pub(super) fn run(args: &[String]) -> Result<(), String> {
     let opts = match parse_args(args) {
         Ok(opts) => opts,
         Err(msg) if msg.is_empty() => return Ok(()),

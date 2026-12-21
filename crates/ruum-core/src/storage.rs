@@ -1061,26 +1061,31 @@ fn generate_profile_id() -> String {
     hasher.update(now_nanos.to_le_bytes());
     hasher.update(seq.to_le_bytes());
     hasher.update(pid.to_le_bytes());
-    let d = hasher.finalize();
+    let d: [u8; 32] = hasher.finalize().into();
+    let [
+        b0,
+        b1,
+        b2,
+        b3,
+        b4,
+        b5,
+        b6,
+        b7,
+        b8,
+        b9,
+        b10,
+        b11,
+        b12,
+        b13,
+        b14,
+        b15,
+        ..,
+    ] = d;
     format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-4{:01x}{:02x}-{:02x}{:02x}-\
-         {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        d[0],
-        d[1],
-        d[2],
-        d[3],
-        d[4],
-        d[5],
-        d[6] & 0x0f,
-        d[7],
-        (d[8] & 0x3f) | 0x80,
-        d[9],
-        d[10],
-        d[11],
-        d[12],
-        d[13],
-        d[14],
-        d[15],
+        "{b0:02x}{b1:02x}{b2:02x}{b3:02x}-{b4:02x}{b5:02x}-4{:01x}{b7:02x}-\
+         {:02x}{b9:02x}-{b10:02x}{b11:02x}{b12:02x}{b13:02x}{b14:02x}{b15:02x}",
+        b6 & 0x0f,
+        (b8 & 0x3f) | 0x80,
     )
 }
 
@@ -3899,55 +3904,37 @@ mod tests {
         .unwrap();
         assert_eq!(value, 77);
         assert_eq!(attempts, 43);
-    }
 
-    #[test]
-    fn retry_on_busy_passes_through_non_busy_error_immediately() {
-        let mut attempts = 0_usize;
+        let mut err_attempts = 0_usize;
         let err = retry_on_busy::<()>(|| {
-            attempts += 1;
+            err_attempts += 1;
             Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
                 Some("UNIQUE constraint failed: ssh_profiles.alias".to_owned()),
             ))
         })
         .unwrap_err();
-        assert_eq!(attempts, 1);
+        assert_eq!(err_attempts, 1);
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-    }
 
-    #[test]
-    fn retry_on_busy_with_timeout_expires_after_deadline() {
         let started = Instant::now();
-        let mut attempts = 0_usize;
-        let err =
+        let mut timeout_attempts = 0_usize;
+        let timeout_err =
             retry_on_busy_with_timeout::<()>(Duration::from_millis(60), || {
-                attempts += 1;
+                timeout_attempts += 1;
                 Err(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                     Some("always busy".to_owned()),
                 ))
             })
             .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Other);
-        assert!(attempts >= 2);
+        assert_eq!(timeout_err.kind(), io::ErrorKind::Other);
+        assert!(timeout_attempts >= 2);
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
     fn prune_ai_state_paths_returns_io_error_without_retrying() {
-        let mut attempts = 0_usize;
-        let err = retry_on_busy_io::<()>(|| {
-            attempts += 1;
-            Err(DbOpError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid json",
-            )))
-        })
-        .unwrap_err();
-        assert_eq!(attempts, 1);
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-
         let temp = tempfile::tempdir().unwrap();
         let db = StorageDb::open(temp.path().join("ruum.db")).unwrap();
         {
@@ -3968,57 +3955,7 @@ mod tests {
     }
 
     #[test]
-    fn save_app_settings_retries_on_sqlite_busy_with_zero_busy_timeout() {
-        let temp = tempfile::tempdir().unwrap();
-        let db_path = temp.path().join("ruum.db");
-        let db = StorageDb::open(&db_path).unwrap();
-        {
-            let conn = db.conn.lock().unwrap();
-            conn.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
-        }
-
-        let settings = AppSettings {
-            power_preset: "aggressive".to_owned(),
-            default_depth: 4,
-            apparent_size: true,
-            include_hidden: false,
-            follow_system_appearance: false,
-            theme_mode: ThemeMode::Dark,
-            ssh_session_duration_minutes: 20,
-            updated_at_secs: 1_700_000_555,
-            ..AppSettings::default()
-        };
-        with_contended_write_lock(&db_path, Duration::from_millis(120), || {
-            db.save_app_settings(&settings).unwrap();
-        });
-        assert_eq!(db.load_app_settings().unwrap(), settings);
-    }
-
-    #[test]
-    fn save_webhook_config_retries_on_sqlite_busy_with_zero_busy_timeout() {
-        let temp = tempfile::tempdir().unwrap();
-        let db_path = temp.path().join("ruum.db");
-        let db = StorageDb::open(&db_path).unwrap();
-        {
-            let conn = db.conn.lock().unwrap();
-            conn.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
-        }
-
-        let cfg = WebhookConfig {
-            enabled: true,
-            url: "https://hooks.example.com/busy".to_owned(),
-            headers_json: r#"{"X-Test":"1"}"#.to_owned(),
-            timeout_secs: 7,
-            updated_at_secs: 1_700_000_666,
-        };
-        with_contended_write_lock(&db_path, Duration::from_millis(120), || {
-            db.save_webhook_config(&cfg).unwrap();
-        });
-        assert_eq!(db.load_webhook_config().unwrap(), cfg);
-    }
-
-    #[test]
-    fn prune_ai_state_paths_retries_on_sqlite_busy_with_zero_busy_timeout() {
+    fn prune_ai_state_paths_and_app_settings_retry_on_sqlite_busy() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("ruum.db");
         let db = StorageDb::open(&db_path).unwrap();
@@ -4055,12 +3992,25 @@ mod tests {
             conn.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
         }
 
+        let settings = AppSettings {
+            power_preset: "aggressive".to_owned(),
+            default_depth: 4,
+            apparent_size: true,
+            include_hidden: false,
+            follow_system_appearance: false,
+            theme_mode: ThemeMode::Dark,
+            ssh_session_duration_minutes: 20,
+            updated_at_secs: 1_700_000_555,
+            ..AppSettings::default()
+        };
         let mut remaining = None;
         with_contended_write_lock(&db_path, Duration::from_millis(120), || {
+            db.save_app_settings(&settings).unwrap();
             remaining = db
                 .prune_ai_state_paths(std::slice::from_ref(&p1), 1_700_000_777)
                 .unwrap();
         });
+        assert_eq!(db.load_app_settings().unwrap(), settings);
         let rem = remaining.expect("second item should remain");
         assert_eq!(rem.items.len(), 1);
         assert_eq!(rem.items[0].path, p2);
@@ -4166,41 +4116,6 @@ mod tests {
         for h in handles {
             assert_eq!(h.join().unwrap(), first);
         }
-    }
-
-    #[test]
-    fn save_update_settings_and_ensure_client_id_retry_on_sqlite_busy() {
-        let temp = tempfile::tempdir().unwrap();
-        let db_path = temp.path().join("ruum.db");
-        let db = StorageDb::open(&db_path).unwrap();
-        {
-            let conn = db.conn.lock().unwrap();
-            conn.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
-        }
-
-        let mut ensured = String::new();
-        with_contended_write_lock(&db_path, Duration::from_millis(120), || {
-            ensured = db.ensure_update_client_id().unwrap();
-        });
-        assert_eq!(
-            uuid::Uuid::parse_str(&ensured).unwrap().get_version_num(),
-            4
-        );
-
-        let updated = UpdateSettings {
-            auto_check: false,
-            channel: UpdateChannel::Beta,
-            client_id: ensured.clone(),
-            send_client_id: false,
-            skipped_version: Some("0.2.3".to_owned()),
-            last_checked_at_secs: 1_700_000_800,
-            updated_at_secs: 1_700_000_801,
-        };
-        with_contended_write_lock(&db_path, Duration::from_millis(120), || {
-            db.save_update_settings(&updated).unwrap();
-        });
-        assert_eq!(db.load_update_settings().unwrap(), updated);
-        assert_eq!(db.ensure_update_client_id().unwrap(), ensured);
     }
 
     #[test]

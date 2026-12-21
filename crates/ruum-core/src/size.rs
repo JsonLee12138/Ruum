@@ -42,10 +42,11 @@ impl Scaled {
         } else {
             format!("{:.0}", self.value)
         };
+        let unit = BYTE_UNITS.get(self.unit).copied().unwrap_or("");
         if gap == 0 {
-            format!("{text}{}", BYTE_UNITS[self.unit])
+            format!("{text}{unit}")
         } else {
-            format!("{text} {}", BYTE_UNITS[self.unit])
+            format!("{text} {unit}")
         }
     }
 }
@@ -96,53 +97,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bytes_use_binary_units_with_one_decimal_below_ten() {
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(7), "7 B");
-        assert_eq!(human_bytes(12), "12 B");
-        assert_eq!(human_bytes(1024), "1.0 KiB");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(
-            human_bytes(1024 * 1024 * 1024 + 400 * 1024 * 1024),
-            "1.4 GiB"
-        );
-        assert_eq!(human_bytes(512 * 1024 * 1024), "512 MiB");
-    }
-
-    #[test]
-    fn short_form_drops_the_space() {
+    fn bytes_and_counts_format_with_binary_and_metric_rounding() {
+        for (bytes, expected) in [
+            (0, "0 B"),
+            (7, "7 B"),
+            (12, "12 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KiB"),
+            (1536, "1.5 KiB"),
+            (1023 * 1024, "1023 KiB"),
+            (1024 * 1024 - 1, "1.0 MiB"),
+            (512 * 1024 * 1024, "512 MiB"),
+            (1024 * 1024 * 1024 - 1, "1.0 GiB"),
+            (1024 * 1024 * 1024 + 400 * 1024 * 1024, "1.4 GiB"),
+        ] {
+            assert_eq!(human_bytes(bytes), expected, "bytes={bytes}");
+        }
         assert_eq!(human_bytes_short(1536), "1.5KiB");
         assert_eq!(human_bytes_short(512 * 1024), "512KiB");
-    }
-
-    #[test]
-    fn counts_switch_to_metric_suffixes() {
-        assert_eq!(human_count(0), "0");
-        assert_eq!(human_count(9_999), "9999");
-        assert_eq!(human_count(12_000), "12.0k");
-        assert_eq!(human_count(2_500_000), "2.5M");
-    }
-
-    #[test]
-    fn a_value_that_rounds_up_to_the_next_unit_is_shown_in_it() {
-        assert_eq!(human_bytes(1023), "1023 B");
-        assert_eq!(human_bytes(1024 * 1024 - 1), "1.0 MiB");
-        assert_eq!(human_bytes(1024 * 1024 * 1024 - 1), "1.0 GiB");
         assert_eq!(human_bytes_short(1024 * 1024 - 1), "1.0MiB");
-        assert_eq!(human_bytes(1023 * 1024), "1023 KiB");
-        assert_eq!(human_count(999_949), "999.9k");
-        assert_eq!(human_count(999_999), "1.0M");
-        assert_eq!(human_count(999_999_999), "1.0G");
-    }
 
-    #[test]
-    fn share_survives_a_zero_total() {
-        assert!((share(5, 0) - 0.0).abs() < f64::EPSILON);
-        assert!((share(1, 4) - 25.0).abs() < f64::EPSILON);
+        for (count, expected) in [
+            (0, "0"),
+            (9_999, "9999"),
+            (12_000, "12.0k"),
+            (999_949, "999.9k"),
+            (999_999, "1.0M"),
+            (2_500_000, "2.5M"),
+            (999_999_999, "1.0G"),
+        ] {
+            assert_eq!(human_count(count), expected, "count={count}");
+        }
     }
 
     #[test]
     fn share_bar_is_always_the_requested_width() {
+        assert!((share(5, 0) - 0.0).abs() < f64::EPSILON);
+        assert!((share(1, 4) - 25.0).abs() < f64::EPSILON);
         assert_eq!(share_bar(1, 4, 4).chars().count(), 4);
         assert_eq!(share_bar(4, 4, 4), "▓▓▓▓");
         assert_eq!(share_bar(0, 4, 4), "░░░░");

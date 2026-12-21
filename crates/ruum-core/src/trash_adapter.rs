@@ -372,10 +372,13 @@ impl TrashAdapter for WindowsTrashAdapter {
                     && wp.segments.get(cand.prefix.len()).is_some_and(|seg| {
                         seg.eq_ignore_ascii_case("$Recycle.Bin")
                     })
-                    && wp.segments[..cand.prefix.len()]
-                        .iter()
-                        .zip(&cand.prefix)
-                        .all(|(left, right)| left.to_lowercase() == *right)
+                    && wp.segments.get(..cand.prefix.len()).is_some_and(
+                        |head| {
+                            head.iter().zip(&cand.prefix).all(
+                                |(left, right)| left.to_lowercase() == *right,
+                            )
+                        },
+                    )
             })
             .max_by_key(|cand| cand.prefix.len());
 
@@ -384,7 +387,7 @@ impl TrashAdapter for WindowsTrashAdapter {
         };
 
         let bin_idx = cand.prefix.len();
-        let after_bin = &wp.segments[bin_idx + 1..];
+        let after_bin = wp.segments.get(bin_idx + 1..).unwrap_or_default();
         match after_bin {
             [] => TrashDisposition::Container(
                 TrashContainer::WindowsRecycleRoot {
@@ -655,16 +658,15 @@ fn parse_win_path(path: &Path) -> Option<WinPath> {
         return parse_unc_tail(tail);
     }
 
-    let bytes = rest.as_bytes();
-    if bytes.len() >= 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
+    if let [drive_byte, b':'] | [drive_byte, b':', b'\\' | b'/', ..] =
+        rest.as_bytes()
+        && drive_byte.is_ascii_alphabetic()
     {
-        let letter = bytes[0].to_ascii_uppercase() as char;
+        let letter = drive_byte.to_ascii_uppercase() as char;
         let root_display = format!("{letter}:\\");
         let root_folded = format!("{}:\\", letter.to_ascii_lowercase());
-        let segments = normalize_win_segments(&rest[2..]);
+        let segments =
+            normalize_win_segments(rest.get(2..).unwrap_or_default());
         return Some(WinPath {
             root_display,
             root_folded,
@@ -975,7 +977,7 @@ fn unix_remove_paired_trashinfo(info_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "matches unix signature")]
+#[expect(clippy::unnecessary_wraps, reason = "matches unix signature")]
 const fn unix_remove_paired_trashinfo(_info_path: &Path) -> io::Result<()> {
     Ok(())
 }

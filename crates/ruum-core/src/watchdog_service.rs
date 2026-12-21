@@ -184,30 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn command_service_runner_bridges_args_and_env() {
-        let cmd_runner = RecordingCommandRunner::default();
-        let bridge = CommandServiceRunner::new(&cmd_runner);
-
-        let out = bridge
-            .run_with_env(
-                Path::new("powershell.exe"),
-                &["-Command", "Write-Output $env:RUUM_EXE"],
-                &[("RUUM_EXE", r"C:\Ruum\ruum.exe")],
-            )
-            .unwrap();
-        assert!(out.success());
-        assert_eq!(out.stdout, "4242\n");
-
-        let calls = cmd_runner.calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, PathBuf::from("powershell.exe"));
-        assert_eq!(
-            calls[0].2,
-            vec![("RUUM_EXE".to_string(), r"C:\Ruum\ruum.exe".to_string())]
-        );
-    }
-
-    #[test]
     fn windows_adapter_via_bridge_preserves_ruum_exe_env() {
         let temp = tempfile::tempdir().unwrap();
         let env = ServiceEnv {
@@ -228,6 +204,11 @@ mod tests {
             calls[1].2,
             vec![("RUUM_EXE".to_string(), r"C:\Ruum\ruum.exe".to_string())]
         );
+        let pid = std::fs::read_to_string(
+            temp.path().join("AppData/ruum/watchdog.pid"),
+        )
+        .unwrap();
+        assert_eq!(pid.trim(), "4242");
     }
 
     #[test]

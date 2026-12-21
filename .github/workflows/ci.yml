@@ -103,6 +103,13 @@ jobs:
       - name: Lint
         run: cargo xtask lint
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Unused dependencies
+        run: cargo xtask machete
+
       - name: Test
         run: cargo xtask test
 

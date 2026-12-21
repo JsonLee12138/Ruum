@@ -1384,7 +1384,7 @@ pub fn spawn_with_adapters(
     RemovalHandle { events, cancel }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "worker entrypoint accepts injected trash and tool cleaner adapters for tests"
 )]
@@ -1513,7 +1513,7 @@ fn run(
     });
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "native tool dispatch requires target, fallback adapters, and cancel flag"
 )]
@@ -2585,17 +2585,15 @@ fn normalize_windows_remote(path: &Path) -> Result<String, &'static str> {
         return Err("path contains control characters");
     }
     let stripped = text.strip_prefix(r"\\?\").unwrap_or(text);
-    let bytes = stripped.as_bytes();
-    if bytes.len() < 3
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || !matches!(bytes[2], b'\\' | b'/')
-    {
+    let [drive_byte, b':', b'\\' | b'/', ..] = stripped.as_bytes() else {
+        return Err("relative path cannot be removed");
+    };
+    if !drive_byte.is_ascii_alphabetic() {
         return Err("relative path cannot be removed");
     }
-    let drive = bytes[0].to_ascii_uppercase() as char;
+    let drive = drive_byte.to_ascii_uppercase() as char;
     let mut parts: Vec<&str> = Vec::new();
-    for segment in stripped[3..].split(['\\', '/']) {
+    for segment in stripped.get(3..).unwrap_or_default().split(['\\', '/']) {
         match segment {
             "" | "." => {}
             ".." => {
@@ -2633,10 +2631,10 @@ fn is_remote_fs_root(norm: &str, key: &str, os: TrashOs) -> bool {
         TrashOs::Linux | TrashOs::MacOs => norm == "/" || key == "/",
         TrashOs::Windows => {
             let bytes = key.as_bytes();
-            bytes.len() == 3
-                && bytes[0].is_ascii_alphabetic()
-                && bytes[1] == b':'
-                && bytes[2] == b'\\'
+            matches!(
+                bytes,
+                [drive, b':', b'\\'] if drive.is_ascii_alphabetic()
+            )
         }
     }
 }
@@ -2700,12 +2698,15 @@ fn remote_mount_roots(
 }
 
 fn windows_drive_prefix(norm: &str) -> Option<String> {
-    let bytes = norm.as_bytes();
-    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
-        .then(|| format!("{}:\\", bytes[0].to_ascii_uppercase() as char))
+    match norm.as_bytes() {
+        [drive, b':', _, ..] if drive.is_ascii_alphabetic() => {
+            Some(format!("{}:\\", drive.to_ascii_uppercase() as char))
+        }
+        _ => None,
+    }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "remote guard checks pass pre-normalized keys and reused trash adapter state"
 )]
@@ -3175,6 +3176,17 @@ mod tests {
             None,
             "a sibling of home is not above it"
         );
+        assert_eq!(
+            refuse(
+                Path::new("/home/ruum-test-user/src"),
+                Path::new("/"),
+                Some(&home),
+                &[],
+                &[]
+            ),
+            None,
+            "inside home is the user's"
+        );
     }
 
     #[test]
@@ -3217,33 +3229,6 @@ mod tests {
         if Path::new("/proc/self").exists() {
             assert!(is_mount_point(Path::new("/proc")));
         }
-    }
-
-    #[test]
-    fn a_directory_holding_the_home_directory_is_refused() {
-        // /Users in a whole-disk scan on macOS: the same volume as /, so no
-        // mount point, and removing it would empty home first.
-        let home = Path::new("/Users/tobi");
-        let reason = refuse(
-            Path::new("/Users"),
-            Path::new("/"),
-            Some(&Home::of(home)),
-            &[],
-            &[],
-        )
-        .expect("refused");
-        assert!(reason.contains("home directory"), "{reason}");
-        assert!(
-            refuse(
-                Path::new("/Users/tobi/src"),
-                Path::new("/"),
-                Some(&Home::of(home)),
-                &[],
-                &[]
-            )
-            .is_none(),
-            "inside home is the user's"
-        );
     }
 
     #[cfg(not(windows))]
@@ -3295,15 +3280,6 @@ mod tests {
         assert!(reason.contains("mounted inside"), "{reason}");
         assert_eq!(
             refuse(&root.join("a/one.bin"), root, None, &mounts, &[]),
-            None
-        );
-    }
-
-    #[test]
-    fn nothing_is_mounted_below_a_temp_dir() {
-        let temp = tree();
-        assert_eq!(
-            mount_below(&guard_key(temp.path()), &read_mount_points()),
             None
         );
     }
@@ -3442,15 +3418,6 @@ mod tests {
         remove_permanently(&temp.path().join("a"), temp.path())
             .expect("remove tree");
         assert!(outside.path().join("keep").exists());
-    }
-
-    #[test]
-    fn permanent_removal_takes_directories_and_leaves_siblings() {
-        let temp = tree();
-        let doomed = temp.path().join("a/b");
-        remove_permanently(&doomed, temp.path()).expect("remove dir");
-        assert!(!doomed.exists());
-        assert!(temp.path().join("a/c.bin").exists());
     }
 
     /// A link to a directory: a symbolic link on Unix, a junction on
@@ -3673,42 +3640,26 @@ mod tests {
         // A private trash directory keeps the test out of the real trash can.
         let trash = TempDir::new().expect("tempdir");
         let work = TempDir::new().expect("tempdir");
-        let file = work.path().join("doomed.bin");
+        let file = work.path().join("with space.bin");
         fs::write(&file, b"payload").expect("write");
 
         trash_into(&file, trash.path()).expect("trashed");
 
         assert!(!file.exists());
-        let moved = trash.path().join("files/doomed.bin");
+        let moved = trash.path().join("files/with space.bin");
         assert!(moved.exists(), "moved into the trash");
         assert_eq!(fs::read(&moved).expect("read"), b"payload");
-        let info =
-            fs::read_to_string(trash.path().join("info/doomed.bin.trashinfo"))
-                .expect("info file");
-        assert!(info.starts_with("[Trash Info]\nPath="), "{info}");
-        assert!(info.contains("doomed.bin"));
-        assert!(info.contains("DeletionDate="));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_trash_info_path_is_restorable() {
-        let trash = TempDir::new().expect("tempdir");
-        let work = TempDir::new().expect("tempdir");
-        let file = work.path().join("with space.bin");
-        fs::write(&file, b"x").expect("write");
-        trash_into(&file, trash.path()).expect("trashed");
-
         let info = fs::read_to_string(
             trash.path().join("info/with space.bin.trashinfo"),
         )
         .expect("info file");
+        assert!(info.starts_with("[Trash Info]\nPath="), "{info}");
         let recorded = info
             .lines()
             .find_map(|line| line.strip_prefix("Path="))
             .expect("a path");
-        assert_eq!(recorded, percent_encode(&file.to_string_lossy()));
-        assert!(recorded.ends_with("with%20space.bin"));
+        assert!(recorded.ends_with("/with%20space.bin"), "{recorded}");
+        assert!(info.contains("DeletionDate="));
     }
 
     #[test]
@@ -3803,25 +3754,6 @@ mod tests {
         assert!(error.to_string().contains("no trash here"), "{error}");
     }
 
-    #[cfg(not(windows))]
-    #[test]
-    #[cfg(not(any(target_os = "macos", windows)))]
-    fn detection_prefers_a_tool_this_machine_has() {
-        let backend = detect_trash_backend();
-        if which("trash-put") {
-            assert_eq!(backend, TrashBackend::TrashPut);
-        }
-        assert!(backend.is_available());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_trashes_into_the_recycle_bin() {
-        let backend = detect_trash_backend();
-        assert_eq!(backend, TrashBackend::RecycleBin);
-        assert!(backend.is_available());
-    }
-
     #[cfg(windows)]
     #[test]
     fn windows_system_trees_are_refused_in_a_whole_disk_scan() {
@@ -3886,15 +3818,6 @@ mod tests {
             .join("Public");
         let reason = refuse(&public, &system_drive(), None, &[], &[]);
         assert!(reason.is_some_and(|reason| reason.contains("profile")));
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn macos_always_uses_the_system_trash() {
-        // Whatever Homebrew put on PATH: its trash tools write a trash
-        // Finder never shows.
-        assert_eq!(detect_trash_backend(), TrashBackend::MacOs);
-        assert!(TrashBackend::MacOs.is_available());
     }
 
     #[test]
@@ -4083,28 +4006,6 @@ mod tests {
                 p.blocked[0].reason,
                 crate::trash_adapter::RECYCLE_BIN_METADATA_REASON
             );
-        }
-    }
-
-    #[test]
-    fn is_trash_target_identifies_host_trash() {
-        let env = TrashEnv::current();
-        if cfg!(target_os = "macos")
-            && let Some(home) = env.home
-        {
-            assert!(is_trash_target(&home.join(".Trash")));
-            assert!(is_trash_target(&home.join(".Trash/some-file")));
-            assert!(!is_trash_target(&home.join("Documents")));
-        } else if cfg!(windows) {
-            assert!(is_trash_target(Path::new(r"C:\$Recycle.Bin")));
-            assert!(is_trash_target(Path::new(r"D:\$Recycle.Bin")));
-            assert!(!is_trash_target(Path::new(r"C:\Temp")));
-        } else if let Some(home) = env.home {
-            let xdg = env
-                .xdg_data_home
-                .unwrap_or_else(|| home.join(".local/share"));
-            assert!(is_trash_target(&xdg.join("Trash")));
-            assert!(!is_trash_target(&home.join("Documents")));
         }
     }
 

@@ -209,10 +209,8 @@ fn strip_serde_line_col(err: &serde_json::Error) -> String {
 fn contains_unescaped_windows_backslash(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     let mut i = 0;
-    while i + 2 < bytes.len() {
-        if bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && bytes[i + 2] == b'\\'
+    while let Some(window) = bytes.get(i..i + 3) {
+        if matches!(window, [drive, b':', b'\\'] if drive.is_ascii_alphabetic())
         {
             let next_is_backslash = bytes.get(i + 3) == Some(&b'\\');
             if !next_is_backslash {
@@ -316,10 +314,7 @@ fn flatten_snippet_around(
 /// (`\\?\`) path prefix.
 fn is_windows_path_prefix(slice: &str) -> bool {
     let bytes = slice.as_bytes();
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && bytes[2] == b'\\')
+    matches!(bytes, [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
         || slice.starts_with(r"\\?\")
 }
 
@@ -554,8 +549,9 @@ enum RepairContainer {
 }
 
 fn has_four_hex_digits(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() >= 4 && bytes[..4].iter().all(u8::is_ascii_hexdigit)
+    s.as_bytes()
+        .get(..4)
+        .is_some_and(|head| head.iter().all(u8::is_ascii_hexdigit))
 }
 
 fn next_non_ws_is_closing_delim(rest: &str) -> bool {
@@ -1006,14 +1002,6 @@ pub(super) fn extract_proposal_from_output_detailed(
     }))
 }
 
-/// Parse an AI output string into a [`RawProposal`], unwrapping `"response"`
-/// envelopes when the runner wraps its output in metadata JSON.
-#[cfg(test)]
-#[allow(dead_code, reason = "helper preserved for direct parser assertions")]
-fn extract_proposal_from_output(raw: &str) -> Result<RawProposal, String> {
-    extract_proposal_from_output_detailed(raw).map_err(|diag| diag.message)
-}
-
 /// Measure a single local path using Ruum's canonical scanner (`ruum_core::scan`
 /// for non-symlink directories, `ruum_core::scan::measure` for files/links).
 fn measure_local_target_bytes(path: &Path) -> u64 {
@@ -1052,7 +1040,7 @@ pub(super) fn infer_os_from_root(root_path: &Path) -> TrashOs {
     let raw = root_path.to_string_lossy();
     let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
     let bytes = stripped.as_bytes();
-    if (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    if matches!(bytes, [drive, b':', ..] if drive.is_ascii_alphabetic())
         || raw.starts_with(r"\\")
     {
         TrashOs::Windows
@@ -1080,10 +1068,10 @@ pub(super) fn is_lexical_absolute(raw: &str, os: TrashOs) -> bool {
         TrashOs::Windows => {
             let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
             let bytes = stripped.as_bytes();
-            bytes.len() >= 3
-                && bytes[0].is_ascii_alphabetic()
-                && bytes[1] == b':'
-                && matches!(bytes[2], b'\\' | b'/')
+            matches!(
+                bytes,
+                [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
+            )
         }
     }
 }
@@ -1118,17 +1106,17 @@ pub(super) fn normalize_lexical_for_os(
         }
         TrashOs::Windows => {
             let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
-            let bytes = stripped.as_bytes();
-            if bytes.len() < 3
-                || !bytes[0].is_ascii_alphabetic()
-                || bytes[1] != b':'
-                || !matches!(bytes[2], b'\\' | b'/')
-            {
+            let [drive_byte, b':', b'\\' | b'/', ..] = stripped.as_bytes()
+            else {
+                return Err("path is not absolute for Windows");
+            };
+            if !drive_byte.is_ascii_alphabetic() {
                 return Err("path is not absolute for Windows");
             }
-            let drive = bytes[0].to_ascii_uppercase() as char;
+            let drive = drive_byte.to_ascii_uppercase() as char;
             let mut parts: Vec<&str> = Vec::new();
-            for seg in stripped[3..].split(['\\', '/']) {
+            for seg in stripped.get(3..).unwrap_or_default().split(['\\', '/'])
+            {
                 match seg {
                     "" | "." => {}
                     ".." => {
@@ -1300,7 +1288,7 @@ pub fn validate_proposal_against_tree(
 
 /// Validate an AI proposal purely in memory with an explicit UI [`Locale`] for
 /// localized fallback summaries.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "in-memory validation needs explicit root, home, tree, docker, target OS, locale, and timestamp"
 )]
@@ -1321,7 +1309,7 @@ pub fn validate_proposal_against_tree_with_locale(
     .map_err(|err| err.message)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "in-memory validation needs explicit root, home, tree, docker, target OS, locale, and timestamp"
 )]
@@ -1476,24 +1464,6 @@ pub fn parse_and_validate_proposal(
     )
 }
 
-#[cfg(test)]
-pub(super) fn parse_and_validate_proposal_with(
-    raw_output: &str,
-    home_dir: &Path,
-    now_secs: u64,
-    is_trash: impl Fn(&Path) -> bool,
-) -> Result<CleanupProposal, String> {
-    parse_and_validate_proposal_full(
-        raw_output,
-        home_dir,
-        None,
-        &DockerProbeStatus::NotInstalled,
-        Locale::En,
-        now_secs,
-        is_trash,
-    )
-}
-
 /// Parse and validate a local AI response against `target_root`, optional
 /// `user_home` removal guards, local [`DockerProbeStatus`], and UI [`Locale`].
 pub fn parse_and_validate_proposal_full(
@@ -1522,7 +1492,7 @@ pub fn parse_and_validate_proposal_full(
 /// Reuses bytes from `existing_tree` whenever present and enforces removal
 /// guards **before** measuring any uncached surviving path via
 /// [`crate::scan::scan`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "preserves parity with `parse_and_validate_proposal_full` plus optional tree"
 )]
@@ -1549,7 +1519,7 @@ pub fn parse_and_validate_proposal_with_tree(
     .map_err(|err| err.message)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "preserves parity with `parse_and_validate_proposal_full` plus optional tree"
 )]

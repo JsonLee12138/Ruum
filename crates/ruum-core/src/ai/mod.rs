@@ -485,7 +485,7 @@ pub trait AiExecutionAdapter: Send + Sync {
         ctx: &AiExecutionContext,
     ) -> ModelSpeedResult;
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "local analysis adapter requires root, exe path, timestamp, optional scanned tree, runner, and context"
     )]
@@ -500,7 +500,7 @@ pub trait AiExecutionAdapter: Send + Sync {
         ctx: &AiExecutionContext,
     ) -> Result<CleanupProposal, String>;
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "in-memory tree analysis adapter requires root, home, tree, docker, target OS, timestamp, runner, and context"
     )]
@@ -1364,7 +1364,7 @@ pub(crate) fn resolve_local_tree_for_analysis(
 
 /// Run AI analysis locally against an in-memory scanned [`Node`] tree and
 /// [`DockerProbeStatus`] without touching the host filesystem for validation.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "in-memory tree analysis needs explicit root, home, tree, docker, and target OS"
 )]
@@ -1393,7 +1393,7 @@ pub fn run_tree_analysis_for_config(
 
 /// Run AI analysis locally against an in-memory scanned [`Node`] tree with
 /// optional credential/HTTP/locale overrides.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "in-memory tree analysis needs explicit root, home, tree, docker, target OS, and execution context"
 )]
@@ -1510,10 +1510,6 @@ pub fn run_tree_analysis_for_config_with_context(
 
 /// Run an AI diagnostic analysis for an [`AiConfig`], optionally reusing a
 /// scanned tree.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "analysis runner requires config, root, exe, timestamp, optional tree, runner, and context"
-)]
 pub fn run_analysis_with_tree_for_config(
     config: &AiConfig,
     home_dir: &Path,
@@ -1534,10 +1530,6 @@ pub fn run_analysis_with_tree_for_config(
 }
 
 /// Run an AI diagnostic analysis with explicit credential/HTTP/locale overrides.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "analysis runner requires config, root, exe, timestamp, optional tree, runner, and context"
-)]
 pub fn run_analysis_with_tree_for_config_with_context(
     config: &AiConfig,
     home_dir: &Path,

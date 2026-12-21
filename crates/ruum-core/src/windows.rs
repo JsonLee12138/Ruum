@@ -10,7 +10,7 @@
 //! The rest is small: the volume a path is on, its free space, and comparing
 //! paths the way Windows does.
 
-#![allow(
+#![expect(
     unsafe_code,
     reason = "Win32 calls std does not wrap; each block says why it is sound"
 )]
@@ -67,7 +67,7 @@ const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// What an entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Directory,
     /// A symbolic link, a junction or a mounted folder.
     Link,
@@ -79,7 +79,7 @@ pub enum Kind {
 /// The name is decoded to text once, here, since that is what the tree
 /// keeps: the listing hands the walk one allocation per entry, not three.
 #[derive(Debug)]
-pub struct Entry {
+pub(crate) struct Entry {
     name: Box<str>,
     /// The name as Windows spells it, only when `name` could not: an
     /// unpaired surrogate is shown as U+FFFD but must still open.
@@ -94,34 +94,34 @@ pub struct Entry {
 
 impl Entry {
     /// The entry's path inside `dir`, the directory it was listed from.
-    pub fn path(&self, dir: &Path) -> PathBuf {
+    pub(crate) fn path(&self, dir: &Path) -> PathBuf {
         dir.join(self.file_name())
     }
 
-    pub fn file_name(&self) -> &OsStr {
+    pub(crate) fn file_name(&self) -> &OsStr {
         self.exact
             .as_deref()
             .unwrap_or_else(|| OsStr::new(&*self.name))
     }
 
     /// The name as text; see [`Self::file_name`] for what it may lose.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// The name, moved out: the tree keeps it, so nothing copies it. The
     /// entry's other accessors keep working; `name`, `file_name` and
     /// `path` do not.
-    pub fn take_name(&mut self) -> Box<str> {
+    pub(crate) fn take_name(&mut self) -> Box<str> {
         std::mem::take(&mut self.name)
     }
 
-    pub const fn kind(&self) -> Kind {
+    pub(crate) const fn kind(&self) -> Kind {
         self.kind
     }
 
     /// The length, in bytes.
-    pub const fn apparent(&self) -> u64 {
+    pub(crate) const fn apparent(&self) -> u64 {
         self.apparent
     }
 
@@ -129,29 +129,29 @@ impl Entry {
     /// than the length for a compressed or sparse file, and zero for one
     /// whose data is kept in its file record. Where the listing could not say
     /// (see [`read_dir`]), the length.
-    pub const fn allocated(&self) -> u64 {
+    pub(crate) const fn allocated(&self) -> u64 {
         self.allocated
     }
 
     /// Last write, in Unix seconds; `0` when earlier or unknown.
-    pub const fn modified(&self) -> i64 {
+    pub(crate) const fn modified(&self) -> i64 {
         self.modified
     }
 
     /// Whether Explorer hides this: `FILE_ATTRIBUTE_HIDDEN`, as on
     /// `AppData` and `$Recycle.Bin`.
-    pub const fn hidden(&self) -> bool {
+    pub(crate) const fn hidden(&self) -> bool {
         self.attributes & FILE_ATTRIBUTE_HIDDEN != 0
     }
 
     /// Whether this is a directory the cloud files provider holds and the
     /// disk does not: see [`EVICTED`].
-    pub const fn evicted(&self) -> bool {
+    pub(crate) const fn evicted(&self) -> bool {
         matches!(self.kind, Kind::Directory) && self.attributes & EVICTED != 0
     }
 
     /// `(volume serial, file id)`: the same for two names of one file.
-    pub const fn identity(&self) -> Option<(u64, u64)> {
+    pub(crate) const fn identity(&self) -> Option<(u64, u64)> {
         self.identity
     }
 
@@ -189,7 +189,7 @@ impl Entry {
 /// A directory being listed; like `std::fs::ReadDir`, it leaves out `.`
 /// and `..`.
 #[derive(Debug)]
-pub struct ReadDir {
+pub(crate) struct ReadDir {
     source: Source,
 }
 
@@ -221,7 +221,7 @@ struct Records {
 /// caller knows it for every directory of a walk (see [`walk_volume`]):
 /// asking per directory is several requests to the file system on top of
 /// the listing. `None` asks.
-pub fn read_dir(dir: &Path, volume: Option<u64>) -> io::Result<ReadDir> {
+pub(crate) fn read_dir(dir: &Path, volume: Option<u64>) -> io::Result<ReadDir> {
     let open_dir = crate::removal_adapter::to_windows_extended_path(dir);
     let handle = OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
@@ -345,20 +345,28 @@ impl Records {
         let bytes = self.bytes();
         let header =
             bytes.get(offset..offset + NAME_AT).ok_or_else(malformed)?;
-        let field = |at: usize| {
-            u32::from_ne_bytes(header[at..at + 4].try_into().expect("four"))
+        let field = |at: usize| -> io::Result<u32> {
+            let bytes = header.get(at..at + 4).ok_or_else(malformed)?;
+            bytes
+                .try_into()
+                .map(u32::from_ne_bytes)
+                .map_err(|_| malformed())
         };
-        let signed = |at: usize| {
-            i64::from_ne_bytes(header[at..at + 8].try_into().expect("eight"))
+        let signed = |at: usize| -> io::Result<i64> {
+            let bytes = header.get(at..at + 8).ok_or_else(malformed)?;
+            bytes
+                .try_into()
+                .map(i64::from_ne_bytes)
+                .map_err(|_| malformed())
         };
         let name_len =
-            field(offset_of!(FILE_ID_EXTD_DIR_INFO, FileNameLength)) as usize;
+            field(offset_of!(FILE_ID_EXTD_DIR_INFO, FileNameLength))? as usize;
         let name_bytes = bytes
             .get(offset + NAME_AT..offset + NAME_AT + name_len)
             .filter(|name| name.len() % 2 == 0)
             .ok_or_else(malformed)?;
         let next =
-            match field(offset_of!(FILE_ID_EXTD_DIR_INFO, NextEntryOffset)) {
+            match field(offset_of!(FILE_ID_EXTD_DIR_INFO, NextEntryOffset))? {
                 0 => None,
                 step if step as usize >= NAME_AT + name_len => {
                     Some(offset + step as usize)
@@ -366,17 +374,18 @@ impl Records {
                 _ => return Err(malformed()),
             };
 
-        let units = name_bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]));
+        let units = name_bytes.chunks_exact(2).filter_map(|pair| {
+            let bytes: [u8; 2] = pair.try_into().ok()?;
+            Some(u16::from_ne_bytes(bytes))
+        });
         let (name, exact) = decode_name(units);
         if &*name == "." || &*name == ".." {
             return Ok((None, next));
         }
 
         let attributes =
-            field(offset_of!(FILE_ID_EXTD_DIR_INFO, FileAttributes));
-        let tag = field(offset_of!(FILE_ID_EXTD_DIR_INFO, ReparsePointTag));
+            field(offset_of!(FILE_ID_EXTD_DIR_INFO, FileAttributes))?;
+        let tag = field(offset_of!(FILE_ID_EXTD_DIR_INFO, ReparsePointTag))?;
         let kind = if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
             && tag & NAME_SURROGATE != 0
         {
@@ -387,9 +396,11 @@ impl Records {
             Kind::File
         };
         let id_at = offset_of!(FILE_ID_EXTD_DIR_INFO, FileId);
-        let id = u128::from_le_bytes(
-            header[id_at..id_at + 16].try_into().expect("sixteen"),
-        );
+        let id_bytes = header.get(id_at..id_at + 16).ok_or_else(malformed)?;
+        let id = id_bytes
+            .try_into()
+            .map(u128::from_le_bytes)
+            .map_err(|_| malformed())?;
         let entry = Entry {
             name,
             exact,
@@ -397,15 +408,15 @@ impl Records {
             apparent: bytes_from(signed(offset_of!(
                 FILE_ID_EXTD_DIR_INFO,
                 EndOfFile
-            ))),
+            ))?),
             allocated: bytes_from(signed(offset_of!(
                 FILE_ID_EXTD_DIR_INFO,
                 AllocationSize
-            ))),
+            ))?),
             modified: unix_seconds(signed(offset_of!(
                 FILE_ID_EXTD_DIR_INFO,
                 LastWriteTime
-            ))),
+            ))?),
             identity: self.volume.zip(file_id(id)),
             attributes,
         };
@@ -456,7 +467,7 @@ fn file_id(id: u128) -> Option<u64> {
 /// ([MS-FSCC] 2.1.9).
 ///
 /// [MS-FSCC]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/2d3333fe-fc98-4a6f-98a2-4bb805aff407
-pub fn identity(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn identity(path: &Path) -> Option<(u64, u64)> {
     let info = information(path)?;
     let index = info.file_index();
     (index != 0 && index != u64::MAX)
@@ -468,7 +479,7 @@ pub fn identity(path: &Path) -> Option<(u64, u64)> {
 /// mounted folders there are reparse points the walk takes for links,
 /// while a share's DFS links are not, and lead to other servers' volumes.
 /// `None` for a share, or when the serial cannot be read.
-pub fn walk_volume(canonical: &Path) -> Option<u64> {
+pub(crate) fn walk_volume(canonical: &Path) -> Option<u64> {
     let Some(Component::Prefix(prefix)) = canonical.components().next() else {
         return None;
     };
@@ -480,7 +491,7 @@ pub fn walk_volume(canonical: &Path) -> Option<u64> {
 
 /// Clear `FILE_ATTRIBUTE_READONLY` on `path` only when it is NOT a reparse
 /// point (symlink, junction, or cloud placeholder), avoiding following links.
-pub fn clear_readonly_if_not_reparse(path: &Path) -> bool {
+pub(crate) fn clear_readonly_if_not_reparse(path: &Path) -> bool {
     let Ok(name) = wide(path, false) else {
         return false;
     };
@@ -510,7 +521,7 @@ fn information(path: &Path) -> Option<winapi_util::file::Information> {
 }
 
 /// Capacity and free space of the volume holding `path`.
-pub fn space_info(path: &Path) -> io::Result<SpaceInfo> {
+pub(crate) fn space_info(path: &Path) -> io::Result<SpaceInfo> {
     match space_info_raw(path) {
         Ok(info) => Ok(info),
         Err(err) => {
@@ -550,7 +561,7 @@ fn space_info_raw(path: &Path) -> io::Result<SpaceInfo> {
 
 /// Where the volume holding `path` is mounted: a drive such as `C:\`, a
 /// share, or a folder another volume is mounted on.
-pub fn volume_root(path: &Path) -> Option<PathBuf> {
+pub(crate) fn volume_root(path: &Path) -> Option<PathBuf> {
     let raw = volume_root_raw(path).or_else(|| {
         let ext = crate::removal_adapter::to_windows_extended_path(path);
         (ext != path).then(|| volume_root_raw(&ext)).flatten()
@@ -578,13 +589,13 @@ fn volume_root_raw(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let end = root.iter().position(|&unit| unit == 0)?;
-    Some(PathBuf::from(OsString::from_wide(&root[..end])))
+    Some(PathBuf::from(OsString::from_wide(root.get(..end)?)))
 }
 
 /// Every place a volume is mounted: drive roots such as `D:\`, and folders
 /// a volume is mounted on, such as `C:\Data\Disk2\`. The mount table
 /// Windows has in place of `/proc/self/mounts`.
-pub fn mount_points() -> Vec<PathBuf> {
+pub(crate) fn mount_points() -> Vec<PathBuf> {
     let mut points = Vec::new();
     // A volume GUID path, `\\?\Volume{…}\`, is 49 units with its NUL.
     let mut volume = [0_u16; 64];
@@ -645,14 +656,14 @@ fn volume_paths(volume: &[u16]) -> Vec<PathBuf> {
 
 /// Whether `path` is a folder another volume is mounted on. Removing one
 /// would reach onto that volume, which nobody marked.
-pub fn is_mount_point(path: &Path) -> bool {
+pub(crate) fn is_mount_point(path: &Path) -> bool {
     path.parent().is_some()
         && volume_root(path).is_some_and(|root| same(&root, path))
 }
 
 /// Whether this process runs as an administrator, with the elevated token
 /// UAC hands out: what reading a volume directly takes.
-pub fn elevated() -> bool {
+pub(crate) fn elevated() -> bool {
     // SAFETY: takes no arguments and only reads the process token.
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
@@ -660,7 +671,7 @@ pub fn elevated() -> bool {
 /// Whether `root` is a whole drive an administrator would read from its
 /// file table: a drive letter's root, formatted NTFS. Anything else, from
 /// a folder or a mounted folder to another file system, is walked either way.
-pub fn file_table_readable(root: &Path) -> bool {
+pub(crate) fn file_table_readable(root: &Path) -> bool {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let Some(letter) = drive_letter(&canonical) else {
         return false;
@@ -683,13 +694,19 @@ pub fn file_table_readable(root: &Path) -> bool {
         )
     };
     let end = name.iter().position(|&unit| unit == 0).unwrap_or(0);
-    ok != 0 && String::from_utf16_lossy(&name[..end]) == "NTFS"
+    ok != 0
+        && name
+            .get(..end)
+            .is_some_and(|s| String::from_utf16_lossy(s) == "NTFS")
 }
 
 /// Start `program` with `args` as an administrator, through the UAC
 /// prompt. Returns once the prompt is answered; declining it is an error
 /// (`ERROR_CANCELLED`).
-pub fn run_elevated(program: &Path, args: &[OsString]) -> io::Result<()> {
+pub(crate) fn run_elevated(
+    program: &Path,
+    args: &[OsString],
+) -> io::Result<()> {
     let file = wide(program, false)?;
     let mut line: Vec<u16> = Vec::new();
     for arg in args {
@@ -724,7 +741,7 @@ pub fn run_elevated(program: &Path, args: &[OsString]) -> io::Result<()> {
 /// holding `path`, its file table included. Flushing a volume takes write
 /// access, so an administrator. Only a volume mounted as a drive letter:
 /// for one mounted in a folder, `\\.\X:` would name the drive around it.
-pub fn flush_volume(path: &Path) -> io::Result<()> {
+pub(crate) fn flush_volume(path: &Path) -> io::Result<()> {
     let root = volume_root(path).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "no volume holds the path")
     })?;
@@ -740,7 +757,7 @@ pub fn flush_volume(path: &Path) -> io::Result<()> {
 
 /// `C` when `canonical` is the root of drive `C:`; `None` for anything
 /// else, a folder or a volume mounted in one.
-pub fn drive_letter(canonical: &Path) -> Option<char> {
+pub(crate) fn drive_letter(canonical: &Path) -> Option<char> {
     let mut components = canonical.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return None;
@@ -757,7 +774,7 @@ pub fn drive_letter(canonical: &Path) -> Option<char> {
 /// The folder that holds every user's profile, `C:\Users` as installed,
 /// from Windows itself: it can be moved, so no path is assumed. `None`
 /// when Windows does not say.
-pub fn user_profiles_dir() -> Option<PathBuf> {
+pub(crate) fn user_profiles_dir() -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{
         FOLDERID_UserProfiles, SHGetKnownFolderPath,
@@ -798,7 +815,7 @@ pub fn user_profiles_dir() -> Option<PathBuf> {
 /// `volume_root` must identify a single drive or volume mount (for example
 /// `C:\`); empty strings are rejected because Win32 treats a null or empty
 /// root as "empty all drives".
-pub fn empty_recycle_bin(volume_root: &Path) -> io::Result<()> {
+pub(crate) fn empty_recycle_bin(volume_root: &Path) -> io::Result<()> {
     use windows_sys::Win32::Foundation::{S_FALSE, S_OK};
     use windows_sys::Win32::UI::Shell::{
         SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
@@ -869,14 +886,14 @@ fn quoted(arg: &OsStr) -> Vec<u16> {
 
 /// Whether `left` and `right` name the same place, compared the way Windows
 /// compares names: see [`folded`].
-pub fn same(left: &Path, right: &Path) -> bool {
+pub(crate) fn same(left: &Path, right: &Path) -> bool {
     folded(left) == folded(right)
 }
 
 /// `path` in the one spelling the removal guards compare: [`folded`], put
 /// back together, so `Path::starts_with` on two keys is containment as
 /// Windows sees it.
-pub fn guard_key(path: &Path) -> PathBuf {
+pub(crate) fn guard_key(path: &Path) -> PathBuf {
     folded(path).into_iter().collect()
 }
 
@@ -951,7 +968,7 @@ fn bytes_from(value: i64) -> u64 {
 }
 
 /// A `FILETIME` as Unix seconds, `0` before 1970.
-pub const fn unix_seconds(ticks: i64) -> i64 {
+pub(crate) const fn unix_seconds(ticks: i64) -> i64 {
     if ticks <= EPOCH_TICKS {
         0
     } else {
@@ -962,7 +979,7 @@ pub const fn unix_seconds(ticks: i64) -> i64 {
 /// Bytes aligned to a page, for reads that bypass the file cache: those
 /// want memory aligned to the disk's sector, which a page always is.
 #[derive(Debug, Default)]
-pub struct Aligned {
+pub(crate) struct Aligned {
     pages: Vec<Page>,
 }
 
@@ -972,7 +989,7 @@ struct Page([u8; 4096]);
 
 impl Aligned {
     /// `len` bytes, their contents whatever the last use left.
-    pub fn bytes(&mut self, len: usize) -> &mut [u8] {
+    pub(crate) fn bytes(&mut self, len: usize) -> &mut [u8] {
         let pages = len.div_ceil(size_of::<Page>());
         if self.pages.len() < pages {
             self.pages.resize(pages, Page([0; 4096]));
@@ -992,7 +1009,7 @@ impl Aligned {
 /// Make a directory junction for a test: unlike a symbolic link, one needs
 /// no privilege to create. `false` when there is no `cmd` to make it with.
 #[cfg(test)]
-pub fn make_junction(link: &Path, target: &Path) -> bool {
+pub(crate) fn make_junction(link: &Path, target: &Path) -> bool {
     // Rebuilt from components, because `mklink` takes no `/` in a path, and
     // a test's `root.join("sub/loop")` has one.
     let native = |path: &Path| path.components().collect::<PathBuf>();

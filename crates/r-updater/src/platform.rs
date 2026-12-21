@@ -695,10 +695,11 @@ impl UpdateAdapter for LinuxUpdateAdapter {
             return InstallKind::Development;
         }
         let segments = normalized_segments(&env.exe_path);
-        if segments.len() >= 2
-            && segments[0] == "usr"
-            && (segments[1] == "bin" || segments[1] == "lib")
-        {
+        if matches!(
+            segments.as_slice(),
+            [first, second, ..]
+                if first == "usr" && (second == "bin" || second == "lib")
+        ) {
             return InstallKind::LinuxSystemPackage;
         }
         if !env.is_cli_binary {
@@ -858,11 +859,14 @@ impl WindowsUpdateAdapter {
         false
     }
 
-    #[cfg(not(windows))]
-    #[allow(
-        clippy::unused_self,
-        reason = "Windows reads self.identity registry keys"
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::unused_self,
+            reason = "Windows reads self.identity registry keys"
+        )
     )]
+    #[cfg(not(windows))]
     const fn probe_inno_registry(&self, _exe_path: &Path) -> bool {
         false
     }
@@ -884,11 +888,14 @@ impl WindowsUpdateAdapter {
             .is_ok_and(|o| o.status.success())
     }
 
-    #[cfg(not(windows))]
-    #[allow(
-        clippy::unused_self,
-        reason = "Windows reads self.identity registry keys"
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::unused_self,
+            reason = "Windows reads self.identity registry keys"
+        )
     )]
+    #[cfg(not(windows))]
     const fn probe_msi_registry(&self) -> bool {
         false
     }
@@ -1237,9 +1244,12 @@ pub(crate) fn parse_linux_distro_family(
 
 fn is_usr_local_unwritable(identity: &AppIdentity, env: &UpdateEnv) -> bool {
     let segs = normalized_segments(&env.exe_path);
-    let under_usr_local = segs.len() >= 2
-        && segs[0].eq_ignore_ascii_case("usr")
-        && segs[1].eq_ignore_ascii_case("local");
+    let under_usr_local = matches!(
+        segs.as_slice(),
+        [first, second, ..]
+            if first.eq_ignore_ascii_case("usr")
+                && second.eq_ignore_ascii_case("local")
+    );
     under_usr_local
         && env.exe_path.parent().is_some_and(|p| {
             !is_dir_writable(identity, p, env.writable_override)
@@ -1538,9 +1548,13 @@ fn normalized_segments(path: &Path) -> Vec<String> {
 fn is_dev_build_path(path: &Path) -> bool {
     let segs = normalized_segments(path);
     segs.windows(2).any(|w| {
-        w[0].eq_ignore_ascii_case("target")
-            && (w[1].eq_ignore_ascii_case("debug")
-                || w[1].eq_ignore_ascii_case("release"))
+        matches!(
+            w,
+            [first, second]
+                if first.eq_ignore_ascii_case("target")
+                    && (second.eq_ignore_ascii_case("debug")
+                        || second.eq_ignore_ascii_case("release"))
+        )
     })
 }
 
@@ -1698,7 +1712,7 @@ fn locate_tarball_root(
 
 #[cfg_attr(
     not(unix),
-    allow(
+    expect(
         clippy::missing_const_for_fn,
         clippy::unnecessary_wraps,
         reason = "Unix-only chmod; non-Unix keeps uniform Result signature"

@@ -70,7 +70,9 @@ pub(crate) const INTERVAL: Duration = Duration::from_millis(200);
 pub(crate) type Shared = Arc<Mutex<Progress>>;
 
 pub(crate) fn stage(shared: &Shared, value: Stage) {
-    let mut progress = shared.lock().expect("remote progress lock");
+    let mut progress = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     progress.stage = value;
     progress.updated = Some(Instant::now());
 }

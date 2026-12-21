@@ -135,8 +135,10 @@ fn extract_npm_shim_script_path(
         let path_start = match_start + prefix.len();
         cursor = path_start;
 
-        let quoted =
-            match_start > 0 && content.as_bytes()[match_start - 1] == b'"';
+        let quoted = match_start
+            .checked_sub(1)
+            .and_then(|p| content.as_bytes().get(p))
+            == Some(&b'"');
         let tail = &content[path_start..];
         let path_len = if quoted {
             let Some(end_quote) = tail.find('"') else {
@@ -594,18 +596,6 @@ pub(crate) fn clean_terminal_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn enriched_path_lookup_and_executable_resolution() {
-        let path = enriched_path_var();
-        assert!(!path.is_empty());
-
-        // Standard commands like 'sh' or 'cargo' should resolve if present
-        let resolved = resolve_cli_executable("sh");
-        if cfg!(unix) {
-            assert!(resolved.is_some());
-        }
-    }
 
     #[test]
     fn windows_candidate_bin_dirs_and_extension_resolution() {

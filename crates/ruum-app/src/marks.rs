@@ -12,32 +12,32 @@ use ruum_core::tree::{Metric, Node};
 
 /// Marked paths, in the order they were marked.
 #[derive(Debug, Default)]
-pub struct Marks {
+pub(crate) struct Marks {
     items: Vec<Target>,
     index: FxHashSet<PathBuf>,
 }
 
 impl Marks {
-    pub fn contains(&self, path: &Path) -> bool {
+    pub(crate) fn contains(&self, path: &Path) -> bool {
         self.index.contains(path)
     }
 
-    pub fn items(&self) -> &[Target] {
+    pub(crate) fn items(&self) -> &[Target] {
         &self.items
     }
 
-    pub const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.items.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// Mark `target`, or unmark it when it is already marked.
     ///
     /// Returns `true` when the path ended up marked.
-    pub fn toggle(&mut self, target: Target) -> bool {
+    pub(crate) fn toggle(&mut self, target: Target) -> bool {
         if self.index.remove(&target.path) {
             self.items.retain(|item| item.path != target.path);
             false
@@ -48,20 +48,25 @@ impl Marks {
         }
     }
 
-    pub fn remove(&mut self, path: &Path) {
+    pub(crate) fn remove(&mut self, path: &Path) {
         if self.index.remove(path) {
             self.items.retain(|item| item.path != path);
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.items.clear();
         self.index.clear();
     }
 
     /// Re-read sizes from a freshly scanned tree and drop marks whose path no
     /// longer exists, so the tally never claims space that is already gone.
-    pub fn refresh(&mut self, root_path: &Path, root: &Node, _metric: Metric) {
+    pub(crate) fn refresh(
+        &mut self,
+        root_path: &Path,
+        root: &Node,
+        _metric: Metric,
+    ) {
         let mut resolved = Vec::with_capacity(self.items.len());
         for item in &self.items {
             match find(root_path, root, &item.path) {
@@ -83,7 +88,7 @@ impl Marks {
 
 /// Walk the tree to the node at an absolute path. Path components are compared
 /// one at a time, so a name containing a path separator cannot confuse it.
-pub fn find<'a>(
+pub(crate) fn find<'a>(
     root_path: &Path,
     root: &'a Node,
     path: &Path,
@@ -101,7 +106,7 @@ pub fn find<'a>(
 }
 
 /// A dotfile or dot-directory by name.
-pub fn is_hidden(path: &Path) -> bool {
+pub(crate) fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
@@ -109,7 +114,7 @@ pub fn is_hidden(path: &Path) -> bool {
 /// Shorten a path for display: `~` for the home directory, and the path with
 /// the home prefix replaced when it is below it. The separator after `~` is
 /// the platform's, so Windows shows `~\AppData\Local`, not `~/AppData\Local`.
-pub fn display_path(path: &Path, home: Option<&Path>) -> String {
+pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
     match home
         .and_then(|home| path.strip_prefix(home).ok().map(|rest| (home, rest)))
     {
@@ -157,14 +162,7 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert!(!marks.toggle(target("/home/tobi/a", 1)));
         assert!(marks.is_empty());
-    }
-
-    #[test]
-    fn marking_the_same_path_twice_keeps_one_entry() {
-        let mut marks = Marks::default();
-        marks.toggle(target("/home/tobi/a", 1));
-        marks.toggle(target("/home/tobi/a", 1));
-        marks.toggle(target("/home/tobi/a", 1));
+        assert!(marks.toggle(target("/home/tobi/a", 1)));
         assert_eq!(marks.len(), 1);
     }
 

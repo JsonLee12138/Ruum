@@ -225,12 +225,11 @@ pub fn send_low_space_webhooks(
     if active.is_empty() {
         return Vec::new();
     }
-    if active.len() == 1 {
-        let ep = active[0];
+    if let [ep] = active.as_slice() {
         return vec![(endpoint_key(ep), send_webhook_endpoint(ep, payload))];
     }
     std::thread::scope(|scope| {
-        #[allow(
+        #[expect(
             clippy::needless_collect,
             reason = "spawn all webhook threads before joining so delivery \
                       runs concurrently"

@@ -90,7 +90,7 @@ fn limit_resources() -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-#[allow(clippy::unnecessary_wraps, reason = "same fallible API as Linux")]
+#[expect(clippy::unnecessary_wraps, reason = "same fallible API as Linux")]
 const fn limit_resources() -> io::Result<()> {
     Ok(())
 }

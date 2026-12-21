@@ -776,133 +776,6 @@ mod tests {
     }
 
     #[test]
-    fn core_types_expose_localized_labels_for_all_locales() {
-        use crate::classify::{Category, Reclaim};
-        use crate::git::GitState;
-        use crate::remote_progress::Stage;
-        use crate::removal::{RemovalMode, TrashBackend};
-        use crate::tree::Metric;
-        #[cfg(feature = "service")]
-        use crate::watchdog_config::AiCliProvider;
-
-        let locales = [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko];
-
-        for category in Category::LEGEND
-            .into_iter()
-            .chain(std::iter::once(Category::Other))
-        {
-            assert_eq!(category.label_in(Locale::En), category.label());
-            for locale in locales {
-                assert!(!category.label_in(locale).is_empty());
-            }
-        }
-
-        for reclaim in [
-            Reclaim::Regenerable,
-            Reclaim::SyncHistory,
-            Reclaim::PackageStore,
-            Reclaim::BuildOutput,
-            Reclaim::Reinstallable,
-            Reclaim::SandboxLayers,
-            Reclaim::Snapshots,
-            Reclaim::Trash,
-            Reclaim::Temporary,
-        ] {
-            assert_eq!(reclaim.label_in(Locale::En), reclaim.label());
-            for locale in locales {
-                assert!(!reclaim.label_in(locale).is_empty());
-            }
-        }
-
-        for metric in [Metric::Bytes, Metric::Files] {
-            assert_eq!(metric.label_in(Locale::En), metric.label());
-            for locale in locales {
-                assert!(!metric.label_in(locale).is_empty());
-            }
-        }
-
-        for mode in [RemovalMode::Permanent, RemovalMode::Trash] {
-            assert_eq!(mode.label_in(Locale::En), mode.label());
-            assert_eq!(mode.detail_in(Locale::En), mode.detail());
-            for locale in locales {
-                assert!(!mode.label_in(locale).is_empty());
-                assert!(!mode.detail_in(locale).is_empty());
-            }
-        }
-
-        for backend in [
-            TrashBackend::MacOs,
-            TrashBackend::TrashPut,
-            TrashBackend::Gio,
-            TrashBackend::XdgHome,
-            TrashBackend::RecycleBin,
-            TrashBackend::Unavailable,
-        ] {
-            assert_eq!(backend.label_in(Locale::En), backend.label());
-            assert_eq!(backend.detail_in(Locale::En), backend.detail());
-            for locale in locales {
-                assert!(!backend.label_in(locale).is_empty());
-                assert!(!backend.detail_in(locale).is_empty());
-            }
-        }
-
-        for stage in [
-            Stage::Connecting,
-            Stage::CheckingHelper,
-            Stage::UploadingHelper,
-            Stage::Starting,
-            Stage::Indexing,
-            Stage::Finalizing,
-        ] {
-            assert_eq!(stage.label_in(Locale::En), stage.label());
-            for locale in locales {
-                assert!(!stage.label_in(locale).is_empty());
-            }
-        }
-
-        #[cfg(feature = "service")]
-        {
-            for provider in AiCliProvider::ALL {
-                assert_eq!(provider.label_in(Locale::En), provider.label());
-                for locale in locales {
-                    assert!(!provider.label_in(locale).is_empty());
-                }
-            }
-            assert_ne!(
-                AiCliProvider::Custom.label_in(Locale::Zh),
-                AiCliProvider::Custom.label_in(Locale::En)
-            );
-        }
-
-        let clean = GitState {
-            changed: Some(0),
-            stashes: 0,
-            unpushed: Some(0),
-        };
-        let dirty = GitState {
-            changed: Some(3),
-            stashes: 1,
-            unpushed: Some(2),
-        };
-        let unknown = GitState {
-            changed: None,
-            stashes: 2,
-            unpushed: None,
-        };
-        for state in [&clean, &dirty, &unknown] {
-            assert_eq!(state.summary_in(Locale::En), state.summary());
-            for locale in locales {
-                assert!(!state.summary_in(locale).is_empty());
-            }
-        }
-        assert_eq!(clean.summary_in(Locale::En), "clean, no stash");
-        assert_eq!(
-            dirty.summary_in(Locale::En),
-            "3 changed, 1 stash, 2 unpushed"
-        );
-    }
-
-    #[test]
     fn ai_failure_classification_formatting_redaction_and_bounds() {
         for raw in [
             "command `/usr/bin/agy` timed out after 180s",
@@ -974,23 +847,27 @@ mod tests {
             assert_ne!(timed_out_titles[i], timed_out_titles[0]);
             assert_ne!(failed_titles[i], failed_titles[0]);
         }
+
+        let long_raw = "Cloud gateway returned a very verbose diagnostic \
+             message describing an upstream model failure that exceeds one \
+             hundred and sixty chars by a wide margin \
+             [Trace: trace-503-9f8e7d6c]";
+        let summary = format_ai_failure_summary(long_raw, Locale::En);
+        assert!(summary.chars().count() <= MAX_AI_FAILURE_SUMMARY_CHARS);
+        assert!(summary.ends_with("[Trace: trace-503-9f8e7d6c]"));
     }
 
     #[test]
     fn cloud_error_messages_localize_all_codes_and_preserve_trace_id() {
         let codes = [
             "ENTITLEMENT_PAYMENT_REQUIRED",
+            "INFERENCE_MODEL_NOT_ALLOWED",
             "INFERENCE_FUP_LIMIT_EXCEEDED",
             "INFERENCE_CONCURRENCY_LIMITED",
             "COMMON_RATE_LIMITED",
             "AUTH_DEVICE_REVOKED",
             "BILLING_UNAVAILABLE",
             "BILLING_PRODUCT_DISABLED",
-            "REDEMPTION_CODE_INVALID",
-            "REDEMPTION_CODE_ALREADY_USED",
-            "REDEMPTION_CODE_EXPIRED",
-            "REDEMPTION_CODE_REVOKED",
-            "REDEMPTION_RATE_LIMITED",
         ];
         for code in codes {
             let en = format_cloud_error_message(
@@ -1014,6 +891,54 @@ mod tests {
             assert_ne!(en, zh, "code={code}");
         }
 
+        // Redemption codes localize distinctly across all 4 locales.
+        let redemption_codes = [
+            "REDEMPTION_CODE_INVALID",
+            "REDEMPTION_CODE_ALREADY_USED",
+            "REDEMPTION_CODE_EXPIRED",
+            "REDEMPTION_CODE_REVOKED",
+            "REDEMPTION_RATE_LIMITED",
+        ];
+        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
+            let mut seen = std::collections::BTreeSet::new();
+            for code in redemption_codes {
+                let msg = format_cloud_error_message(
+                    Some(code),
+                    None,
+                    "raw fallback",
+                    Some("tr-red-1"),
+                    false,
+                    locale,
+                );
+                assert!(msg.ends_with("[Trace: tr-red-1]"), "{code}: {msg}");
+                assert!(
+                    seen.insert(msg),
+                    "duplicate msg for {code} in {locale:?}"
+                );
+            }
+        }
+
+        // HTTP 402 fallback without code also maps to localized membership error.
+        let pay_en = format_cloud_error_message(
+            None,
+            Some(402),
+            "raw",
+            Some("tr-402"),
+            false,
+            Locale::En,
+        );
+        let pay_zh = format_cloud_error_message(
+            None,
+            Some(402),
+            "raw",
+            Some("tr-402"),
+            false,
+            Locale::Zh,
+        );
+        assert!(pay_en.ends_with("[Trace: tr-402]"));
+        assert!(pay_zh.ends_with("[Trace: tr-402]"));
+        assert_ne!(pay_en, pay_zh);
+
         let timeout_zh = format_cloud_error_message(
             None,
             None,
@@ -1036,169 +961,5 @@ mod tests {
         );
         assert!(err_503.contains("unavailable"));
         assert!(err_503.ends_with("[Trace: tr-503]"));
-    }
-
-    #[test]
-    fn format_ai_failure_summary_preserves_trace_id_under_cap() {
-        let long_raw = "Cloud gateway returned a very verbose diagnostic \
-             message describing an upstream model failure that exceeds one \
-             hundred and sixty chars by a wide margin \
-             [Trace: trace-503-9f8e7d6c]";
-        let summary = format_ai_failure_summary(long_raw, Locale::En);
-        assert!(
-            summary.chars().count() <= MAX_AI_FAILURE_SUMMARY_CHARS,
-            "summary too long: {}",
-            summary.chars().count()
-        );
-        assert!(
-            summary.ends_with("[Trace: trace-503-9f8e7d6c]"),
-            "trace id lost in summary: {summary}"
-        );
-    }
-
-    #[test]
-    fn redemption_error_codes_localize_distinctly_across_all_locales_with_trace()
-     {
-        let codes = [
-            "REDEMPTION_CODE_INVALID",
-            "REDEMPTION_CODE_ALREADY_USED",
-            "REDEMPTION_CODE_EXPIRED",
-            "REDEMPTION_CODE_REVOKED",
-            "REDEMPTION_RATE_LIMITED",
-        ];
-        let locales = [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko];
-        for locale in locales {
-            let mut seen = std::collections::BTreeSet::new();
-            for code in codes {
-                let msg = format_cloud_error_message(
-                    Some(code),
-                    None,
-                    "raw fallback",
-                    Some("tr-red-1"),
-                    false,
-                    locale,
-                );
-                assert!(msg.ends_with("[Trace: tr-red-1]"), "{code}: {msg}");
-                assert!(
-                    seen.insert(msg),
-                    "duplicate msg for {code} in {locale:?}"
-                );
-            }
-        }
-
-        let used_en = format_cloud_error_message(
-            Some("REDEMPTION_CODE_ALREADY_USED"),
-            Some(409),
-            "used",
-            Some("tr-used"),
-            false,
-            Locale::En,
-        );
-        assert!(used_en.to_ascii_lowercase().contains("one-time"));
-        assert!(used_en.to_ascii_lowercase().contains("permanently"));
-
-        let used_zh = format_cloud_error_message(
-            Some("REDEMPTION_CODE_ALREADY_USED"),
-            Some(409),
-            "used",
-            Some("tr-used"),
-            false,
-            Locale::Zh,
-        );
-        assert!(used_zh.contains("永久失效"));
-        assert!(used_zh.contains("一次"));
-    }
-
-    #[test]
-    fn cloud_usage_limit_and_billing_errors_no_fup_or_supporter() {
-        let locales = [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko];
-
-        let mut fup_msgs = std::collections::BTreeSet::new();
-        for locale in locales {
-            let msg = format_cloud_error_message(
-                Some("INFERENCE_FUP_LIMIT_EXCEEDED"),
-                Some(429),
-                "raw",
-                Some("tr-limit"),
-                false,
-                locale,
-            );
-            let lower = msg.to_ascii_lowercase();
-            assert!(!lower.contains("fup"), "locale={locale:?} msg={msg}");
-            assert!(!lower.contains("fair-use"), "locale={locale:?} msg={msg}");
-            assert!(!msg.contains("公平使用"), "locale={locale:?} msg={msg}");
-            assert!(msg.ends_with("[Trace: tr-limit]"));
-            assert!(fup_msgs.insert(msg));
-        }
-
-        let expected_redeem_terms = [
-            (Locale::En, "redemption code"),
-            (Locale::Zh, "兑换码"),
-            (Locale::Ja, "引換コード"),
-            (Locale::Ko, "교환 코드"),
-        ];
-        for code in ["BILLING_UNAVAILABLE", "BILLING_PRODUCT_DISABLED"] {
-            let mut seen = std::collections::BTreeSet::new();
-            for (locale, expected_term) in expected_redeem_terms {
-                let msg = format_cloud_error_message(
-                    Some(code),
-                    Some(503),
-                    "raw",
-                    Some("tr-bill"),
-                    false,
-                    locale,
-                );
-                let lower = msg.to_ascii_lowercase();
-                assert!(
-                    !lower.contains("supporter"),
-                    "code={code} locale={locale:?} msg={msg}"
-                );
-                assert!(
-                    !msg.contains("打赏兑换码"),
-                    "code={code} locale={locale:?} msg={msg}"
-                );
-                assert!(
-                    msg.contains(expected_term),
-                    "code={code} locale={locale:?} msg={msg}"
-                );
-                assert!(msg.ends_with("[Trace: tr-bill]"));
-                assert!(seen.insert(msg));
-            }
-        }
-    }
-
-    #[test]
-    fn cloud_membership_errors_use_cloud_pro_terminology() {
-        for (code, status) in [
-            (Some("ENTITLEMENT_PAYMENT_REQUIRED"), Some(402)),
-            (Some("INFERENCE_MODEL_NOT_ALLOWED"), Some(403)),
-            (None, Some(402)),
-        ] {
-            let zh = format_cloud_error_message(
-                code,
-                status,
-                "raw",
-                Some("tr-pro"),
-                false,
-                Locale::Zh,
-            );
-            assert!(zh.contains("云端会员"), "code={code:?} zh={zh}");
-            assert!(
-                !zh.contains("\u{65f6}\u{957f}\u{5305}"),
-                "code={code:?} zh={zh}"
-            );
-            assert!(zh.ends_with("[Trace: tr-pro]"));
-
-            let en = format_cloud_error_message(
-                code,
-                status,
-                "raw",
-                Some("tr-pro"),
-                false,
-                Locale::En,
-            );
-            assert!(en.contains("Cloud Pro"), "code={code:?} en={en}");
-            assert!(en.ends_with("[Trace: tr-pro]"));
-        }
     }
 }

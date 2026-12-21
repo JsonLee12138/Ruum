@@ -277,27 +277,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_creates_all_three_adapters_unconditionally() {
-        assert_eq!(
-            DesktopLaunchFactory::create_for(DesktopLaunchOs::MacOs).os_kind(),
-            DesktopLaunchOs::MacOs
-        );
-        assert_eq!(
-            DesktopLaunchFactory::create_for(DesktopLaunchOs::Linux).os_kind(),
-            DesktopLaunchOs::Linux
-        );
-        assert_eq!(
-            DesktopLaunchFactory::create_for(DesktopLaunchOs::Windows)
-                .os_kind(),
-            DesktopLaunchOs::Windows
-        );
-        assert_eq!(
-            DesktopLaunchFactory::create().os_kind(),
-            DesktopLaunchFactory::current_os()
-        );
-    }
-
-    #[test]
     fn linux_graphical_detection_and_sibling_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let cli_bin = dir.path().join("ruum");

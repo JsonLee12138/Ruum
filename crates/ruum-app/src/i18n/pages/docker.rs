@@ -3,7 +3,7 @@
 
 use crate::i18n::{Locale, pick};
 
-pub const fn rail_docker(locale: Locale) -> &'static str {
+pub(crate) const fn rail_docker(locale: Locale) -> &'static str {
     pick(
         locale,
         "Docker",
@@ -13,20 +13,20 @@ pub const fn rail_docker(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_page_title(_locale: Locale) -> &'static str {
+pub(crate) const fn docker_page_title(_locale: Locale) -> &'static str {
     "Docker"
 }
 
-pub const fn docker_source_local(locale: Locale) -> &'static str {
+pub(crate) const fn docker_source_local(locale: Locale) -> &'static str {
     super::this_computer(locale)
 }
 
-pub fn docker_source_ssh(alias: &str, locale: Locale) -> String {
+pub(crate) fn docker_source_ssh(alias: &str, locale: Locale) -> String {
     let _ = locale;
     format!("SSH \u{00b7} {alias}")
 }
 
-pub const fn docker_refresh_button(locale: Locale) -> &'static str {
+pub(crate) const fn docker_refresh_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Refresh",
@@ -36,7 +36,7 @@ pub const fn docker_refresh_button(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_refreshing(locale: Locale) -> &'static str {
+pub(crate) const fn docker_refreshing(locale: Locale) -> &'static str {
     pick(
         locale,
         "Refreshing\u{2026}",
@@ -46,7 +46,7 @@ pub const fn docker_refreshing(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_close_button(locale: Locale) -> &'static str {
+pub(crate) const fn docker_close_button(locale: Locale) -> &'static str {
     pick(
         locale,
         "Close",
@@ -56,7 +56,7 @@ pub const fn docker_close_button(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_not_installed_title(locale: Locale) -> &'static str {
+pub(crate) const fn docker_not_installed_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Docker CLI Not Installed",
@@ -66,7 +66,7 @@ pub const fn docker_not_installed_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_not_installed_hint(locale: Locale) -> &'static str {
+pub(crate) const fn docker_not_installed_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "No docker binary was found on PATH or standard desktop locations \
@@ -77,7 +77,9 @@ pub const fn docker_not_installed_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_daemon_stopped_title(locale: Locale) -> &'static str {
+pub(crate) const fn docker_daemon_stopped_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Docker Daemon Is Not Running",
@@ -87,7 +89,7 @@ pub const fn docker_daemon_stopped_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_daemon_stopped_hint(locale: Locale) -> &'static str {
+pub(crate) const fn docker_daemon_stopped_hint(locale: Locale) -> &'static str {
     pick(
         locale,
         "Start Docker Desktop, OrbStack, or the dockerd daemon, then \
@@ -98,7 +100,9 @@ pub const fn docker_daemon_stopped_hint(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_permission_denied_title(locale: Locale) -> &'static str {
+pub(crate) const fn docker_permission_denied_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Docker Socket Permission Denied",
@@ -108,7 +112,7 @@ pub const fn docker_permission_denied_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_overview_title(locale: Locale) -> &'static str {
+pub(crate) const fn docker_overview_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Disk Allocation Overview",
@@ -118,7 +122,10 @@ pub const fn docker_overview_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn docker_overview_reclaimable(bytes: &str, locale: Locale) -> String {
+pub(crate) fn docker_overview_reclaimable(
+    bytes: &str,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Safe reclaimable: {bytes}"),
         Locale::Zh => {
@@ -133,7 +140,7 @@ pub fn docker_overview_reclaimable(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn docker_card_images(locale: Locale) -> &'static str {
+pub(crate) const fn docker_card_images(locale: Locale) -> &'static str {
     pick(
         locale,
         "Images",
@@ -143,7 +150,7 @@ pub const fn docker_card_images(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_card_containers(locale: Locale) -> &'static str {
+pub(crate) const fn docker_card_containers(locale: Locale) -> &'static str {
     pick(
         locale,
         "Containers",
@@ -153,7 +160,7 @@ pub const fn docker_card_containers(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_card_build_cache(locale: Locale) -> &'static str {
+pub(crate) const fn docker_card_build_cache(locale: Locale) -> &'static str {
     pick(
         locale,
         "Build Cache",
@@ -163,7 +170,7 @@ pub const fn docker_card_build_cache(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_card_local_volumes(locale: Locale) -> &'static str {
+pub(crate) const fn docker_card_local_volumes(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local Volumes",
@@ -173,7 +180,9 @@ pub const fn docker_card_local_volumes(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_card_protected_badge(locale: Locale) -> &'static str {
+pub(crate) const fn docker_card_protected_badge(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Protected \u{00b7} Read-only",
@@ -183,7 +192,7 @@ pub const fn docker_card_protected_badge(locale: Locale) -> &'static str {
     )
 }
 
-pub fn docker_card_meta(
+pub(crate) fn docker_card_meta(
     total: u64,
     active: u64,
     reclaim: &str,
@@ -207,7 +216,7 @@ pub fn docker_card_meta(
     }
 }
 
-pub fn docker_card_shared_note(bytes: &str, locale: Locale) -> String {
+pub(crate) fn docker_card_shared_note(bytes: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{bytes} shared with images"),
         Locale::Zh => {
@@ -224,7 +233,7 @@ pub fn docker_card_shared_note(bytes: &str, locale: Locale) -> String {
     }
 }
 
-pub fn docker_selected_summary(
+pub(crate) fn docker_selected_summary(
     count: usize,
     bytes: &str,
     locale: Locale,
@@ -247,7 +256,7 @@ pub fn docker_selected_summary(
     }
 }
 
-pub const fn docker_no_candidates_hint(
+pub(crate) const fn docker_no_candidates_hint(
     detailed: bool,
     locale: Locale,
 ) -> &'static str {
@@ -272,7 +281,7 @@ pub const fn docker_no_candidates_hint(
     }
 }
 
-pub fn docker_build_cache_detail(
+pub(crate) fn docker_build_cache_detail(
     reclaim: &str,
     shared: Option<&str>,
     locale: Locale,
@@ -312,7 +321,9 @@ pub fn docker_build_cache_detail(
     }
 }
 
-pub const fn docker_volumes_notice_title(locale: Locale) -> &'static str {
+pub(crate) const fn docker_volumes_notice_title(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Local Volumes Are Never Deleted Automatically",
@@ -322,7 +333,7 @@ pub const fn docker_volumes_notice_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn docker_volumes_notice_detail(
+pub(crate) fn docker_volumes_notice_detail(
     count: u64,
     size: &str,
     locale: Locale,
@@ -344,7 +355,7 @@ pub fn docker_volumes_notice_detail(
     }
 }
 
-pub fn docker_commit_button(count: usize, locale: Locale) -> String {
+pub(crate) fn docker_commit_button(count: usize, locale: Locale) -> String {
     match locale {
         Locale::En => format!("Clean Selected ({count})"),
         Locale::Zh => {
@@ -361,7 +372,7 @@ pub fn docker_commit_button(count: usize, locale: Locale) -> String {
     }
 }
 
-pub const fn docker_stage_containers(locale: Locale) -> &'static str {
+pub(crate) const fn docker_stage_containers(locale: Locale) -> &'static str {
     pick(
         locale,
         "Removing stopped containers\u{2026}",
@@ -371,7 +382,7 @@ pub const fn docker_stage_containers(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_stage_images(locale: Locale) -> &'static str {
+pub(crate) const fn docker_stage_images(locale: Locale) -> &'static str {
     pick(
         locale,
         "Removing unused images\u{2026}",
@@ -381,7 +392,7 @@ pub const fn docker_stage_images(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_stage_build_cache(locale: Locale) -> &'static str {
+pub(crate) const fn docker_stage_build_cache(locale: Locale) -> &'static str {
     pick(
         locale,
         "Pruning Docker build cache\u{2026}",
@@ -391,7 +402,7 @@ pub const fn docker_stage_build_cache(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn docker_stage_refreshing(locale: Locale) -> &'static str {
+pub(crate) const fn docker_stage_refreshing(locale: Locale) -> &'static str {
     pick(
         locale,
         "Refreshing Docker usage summary\u{2026}",

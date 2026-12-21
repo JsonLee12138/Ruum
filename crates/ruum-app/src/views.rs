@@ -6,11 +6,11 @@
 
 use gpui_kit::base::CheckboxState;
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, Div, DragMoveEvent, ElementId,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Rems,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window,
-    anchored, deferred, div, pattern_slash, px, relative, svg,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, DragMoveEvent,
+    ElementId, Focusable as _, FontWeight, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Rems, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    Window, anchored, deferred, div, pattern_slash, px, relative, svg,
 };
 use gpui_omarchy::{
     ActiveTheme, ButtonVariant, ChoiceItem, IconName, Status, Theme,
@@ -39,7 +39,7 @@ use crate::widgets;
 const LIST_LIMIT: usize = 1200;
 
 /// The whole window.
-pub fn root(
+pub(crate) fn root(
     app: &mut Ruum,
     window: &mut Window,
     cx: &mut Context<'_, Ruum>,
@@ -299,7 +299,7 @@ pub fn root(
 /// the click that dismisses a dialog, so the click is taken here instead. The
 /// card stops a mouse-down from reaching this wrapper, so a click on the
 /// dialog itself stays the dialog's own.
-pub fn centred_popup(
+pub(crate) fn centred_popup(
     card: impl IntoElement,
     on_outside: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -345,9 +345,11 @@ fn delete_dialog(app: &Ruum, cx: &mut Context<'_, Ruum>) -> impl IntoElement {
         app.removal_mode == RemovalMode::Trash && native_count > 0;
     let title = if is_native_trash_confirm {
         crate::i18n::review::native_confirm_title(native_count, locale)
-    } else if total_count == 1 {
+    } else if let [only] = plan.targets.as_slice()
+        && total_count == 1
+    {
         crate::i18n::review::delete_title_single(
-            &short_name(&plan.targets[0].path),
+            &short_name(&only.path),
             locale,
         )
     } else {
@@ -2681,7 +2683,10 @@ fn power_efficiency(app: &Ruum, cx: &Context<'_, Ruum>) -> Div {
                 window.focus(&this.focus, cx);
             }))
         } else {
-            let below = PowerEfficiency::ALL[index - 1].name_in(locale);
+            let below = index
+                .checked_sub(1)
+                .and_then(|prev| PowerEfficiency::ALL.get(prev))
+                .map_or("", |p| p.name_in(locale));
             with_tooltip(
                 row.opacity(0.45),
                 crate::i18n::explore::same_as_preset(below, cpus, locale),
@@ -3297,7 +3302,10 @@ fn insight_text(app: &Ruum, candidate: &Candidate) -> (String, String) {
         .map_or_else(Vec::new, |tree| tree.resolve_chain(&candidate.crumbs));
     let names: Vec<&str> =
         chain.iter().skip(1).map(|node| &*node.name).collect();
-    let tail = names[names.len().saturating_sub(2)..].join("/");
+    let tail = names
+        .get(names.len().saturating_sub(2)..)
+        .unwrap_or_default()
+        .join("/");
     match &candidate.finding {
         Finding::Reclaimable(reason) => {
             (tail, reason.label_in(locale).to_string())
@@ -4377,10 +4385,9 @@ fn inline_filter(
             ));
     }
 
-    let input_state = app
-        .find_input
-        .clone()
-        .expect("find_input prepared before rendering");
+    let Some(input_state) = app.find_input.clone() else {
+        return div();
+    };
     let is_focused = input_state.read(cx).focus_handle(cx).is_focused(window);
     let mut editor_style = theme.input_style();
     editor_style.foreground = theme.bright;
@@ -5568,7 +5575,7 @@ fn screen_header(
 /// never clipped at the edge of the mosaic, and it tracks the pointer the
 /// hover logic already maintains, so it cannot lag behind the tile it
 /// describes.
-pub fn cursor_tooltip(
+pub(crate) fn cursor_tooltip(
     app: &Ruum,
     window: &Window,
     cx: &gpui_kit::App,
@@ -5666,7 +5673,7 @@ fn history_card(app: &Ruum, back: bool, cx: &gpui_kit::App) -> Div {
 }
 
 /// The tooltip content for the hovered tile: everything the tile cannot show.
-pub fn hover_tooltip(app: &Ruum, cx: &gpui_kit::App) -> Option<Div> {
+pub(crate) fn hover_tooltip(app: &Ruum, cx: &gpui_kit::App) -> Option<Div> {
     let crumbs = app.hovered.as_deref()?;
     let is_dir = app.node_at(crumbs)?.is_dir();
     let keys = crate::i18n::explore::scanning::hover_keys(is_dir, app.locale);
@@ -5684,7 +5691,9 @@ fn node_card(
     let theme = cx.omarchy();
     let node = app.node_at(crumbs)?;
     let path = app.path_at(crumbs);
-    let parent = crumbs[..crumbs.len().saturating_sub(1)].to_vec();
+    let parent = crumbs
+        .split_last()
+        .map_or_else(Vec::new, |(_, rest)| rest.to_vec());
     let parent_value = app.node_at(&parent).map_or(0, |node| node.bytes);
     let marked = path.as_deref().is_some_and(|path| app.marks.contains(path));
     let hidden = node.name.starts_with('.');
@@ -6097,7 +6106,7 @@ fn volume_picker_modal(
     app: &Ruum,
     window: &Window,
     cx: &mut Context<'_, Ruum>,
-) -> impl IntoElement {
+) -> AnyElement {
     let theme = cx.omarchy().clone();
     let locale = app.locale;
     let remote_alias =
@@ -6191,10 +6200,9 @@ fn volume_picker_modal(
         );
     }
 
-    let path = app
-        .picker_path
-        .as_ref()
-        .expect("picker prepared before rendering");
+    let Some(path) = app.picker_path.as_ref() else {
+        return div().into_any_element();
+    };
     let path_submit_disabled =
         app.volumes_loading || (!is_remote && app.volumes_error.is_some());
     let list_submit_disabled = app.volumes_loading
@@ -6306,4 +6314,5 @@ fn volume_picker_modal(
                 this.apply_focus(window, cx);
             });
         }))
+        .into_any_element()
 }

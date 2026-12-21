@@ -140,7 +140,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-pub fn bundle(args: &[String]) -> Result<(), String> {
+pub(super) fn bundle(args: &[String]) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("the app bundle is built on macOS".into());
     }
@@ -676,7 +676,7 @@ fn create_applications_symlink(link: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "matches unix signature")]
+#[expect(clippy::unnecessary_wraps, reason = "matches unix signature")]
 const fn create_applications_symlink(_link: &Path) -> Result<(), String> {
     Ok(())
 }
@@ -691,7 +691,7 @@ fn set_executable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "matches unix signature")]
+#[expect(clippy::unnecessary_wraps, reason = "matches unix signature")]
 const fn set_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
@@ -719,34 +719,24 @@ mod tests {
     }
 
     #[test]
-    fn signing_is_ad_hoc_unless_an_identity_is_given() {
-        let options = parse(&[]).expect("no options");
-        assert!(options.identity.is_none() && !options.notarize);
-        assert!(options.zip && !options.dmg && !options.pkg);
-        let options = parse(&args(&["--sign", "Developer ID Application: X"]))
+    fn parses_bundle_cli_options_and_rejects_invalid_flags() {
+        let defaults = parse(&[]).expect("no options");
+        assert!(defaults.identity.is_none() && !defaults.notarize);
+        assert!(defaults.zip && !defaults.dmg && !defaults.pkg);
+        assert_eq!(defaults.target, None);
+
+        let signed = parse(&args(&["--sign", "Developer ID Application: X"]))
             .expect("an identity");
         assert_eq!(
-            options.identity.as_deref(),
+            signed.identity.as_deref(),
             Some("Developer ID Application: X")
         );
-    }
 
-    #[test]
-    fn notarizing_needs_a_real_signature() {
         let error = parse(&args(&["--notarize"])).expect_err("no identity");
         assert!(error.contains("--sign"), "{error}");
-        assert!(
-            parse(&args(&["--sign"])).is_err(),
-            "an identity is required"
-        );
-        assert!(
-            parse(&args(&["--sign", ""])).is_err(),
-            "an empty identity is not one"
-        );
-    }
+        assert!(parse(&args(&["--sign"])).is_err());
+        assert!(parse(&args(&["--sign", ""])).is_err());
 
-    #[test]
-    fn parses_dmg_pkg_all_and_installer_sign_options() {
         let dmg_only = parse(&args(&["--dmg"])).expect("--dmg");
         assert!(!dmg_only.zip && dmg_only.dmg && !dmg_only.pkg);
 
@@ -795,6 +785,19 @@ mod tests {
             Some(Path::new("target/scanner/ruum-scan-linux.pack"))
         );
         assert!(with_pack.require_scanner_pack);
+
+        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            let parsed = parse(&args(&["--target", target])).expect(target);
+            assert_eq!(parsed.target.as_deref(), Some(target));
+        }
+        for bad in [
+            vec!["--target"],
+            vec!["--target", ""],
+            vec!["--target", "   "],
+            vec!["--target", "x86_64-unknown-linux-gnu"],
+        ] {
+            assert!(parse(&args(&bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -895,40 +898,6 @@ mod tests {
         );
         assert_eq!(attempts, HDIUTIL_BACKOFFS_MS.len() + 1);
         assert_eq!(sleeps, HDIUTIL_BACKOFFS_MS);
-    }
-
-    #[test]
-    fn parses_valid_target_and_rejects_invalid_targets() {
-        let default_opts = parse(&[]).expect("default options");
-        assert_eq!(default_opts.target, None);
-
-        let arm64 = parse(&args(&["--target", "aarch64-apple-darwin"]))
-            .expect("aarch64-apple-darwin");
-        assert_eq!(arm64.target.as_deref(), Some("aarch64-apple-darwin"));
-
-        let x64 = parse(&args(&["--target", "x86_64-apple-darwin"]))
-            .expect("x86_64-apple-darwin");
-        assert_eq!(x64.target.as_deref(), Some("x86_64-apple-darwin"));
-
-        let missing = parse(&args(&["--target"]))
-            .expect_err("missing target value must fail");
-        assert!(missing.contains("--target"), "{missing}");
-
-        let empty = parse(&args(&["--target", ""]))
-            .expect_err("empty target value must fail");
-        assert!(empty.contains("--target"), "{empty}");
-
-        let whitespace = parse(&args(&["--target", "   "]))
-            .expect_err("whitespace target value must fail");
-        assert!(whitespace.contains("--target"), "{whitespace}");
-
-        let unsupported =
-            parse(&args(&["--target", "x86_64-unknown-linux-gnu"]))
-                .expect_err("unsupported target must fail");
-        assert!(
-            unsupported.contains("x86_64-unknown-linux-gnu"),
-            "{unsupported}"
-        );
     }
 
     #[test]

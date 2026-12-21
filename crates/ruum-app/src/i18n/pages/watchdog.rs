@@ -4,7 +4,7 @@ use crate::i18n::{Locale, pick};
 
 /// Format how recently the background disk check ran.
 #[must_use]
-pub fn format_checked_age(
+pub(crate) fn format_checked_age(
     checked_secs: Option<u64>,
     now_secs: u64,
     locale: Locale,
@@ -64,7 +64,7 @@ pub fn format_checked_age(
     }
 }
 
-pub const fn watchdog_title(locale: Locale) -> &'static str {
+pub(crate) const fn watchdog_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local Disk Space Watchdog",
@@ -74,7 +74,7 @@ pub const fn watchdog_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn watchdog_subtitle(locale: Locale) -> &'static str {
+pub(crate) const fn watchdog_subtitle(locale: Locale) -> &'static str {
     pick(
         locale,
         "Monitors this computer only with low-overhead checks and local AI \
@@ -85,7 +85,7 @@ pub const fn watchdog_subtitle(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn unknown(locale: Locale) -> &'static str {
+pub(crate) const fn unknown(locale: Locale) -> &'static str {
     pick(
         locale,
         "Unknown",
@@ -95,7 +95,7 @@ pub const fn unknown(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn background_mode_label(locale: Locale) -> &'static str {
+pub(crate) const fn background_mode_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Background Monitoring:",
@@ -105,7 +105,7 @@ pub const fn background_mode_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn background_mode_status(
+pub(crate) const fn background_mode_status(
     close_to_background: bool,
     locale: Locale,
 ) -> &'static str {
@@ -128,7 +128,7 @@ pub const fn background_mode_status(
     }
 }
 
-pub const fn volume_status_title(locale: Locale) -> &'static str {
+pub(crate) const fn volume_status_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local Volume Status",
@@ -138,7 +138,7 @@ pub const fn volume_status_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn monitored_root(locale: Locale) -> &'static str {
+pub(crate) const fn monitored_root(locale: Locale) -> &'static str {
     pick(
         locale,
         "Local Monitored Root:",
@@ -148,7 +148,7 @@ pub const fn monitored_root(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn free_space_label(locale: Locale) -> &'static str {
+pub(crate) const fn free_space_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Free Space:",
@@ -158,7 +158,7 @@ pub const fn free_space_label(locale: Locale) -> &'static str {
     )
 }
 
-pub fn free_of_total(free: &str, total: &str, locale: Locale) -> String {
+pub(crate) fn free_of_total(free: &str, total: &str, locale: Locale) -> String {
     match locale {
         Locale::En => format!("{free} of {total}"),
         Locale::Zh => format!("{free} / \u{5171} {total}"),
@@ -166,7 +166,7 @@ pub fn free_of_total(free: &str, total: &str, locale: Locale) -> String {
     }
 }
 
-pub const fn alert_threshold_label(locale: Locale) -> &'static str {
+pub(crate) const fn alert_threshold_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Alert Threshold:",
@@ -176,7 +176,7 @@ pub const fn alert_threshold_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn status_label(locale: Locale) -> &'static str {
+pub(crate) const fn status_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Status:",
@@ -186,7 +186,7 @@ pub const fn status_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn status_low_disk(locale: Locale) -> &'static str {
+pub(crate) const fn status_low_disk(locale: Locale) -> &'static str {
     pick(
         locale,
         "Low Disk Space (Below threshold)",
@@ -196,7 +196,7 @@ pub const fn status_low_disk(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn status_healthy(locale: Locale) -> &'static str {
+pub(crate) const fn status_healthy(locale: Locale) -> &'static str {
     pick(
         locale,
         "Healthy (Above threshold)",
@@ -206,7 +206,7 @@ pub const fn status_healthy(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn last_checked_label(locale: Locale) -> &'static str {
+pub(crate) const fn last_checked_label(locale: Locale) -> &'static str {
     pick(
         locale,
         "Last Checked:",
@@ -216,7 +216,7 @@ pub const fn last_checked_label(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn latest_proposal_title(locale: Locale) -> &'static str {
+pub(crate) const fn latest_proposal_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Latest Local AI Cleanup Proposal",
@@ -226,7 +226,7 @@ pub const fn latest_proposal_title(locale: Locale) -> &'static str {
     )
 }
 
-pub fn candidate_items_summary(
+pub(crate) fn candidate_items_summary(
     count: usize,
     bytes: &str,
     locale: Locale,
@@ -245,7 +245,7 @@ pub fn candidate_items_summary(
     }
 }
 
-pub const fn review_and_confirm(locale: Locale) -> &'static str {
+pub(crate) const fn review_and_confirm(locale: Locale) -> &'static str {
     pick(
         locale,
         "Review & Confirm\u{2026}",
@@ -255,7 +255,7 @@ pub const fn review_and_confirm(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn no_proposals_yet(locale: Locale) -> &'static str {
+pub(crate) const fn no_proposals_yet(locale: Locale) -> &'static str {
     pick(
         locale,
         "No proposals recorded yet. Run AI Analysis or wait for watchdog \
@@ -266,7 +266,7 @@ pub const fn no_proposals_yet(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn latest_ai_error_title(locale: Locale) -> &'static str {
+pub(crate) const fn latest_ai_error_title(locale: Locale) -> &'static str {
     pick(
         locale,
         "Latest AI Analysis Failure",
@@ -276,7 +276,7 @@ pub const fn latest_ai_error_title(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cleanup_progress_heading(
+pub(crate) const fn cleanup_progress_heading(
     cancelling: bool,
     locale: Locale,
 ) -> &'static str {
@@ -299,7 +299,7 @@ pub const fn cleanup_progress_heading(
     }
 }
 
-pub const fn cleanup_progress_subtitle(
+pub(crate) const fn cleanup_progress_subtitle(
     cancelling: bool,
     locale: Locale,
 ) -> &'static str {
@@ -322,7 +322,7 @@ pub const fn cleanup_progress_subtitle(
     }
 }
 
-pub const fn cleanup_progress_preparing(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_progress_preparing(locale: Locale) -> &'static str {
     pick(
         locale,
         "Preparing cleanup\u{2026}",
@@ -332,7 +332,7 @@ pub const fn cleanup_progress_preparing(locale: Locale) -> &'static str {
     )
 }
 
-pub fn cleanup_reclaimed_so_far(
+pub(crate) fn cleanup_reclaimed_so_far(
     reclaimed: &str,
     total: Option<&str>,
     locale: Locale,
@@ -355,7 +355,9 @@ pub fn cleanup_reclaimed_so_far(
     }
 }
 
-pub const fn cleanup_continue_in_background(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_continue_in_background(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Continue in Background",
@@ -365,7 +367,7 @@ pub const fn cleanup_continue_in_background(locale: Locale) -> &'static str {
     )
 }
 
-pub const fn cleanup_cancel_button(
+pub(crate) const fn cleanup_cancel_button(
     cancelling: bool,
     locale: Locale,
 ) -> &'static str {
@@ -388,7 +390,7 @@ pub const fn cleanup_cancel_button(
     }
 }
 
-pub const fn cleanup_progress_done_heading(
+pub(crate) const fn cleanup_progress_done_heading(
     cancelled: bool,
     failed: bool,
     locale: Locale,
@@ -420,7 +422,10 @@ pub const fn cleanup_progress_done_heading(
     }
 }
 
-pub fn cleanup_progress_auto_closing(seconds: u64, locale: Locale) -> String {
+pub(crate) fn cleanup_progress_auto_closing(
+    seconds: u64,
+    locale: Locale,
+) -> String {
     match locale {
         Locale::En => format!("Closing automatically in {seconds}s\u{2026}"),
         Locale::Zh => format!(
@@ -435,7 +440,9 @@ pub fn cleanup_progress_auto_closing(seconds: u64, locale: Locale) -> String {
     }
 }
 
-pub const fn cleanup_progress_close_button(locale: Locale) -> &'static str {
+pub(crate) const fn cleanup_progress_close_button(
+    locale: Locale,
+) -> &'static str {
     pick(
         locale,
         "Close",

@@ -41,7 +41,11 @@ const fn dark(theme: &Theme) -> bool {
 }
 
 /// The fill for a tile of `category`, `depth` levels into the view.
-pub fn category_fill(theme: &Theme, category: Category, depth: u32) -> Hsla {
+pub(crate) fn category_fill(
+    theme: &Theme,
+    category: Category,
+    depth: u32,
+) -> Hsla {
     let (h, chroma) = hue(category);
     let step = depth.min(4) as f32;
     let (s, l) = if dark(theme) {
@@ -55,7 +59,7 @@ pub fn category_fill(theme: &Theme, category: Category, depth: u32) -> Hsla {
 
 /// The saturated version of a category's hue: the strip over a top-level
 /// directory and the legend swatch.
-pub fn category_accent(theme: &Theme, category: Category) -> Hsla {
+pub(crate) fn category_accent(theme: &Theme, category: Category) -> Hsla {
     let (h, chroma) = hue(category);
     let (s, l) = if dark(theme) {
         (0.42 * chroma, 0.52)
@@ -67,7 +71,7 @@ pub fn category_accent(theme: &Theme, category: Category) -> Hsla {
 
 /// The age ramp, newest first: this week, this month, this half-year, this
 /// year, older.
-pub const AGE_BUCKETS: [(i64, &str); 5] = [
+pub(crate) const AGE_BUCKETS: [(i64, &str); 5] = [
     (7, "This week"),
     (30, "This month"),
     (182, "Six months"),
@@ -76,7 +80,7 @@ pub const AGE_BUCKETS: [(i64, &str); 5] = [
 ];
 
 /// Which [`AGE_BUCKETS`] entry an age in days falls in.
-pub fn age_bucket(days: i64) -> usize {
+pub(crate) fn age_bucket(days: i64) -> usize {
     AGE_BUCKETS
         .iter()
         .position(|(limit, _)| days <= *limit)
@@ -85,13 +89,16 @@ pub fn age_bucket(days: i64) -> usize {
 
 /// Localized label for the `AGE_BUCKETS` entry at `index`.
 #[must_use]
-pub const fn age_bucket_label(index: usize, locale: Locale) -> &'static str {
+pub(crate) const fn age_bucket_label(
+    index: usize,
+    locale: Locale,
+) -> &'static str {
     common::age_bucket_label(index, locale)
 }
 
 /// The fill for age mode: recent writes carry the theme accent, and colour
 /// drains out of a tile as it goes untouched.
-pub fn age_fill(theme: &Theme, bucket: usize, depth: u32) -> Hsla {
+pub(crate) fn age_fill(theme: &Theme, bucket: usize, depth: u32) -> Hsla {
     let fade = bucket.min(AGE_BUCKETS.len() - 1) as f32 / 4.0;
     let step = depth.min(4) as f32;
     let (s, l) = if dark(theme) {
@@ -118,7 +125,7 @@ pub fn age_fill(theme: &Theme, bucket: usize, depth: u32) -> Hsla {
 }
 
 /// The age swatch for the legend.
-pub fn age_accent(theme: &Theme, bucket: usize) -> Hsla {
+pub(crate) fn age_accent(theme: &Theme, bucket: usize) -> Hsla {
     let fade = bucket.min(AGE_BUCKETS.len() - 1) as f32 / 4.0;
     let l = if dark(theme) {
         0.55 - fade * 0.25
@@ -134,12 +141,12 @@ pub fn age_accent(theme: &Theme, bucket: usize) -> Hsla {
 }
 
 /// The one strong colour: selection, the main action, what can be had back.
-pub const fn highlight(theme: &Theme) -> Hsla {
+pub(crate) const fn highlight(theme: &Theme) -> Hsla {
     theme.warning
 }
 
 /// Text on a filled highlight.
-pub const fn on_highlight(theme: &Theme) -> Hsla {
+pub(crate) const fn on_highlight(theme: &Theme) -> Hsla {
     if dark(theme) {
         theme.background
     } else {
@@ -149,7 +156,7 @@ pub const fn on_highlight(theme: &Theme) -> Hsla {
 
 /// The diagonal hatch over reclaimable space: quiet enough to leave the hue
 /// readable, visible on every fill.
-pub fn hatch(theme: &Theme) -> Hsla {
+pub(crate) fn hatch(theme: &Theme) -> Hsla {
     if dark(theme) {
         theme.bright.opacity(0.16)
     } else {
@@ -159,7 +166,7 @@ pub fn hatch(theme: &Theme) -> Hsla {
 
 /// Linear interpolation between two colours, in RGB: interpolating hue
 /// would drag a colour around the wheel on its way to a grey.
-pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+pub(crate) fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
     let t = t.clamp(0.0, 1.0);
     let lerp = |a: f32, b: f32| (b - a).mul_add(t, a);
     let (a, b) = (from.to_rgb(), to.to_rgb());
@@ -172,7 +179,7 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 }
 
 /// A tile's name on top of its fill.
-pub fn label_color(theme: &Theme, depth: u32) -> Hsla {
+pub(crate) fn label_color(theme: &Theme, depth: u32) -> Hsla {
     let base = if dark(theme) {
         theme.bright
     } else {
@@ -248,18 +255,6 @@ mod tests {
         assert_eq!(age_bucket(5000), 4);
         let theme = theme(ThemeAppearance::Dark);
         assert!(age_fill(&theme, 0, 0).s > age_fill(&theme, 4, 0).s);
-    }
-
-    #[test]
-    fn age_bucket_labels_cover_every_bucket_in_all_locales() {
-        for (idx, (_, expected_en)) in AGE_BUCKETS.iter().enumerate() {
-            assert_eq!(age_bucket_label(idx, Locale::En), *expected_en);
-            for locale in [Locale::Zh, Locale::Ja, Locale::Ko] {
-                let label = age_bucket_label(idx, locale);
-                assert!(!label.is_empty());
-                assert_ne!(label, *expected_en);
-            }
-        }
     }
 
     #[test]

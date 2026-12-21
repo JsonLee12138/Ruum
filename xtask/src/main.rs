@@ -119,19 +119,21 @@ fn clippy() -> Result<(), String> {
 }
 
 fn machete() -> Result<(), String> {
-    let cargo = option_env!("CARGO").unwrap_or("cargo");
-    let status = Command::new(cargo)
-        .args(["machete"])
+    let status = Command::new("cargo-machete")
         .stdin(Stdio::null())
         .status()
-        .map_err(|err| format!("could not start `{cargo} machete`: {err}"))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                "cargo-machete not found (install with: cargo install cargo-machete)"
+                    .to_owned()
+            } else {
+                format!("could not start `cargo-machete`: {err}")
+            }
+        })?;
     if status.success() {
         Ok(())
     } else {
-        Err(
-            "`cargo machete` failed (install with: cargo install cargo-machete)"
-                .to_owned(),
-        )
+        Err("`cargo-machete` reported unused dependencies".to_owned())
     }
 }
 

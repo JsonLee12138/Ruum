@@ -5461,25 +5461,15 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
     if let Some(space) = app.space {
         body = body.child(widgets::space_meter_in(space, 0, locale, cx));
     }
-    if app.is_scanning_any() {
-        body = body
-            .child(
-                div()
-                    .debug_selector(|| "done-rescan-note".into())
-                    .text_size(text::CAPTION)
-                    .text_color(theme.secondary)
-                    .child(crate::i18n::review::done_rescan_note(locale)),
-            )
-            .child(widgets::meter_row(
-                crate::i18n::review::rescanning_label(locale),
-                crate::i18n::review::rescanning_files(
-                    app.progress.files,
-                    locale,
-                ),
-                progress_estimate(app.progress.files),
-                theme.accent,
-                cx,
-            ));
+    let return_to_explore = app.done_return_screen == Screen::Explore;
+    if return_to_explore && app.tree_freshness.is_stale() {
+        body = body.child(
+            div()
+                .debug_selector(|| "done-stale-note".into())
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(crate::i18n::review::done_stale_note(locale)),
+        );
     }
     if summary.failed > 0 {
         body = body
@@ -5490,6 +5480,17 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
             ))
             .child(failures);
     }
+
+    let primary_label = if return_to_explore {
+        crate::i18n::review::done_return_and_rescan(locale)
+    } else {
+        crate::i18n::review::done_title(locale)
+    };
+    let primary_hint = if return_to_explore {
+        crate::i18n::review::done_return_and_rescan_hint(locale)
+    } else {
+        crate::i18n::review::continue_hint(locale)
+    };
 
     div()
         .flex()
@@ -5514,10 +5515,12 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
                 .border_t_1()
                 .border_color(theme.divider())
                 .child(
-                    // An acknowledgement: the result is already on screen.
+                    // For file cleanups, returning to Explore kicks off the
+                    // fresh scan on the main screen rather than silently behind
+                    // the summary.
                     button(
                         "continue",
-                        crate::i18n::review::done_title(locale),
+                        primary_label,
                         ButtonVariant::Primary,
                         cx,
                     )
@@ -5528,11 +5531,7 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
                         },
                     )),
                 )
-                .child(widgets::hint(
-                    "enter",
-                    crate::i18n::review::continue_hint(locale),
-                    cx,
-                )),
+                .child(widgets::hint("enter", primary_hint, cx)),
         )
 }
 
@@ -5951,6 +5950,11 @@ fn switch_root_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
 
 fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
     let tip = crate::i18n::explore::rescan_tooltip(app.locale);
+    let variant = if app.tree_freshness.is_stale() && !app.is_scanning_any() {
+        ButtonVariant::Primary
+    } else {
+        ButtonVariant::Secondary
+    };
     div()
         .flex_shrink_0()
         .debug_selector(|| "trail-rescan".into())
@@ -5959,7 +5963,7 @@ fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
                 "trail-rescan",
                 IconName::RefreshCw,
                 tip,
-                ButtonVariant::Secondary,
+                variant,
                 cx,
             )
             .tab_stop(false)

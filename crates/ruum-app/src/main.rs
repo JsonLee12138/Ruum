@@ -1431,17 +1431,7 @@ fn finish_active_cleanup_task(outcome: CleanupTaskOutcome, cx: &mut App) {
             &outcome.pruned_docker_targets,
         );
         if invalidated_local_paths {
-            if app.active_host_tab == state::HostTabKey::Local {
-                app.scanned_at = 0;
-            }
-            if let Some(local_tab) = app
-                .host_tabs
-                .iter_mut()
-                .find(|t| t.key == state::HostTabKey::Local)
-                && let Some(snap) = &mut local_tab.session
-            {
-                snap.scanned_at = 0;
-            }
+            app.mark_local_tab_stale_external(&outcome.pruned_paths);
         }
         if let Some(space) = outcome.fresh_space {
             if app.active_host_tab == state::HostTabKey::Local

@@ -80,6 +80,21 @@ pub(crate) const fn settings_saved(locale: Locale) -> &'static str {
     )
 }
 
+pub(crate) fn already_removed(path: &str, locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            format!("{path} was already removed. Rescan to refresh the view.")
+        }
+        Locale::Zh => format!("{path} 已被清理，请重新扫描以刷新视图。"),
+        Locale::Ja => format!(
+            "{path} はすでに削除されています。表示を更新するには再スキャンしてください。"
+        ),
+        Locale::Ko => format!(
+            "{path}은(는) 이미 삭제되었습니다. 보기를 새로 고치려면 다시 스캔하세요."
+        ),
+    }
+}
+
 pub(crate) const fn settings_saved_autostart_requires_approval(
     locale: Locale,
 ) -> &'static str {

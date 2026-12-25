@@ -6335,10 +6335,11 @@ fn local_docker_workspace_batch_cleanup_and_done_routing(
     cx.run_until_parked();
     draw(cx);
 
-    // 3. Done shows outcomes without fake treemap rescan note, preserving full
-    //    Docker image path with slashes.
+    // 3. Done shows outcomes without file-tree stale note or rescan button,
+    //    preserving full Docker image path with slashes.
     assert_eq!(read(&view, cx, |a| a.screen), Screen::Done);
-    assert!(cx.debug_bounds("done-rescan-note").is_none());
+    assert!(cx.debug_bounds("done-stale-note").is_none());
+    assert!(cx.debug_bounds("done-rescan").is_none());
     read(&view, cx, |a| {
         assert_eq!(a.run_summary.removed, 3);
         assert_eq!(a.run_summary.failed, 1);
@@ -18293,4 +18294,213 @@ fn review_shows_native_tool_chip_and_requires_confirmation_in_trash_mode(
     press(cx, "escape");
     assert!(!read(&view, cx, |app| app.confirm_open));
     assert!(store.exists());
+}
+
+#[gpui_kit::test]
+fn file_removal_does_not_auto_rescan_and_marks_view_stale(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let junk_path = temp.path().join("junk");
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+
+    let junk_crumbs = read(&view, cx, |app| {
+        app.crumbs_for_path(&junk_path).expect("junk in tree")
+    });
+    update(&view, cx, |app, cx| {
+        app.toggle_mark(&junk_crumbs, cx);
+        app.removal_mode = RemovalMode::Permanent;
+        app.screen = Screen::Review;
+        cx.notify();
+    });
+    draw(cx);
+
+    press(cx, "enter");
+    assert!(read(&view, cx, |app| app.confirm_open));
+    press(cx, "enter");
+    assert_eq!(read(&view, cx, |app| app.screen), Screen::Running);
+
+    let epoch = read(&view, cx, |app| app.run_epoch);
+    let mut finished = false;
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        finished = update(&view, cx, |app, cx| {
+            app.poll_removal_once(epoch, cx);
+            app.screen == Screen::Done
+        });
+        if finished {
+            break;
+        }
+    }
+    assert!(finished, "removal finished");
+    draw(cx);
+
+    read(&view, cx, |app| {
+        assert!(!app.is_scanning_any(), "must not auto-rescan after removal");
+        assert!(app.tree_stale, "tree must be marked stale after removal");
+        assert_eq!(app.scanned_at, 0, "freshness window must be invalidated");
+        assert!(app.is_path_removed(&junk_path));
+        assert!(app.is_path_removed(&junk_path.join("a.bin")));
+        assert!(app.tree().is_some(), "pre-cleanup tree stays visible");
+    });
+    assert!(cx.debug_bounds("done-stale-note").is_some());
+    assert!(cx.debug_bounds("done-rescan").is_some());
+
+    // Return to Explore without scanning: banner appears and re-marking the
+    // already-removed path is blocked.
+    press(cx, "enter");
+    draw(cx);
+    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
+    assert!(!read(&view, cx, Ruum::is_scanning_any));
+    assert!(cx.debug_bounds("explore-stale-banner").is_some());
+
+    update(&view, cx, |app, cx| {
+        app.toggle_mark(&junk_crumbs, cx);
+    });
+    read(&view, cx, |app| {
+        assert!(
+            app.marks.is_empty(),
+            "already-removed paths cannot be re-marked"
+        );
+        assert!(app.notice.is_some());
+    });
+
+    // Dismissing the banner hides it while keeping stale state until rescan.
+    let dismiss = cx
+        .debug_bounds("stale-banner-dismiss")
+        .expect("stale banner dismiss button");
+    cx.simulate_click(dismiss.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("explore-stale-banner").is_none());
+    assert!(read(&view, cx, |app| app.tree_stale));
+
+    // Manual rescan clears stale flags and removed paths once the fresh tree
+    // lands.
+    let rescan = cx
+        .debug_bounds("trail-rescan")
+        .expect("trail rescan button");
+    cx.simulate_click(rescan.center(), gpui_kit::Modifiers::none());
+    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
+    let mut rescanned = false;
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rescanned = update(&view, cx, |app, cx| {
+            let keep = app.poll_scan_once(scan_epoch, cx);
+            !keep && app.tree().is_some()
+        });
+        if rescanned {
+            break;
+        }
+    }
+    assert!(rescanned, "manual rescan finished");
+    draw(cx);
+    read(&view, cx, |app| {
+        assert!(!app.tree_stale);
+        assert!(app.removed_paths.is_empty());
+        assert!(app.scanned_at > 0);
+        assert!(!app.is_path_removed(&junk_path));
+    });
+    assert!(cx.debug_bounds("explore-stale-banner").is_none());
+}
+
+#[gpui_kit::test]
+fn done_screen_rescan_shortcut_triggers_manual_rescan(cx: &mut TestAppContext) {
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let junk_path = temp.path().join("junk");
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+
+    let junk_crumbs = read(&view, cx, |app| {
+        app.crumbs_for_path(&junk_path).expect("junk in tree")
+    });
+    update(&view, cx, |app, cx| {
+        app.toggle_mark(&junk_crumbs, cx);
+        app.removal_mode = RemovalMode::Permanent;
+        app.screen = Screen::Review;
+        cx.notify();
+    });
+    draw(cx);
+
+    press(cx, "enter");
+    press(cx, "enter");
+    let epoch = read(&view, cx, |app| app.run_epoch);
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if update(&view, cx, |app, cx| {
+            app.poll_removal_once(epoch, cx);
+            app.screen == Screen::Done
+        }) {
+            break;
+        }
+    }
+    assert_eq!(read(&view, cx, |app| app.screen), Screen::Done);
+    assert!(!read(&view, cx, Ruum::is_scanning_any));
+
+    // Pressing `r` on Screen::Done returns to Explore and starts a fresh scan.
+    press(cx, "r");
+    read(&view, cx, |app| {
+        assert_eq!(app.screen, Screen::Explore);
+        assert!(app.is_scanning_local());
+        assert!(!app.tree_stale);
+        assert!(app.removed_paths.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn stale_tree_state_is_isolated_per_host_tab_and_synced_on_external_cleanup(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let keep_path = temp.path().join("keep");
+    let junk_path = temp.path().join("junk");
+    let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+
+    let ssh_key = crate::state::HostTabKey::Ssh("srv-1".into());
+    update(&view, cx, |app, cx| {
+        let mut ssh_session = crate::state::ExploreSessionSnapshot::default();
+        ssh_session.root_path = PathBuf::from("/var");
+        ssh_session.remote = Some("prod".into());
+        app.host_tabs.push(crate::state::ExploreHostTab {
+            key: ssh_key.clone(),
+            label: "prod".into(),
+            session: Some(ssh_session),
+        });
+        app.mark_local_tab_stale_external(std::slice::from_ref(&junk_path));
+        cx.notify();
+    });
+    draw(cx);
+    assert!(read(&view, cx, |app| app.tree_stale));
+    assert!(cx.debug_bounds("explore-stale-banner").is_some());
+
+    // Switching to an SSH tab isolates it from the local stale state.
+    update(&view, cx, |app, cx| {
+        app.switch_host_tab(ssh_key.clone(), cx);
+    });
+    draw(cx);
+    read(&view, cx, |app| {
+        assert!(!app.tree_stale);
+        assert!(app.removed_paths.is_empty());
+        assert!(!app.is_scanning_any());
+    });
+    assert!(cx.debug_bounds("explore-stale-banner").is_none());
+
+    // External cleanup while on SSH tab still marks the background Local tab
+    // snapshot stale without auto-rescanning.
+    update(&view, cx, |app, cx| {
+        app.mark_local_tab_stale_external(std::slice::from_ref(&keep_path));
+        app.switch_host_tab(crate::state::HostTabKey::Local, cx);
+    });
+    draw(cx);
+    read(&view, cx, |app| {
+        assert!(app.tree_stale);
+        assert!(!app.is_scanning_any());
+        assert!(app.is_path_removed(&junk_path));
+        assert!(app.is_path_removed(&keep_path));
+    });
+    assert!(cx.debug_bounds("explore-stale-banner").is_some());
 }

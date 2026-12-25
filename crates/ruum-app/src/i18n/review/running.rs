@@ -1,6 +1,6 @@
 //! Running removal, completion summary, and navigation history card strings.
 
-use crate::i18n::{Locale, file_count, item_count_u64, pick};
+use crate::i18n::{Locale, item_count_u64, pick};
 
 pub(crate) const fn removing_title(locale: Locale) -> &'static str {
     pick(
@@ -132,29 +132,23 @@ pub(crate) const fn stat_volume_freed(locale: Locale) -> &'static str {
     )
 }
 
-pub(crate) const fn done_rescan_note(locale: Locale) -> &'static str {
+pub(crate) const fn done_stale_note(locale: Locale) -> &'static str {
     pick(
         locale,
-        "The treemap is being re-scanned so the numbers on screen match the \
-         disk again.",
-        "\u{6b63}\u{5728}\u{91cd}\u{65b0}\u{626b}\u{63cf}\u{6811}\u{72b6}\u{56fe}\u{ff0c}\u{4f7f}\u{5c4f}\u{5e55}\u{6570}\u{636e}\u{4e0e}\u{78c1}\u{76d8}\u{4fdd}\u{6301}\u{4e00}\u{81f4}\u{3002}",
-        "\u{753b}\u{9762}\u{306e}\u{6570}\u{5024}\u{3068}\u{30c7}\u{30a3}\u{30b9}\u{30af}\u{3092}\u{4e00}\u{81f4}\u{3055}\u{305b}\u{308b}\u{305f}\u{3081}\u{3001}\u{30c4}\u{30ea}\u{30fc}\u{30de}\u{30c3}\u{30d7}\u{3092}\u{518d}\u{30b9}\u{30ad}\u{30e3}\u{30f3}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}",
-        "\u{d654}\u{ba74} \u{c218}\u{ce58}\u{ac00} \u{b514}\u{c2a4}\u{d06c}\u{c640} \u{b2e4}\u{c2dc} \u{c77c}\u{ce58}\u{d558}\u{b3c4}\u{b85d} \u{d2b8}\u{b9ac}\u{b9f5}\u{c744} \u{c7ac}\u{c2a4}\u{ce94}\u{d558}\u{ace0} \u{c788}\u{c2b5}\u{b2c8}\u{b2e4}.",
+        "The treemap still shows the pre-cleanup snapshot so you can keep \
+         working without waiting. Rescan whenever you want fresh numbers.",
+        "树状图仍保留清理前的快照，方便你继续操作而无需等待；需要最新数据时可随时手动重新扫描。",
+        "待機せずに作業を続けられるよう、ツリーマップは削除前のスナップショットを保持しています。最新の数値が必要なときに再スキャンしてください。",
+        "기다리지 않고 바로 작업을 이어갈 수 있도록 트리맵은 정리 이전 스냅샷을 유지합니다. 최신 수치가 필요할 때 다시 스캔하세요.",
     )
 }
 
-pub(crate) const fn rescanning_label(locale: Locale) -> &'static str {
-    pick(
-        locale,
-        "re-scanning",
-        "\u{6b63}\u{5728}\u{91cd}\u{65b0}\u{626b}\u{63cf}",
-        "\u{518d}\u{30b9}\u{30ad}\u{30e3}\u{30f3}\u{4e2d}",
-        "\u{c7ac}\u{c2a4}\u{ce94} \u{c911}",
-    )
+pub(crate) const fn done_rescan_button(locale: Locale) -> &'static str {
+    pick(locale, "Rescan", "重新扫描", "再スキャン", "다시 스캔")
 }
 
-pub(crate) fn rescanning_files(files: u64, locale: Locale) -> String {
-    file_count(files, locale)
+pub(crate) const fn done_rescan_hint(locale: Locale) -> &'static str {
+    pick(locale, "rescan", "重新扫描", "再スキャン", "다시 스캔")
 }
 
 pub(crate) const fn what_could_not_be_removed(locale: Locale) -> &'static str {

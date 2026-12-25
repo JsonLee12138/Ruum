@@ -1684,6 +1684,7 @@ fn explore(
                         .min_w_0()
                         .min_h_0()
                         .child(trail_and_legend(app, &theme, cx))
+                        .children(stale_tree_banner(app, &theme, cx))
                         .child(
                             div()
                                 .flex()
@@ -1697,6 +1698,93 @@ fn explore(
                 .children(panel.then(|| side_panel(app, &theme, cx))),
         )
         .child(key_bar(app, &theme, window, cx))
+}
+
+/// Non-blocking banner shown on Explore after a file cleanup while the
+/// pre-cleanup snapshot remains on screen waiting for a manual rescan.
+fn stale_tree_banner(
+    app: &Ruum,
+    theme: &Theme,
+    cx: &Context<'_, Ruum>,
+) -> Option<Div> {
+    if !app.tree_stale
+        || app.stale_banner_dismissed
+        || app.tree().is_none()
+        || app.is_scanning_any()
+    {
+        return None;
+    }
+    let locale = app.locale;
+    let highlight = palette::highlight(theme);
+    Some(
+        div()
+            .debug_selector(|| "explore-stale-banner".into())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(space::SM)
+            .mx(space::LG)
+            .mb(space::SM)
+            .px(space::MD)
+            .py(space::XS)
+            .rounded(space::XXS)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(highlight.opacity(0.45))
+            .child(
+                gpui_omarchy::icon(IconName::Info)
+                    .size(icon::SM)
+                    .flex_shrink_0()
+                    .text_color(highlight),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::CAPTION)
+                    .text_color(theme.secondary)
+                    .child(crate::i18n::explore::stale_banner_note(locale)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(|| "stale-banner-rescan".into())
+                    .child(
+                        button(
+                            "stale-banner-rescan",
+                            crate::i18n::explore::stale_banner_rescan(locale),
+                            ButtonVariant::Secondary,
+                            cx,
+                        )
+                        .tab_stop(false)
+                        .on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.start_scan(cx);
+                                this.apply_focus(window, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(with_tooltip(
+                div()
+                    .id("stale-banner-dismiss")
+                    .debug_selector(|| "stale-banner-dismiss".into())
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .p(space::XXS)
+                    .rounded(space::XXS)
+                    .hover(|s| s.bg(theme.normal_fill()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dismiss_stale_banner(cx);
+                    }))
+                    .child(
+                        gpui_omarchy::icon(IconName::Close)
+                            .size(icon::SM)
+                            .text_color(theme.secondary),
+                    ),
+                crate::i18n::explore::stale_banner_dismiss_tooltip(locale),
+            )),
+    )
 }
 
 /// The selection, when it is a checkout git can say something about.
@@ -2898,6 +2986,9 @@ fn selection_section(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
     let path = app.path_at(&target);
     let root_value = app.tree().map_or(0, |tree| tree.bytes);
     let marked = path.as_deref().is_some_and(|path| app.marks.contains(path));
+    let removed = path
+        .as_deref()
+        .is_some_and(|path| app.is_path_removed(path));
     let covered_by = marks_ancestor(app, path.as_deref());
     let is_current_root = target == app.crumbs;
     let highlight = palette::highlight(theme);
@@ -3042,6 +3133,13 @@ fn selection_section(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
 
     // Only states that change the decision earn a badge.
     let mut chips = Vec::new();
+    if removed {
+        chips.push(widgets::chip(
+            crate::i18n::explore::panel::badge_removed(locale),
+            theme.secondary,
+            cx,
+        ));
+    }
     if marked {
         chips.push(widgets::chip(
             crate::i18n::explore::panel::badge_marked(locale),
@@ -3096,51 +3194,72 @@ fn selection_section(app: &Ruum, theme: &Theme, cx: &Context<'_, Ruum>) -> Div {
                 )),
             );
         }
-        // Inside a marked directory there is nothing to mark on its own: it
-        // goes with that directory, so the button offers to keep it by
-        // unmarking the directory instead.
-        let ancestor =
-            path.as_deref().and_then(|path| app.marked_ancestor(path));
-        let crumbs = target;
-        let label = match &ancestor {
-            Some(ancestor) if !marked => {
-                crate::i18n::explore::panel::action_unmark_ancestor(
-                    &short_name(ancestor),
-                    locale,
+        if removed {
+            actions = actions.child(
+                button(
+                    "mark",
+                    crate::i18n::explore::panel::action_removed(locale),
+                    ButtonVariant::Secondary,
+                    cx,
                 )
-            }
-            _ if marked => {
-                crate::i18n::explore::panel::action_unmark(locale).to_string()
-            }
-            _ => crate::i18n::explore::panel::action_mark_for_removal(locale)
-                .to_string(),
-        };
-        let mark = button("mark", label, ButtonVariant::Primary, cx)
-            .tab_stop(false)
-            .flex_1()
-            .justify_center()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(ancestor) = ancestor.as_deref().filter(|_| !marked)
-                {
-                    this.unmark(ancestor, cx);
-                } else {
-                    this.toggle_mark(&crumbs.clone(), cx);
-                }
-                window.focus(&this.focus, cx);
-            }));
-        let filled = !marked && covered_by.is_none();
-        actions = actions.child(if filled {
-            let on = palette::on_highlight(theme);
-            mark.bg(highlight)
-                .border_color(highlight)
-                .text_color(on)
-                .font_weight(FontWeight::SEMIBOLD)
-                .hover(move |style| {
-                    style.bg(highlight.opacity(0.85)).border_color(highlight)
-                })
+                .tab_stop(false)
+                .flex_1()
+                .justify_center()
+                .disabled(true),
+            );
         } else {
-            mark
-        });
+            // Inside a marked directory there is nothing to mark on its own: it
+            // goes with that directory, so the button offers to keep it by
+            // unmarking the directory instead.
+            let ancestor =
+                path.as_deref().and_then(|path| app.marked_ancestor(path));
+            let crumbs = target;
+            let label = match &ancestor {
+                Some(ancestor) if !marked => {
+                    crate::i18n::explore::panel::action_unmark_ancestor(
+                        &short_name(ancestor),
+                        locale,
+                    )
+                }
+                _ if marked => {
+                    crate::i18n::explore::panel::action_unmark(locale)
+                        .to_string()
+                }
+                _ => {
+                    crate::i18n::explore::panel::action_mark_for_removal(locale)
+                        .to_string()
+                }
+            };
+            let mark = button("mark", label, ButtonVariant::Primary, cx)
+                .tab_stop(false)
+                .flex_1()
+                .justify_center()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(ancestor) =
+                        ancestor.as_deref().filter(|_| !marked)
+                    {
+                        this.unmark(ancestor, cx);
+                    } else {
+                        this.toggle_mark(&crumbs.clone(), cx);
+                    }
+                    window.focus(&this.focus, cx);
+                }));
+            let filled = !marked && covered_by.is_none();
+            actions = actions.child(if filled {
+                let on = palette::on_highlight(theme);
+                mark.bg(highlight)
+                    .border_color(highlight)
+                    .text_color(on)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(move |style| {
+                        style
+                            .bg(highlight.opacity(0.85))
+                            .border_color(highlight)
+                    })
+            } else {
+                mark
+            });
+        }
     }
     let has_reveal = app.remote.is_none() && path.is_some();
     if app.remote.is_none()
@@ -5461,25 +5580,16 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
     if let Some(space) = app.space {
         body = body.child(widgets::space_meter_in(space, 0, locale, cx));
     }
-    if app.is_scanning_any() {
-        body = body
-            .child(
-                div()
-                    .debug_selector(|| "done-rescan-note".into())
-                    .text_size(text::CAPTION)
-                    .text_color(theme.secondary)
-                    .child(crate::i18n::review::done_rescan_note(locale)),
-            )
-            .child(widgets::meter_row(
-                crate::i18n::review::rescanning_label(locale),
-                crate::i18n::review::rescanning_files(
-                    app.progress.files,
-                    locale,
-                ),
-                progress_estimate(app.progress.files),
-                theme.accent,
-                cx,
-            ));
+    let show_file_rescan_actions =
+        app.done_return_screen == Screen::Explore && app.tree_stale;
+    if show_file_rescan_actions {
+        body = body.child(
+            div()
+                .debug_selector(|| "done-stale-note".into())
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(crate::i18n::review::done_stale_note(locale)),
+        );
     }
     if summary.failed > 0 {
         body = body
@@ -5489,6 +5599,58 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
                 cx,
             ))
             .child(failures);
+    }
+
+    let mut footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(space::LG)
+        .px(space::LG)
+        .py(space::SM)
+        .border_t_1()
+        .border_color(theme.divider())
+        .child(
+            // An acknowledgement: the result is already on screen.
+            button(
+                "continue",
+                crate::i18n::review::done_title(locale),
+                ButtonVariant::Primary,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.finish_done_screen(cx);
+                window.focus(&this.focus, cx);
+            })),
+        )
+        .child(widgets::hint(
+            "enter",
+            crate::i18n::review::continue_hint(locale),
+            cx,
+        ));
+    if app.done_return_screen == Screen::Explore {
+        footer = footer
+            .child(
+                div().debug_selector(|| "done-rescan".into()).child(
+                    button(
+                        "done-rescan",
+                        crate::i18n::review::done_rescan_button(locale),
+                        ButtonVariant::Secondary,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.finish_done_and_rescan(cx);
+                            window.focus(&this.focus, cx);
+                        },
+                    )),
+                ),
+            )
+            .child(widgets::hint(
+                "r",
+                crate::i18n::review::done_rescan_hint(locale),
+                cx,
+            ));
     }
 
     div()
@@ -5503,37 +5665,7 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
             cx,
         ))
         .child(body)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(space::LG)
-                .px(space::LG)
-                .py(space::SM)
-                .border_t_1()
-                .border_color(theme.divider())
-                .child(
-                    // An acknowledgement: the result is already on screen.
-                    button(
-                        "continue",
-                        crate::i18n::review::done_title(locale),
-                        ButtonVariant::Primary,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.finish_done_screen(cx);
-                            window.focus(&this.focus, cx);
-                        },
-                    )),
-                )
-                .child(widgets::hint(
-                    "enter",
-                    crate::i18n::review::continue_hint(locale),
-                    cx,
-                )),
-        )
+        .child(footer)
 }
 
 // ── shared ──────────────────────────────────────────────────────────────
@@ -5696,6 +5828,9 @@ fn node_card(
         .map_or_else(Vec::new, |(_, rest)| rest.to_vec());
     let parent_value = app.node_at(&parent).map_or(0, |node| node.bytes);
     let marked = path.as_deref().is_some_and(|path| app.marks.contains(path));
+    let removed = path
+        .as_deref()
+        .is_some_and(|path| app.is_path_removed(path));
     let hidden = node.name.starts_with('.');
     let covered = marks_ancestor(app, path.as_deref());
 
@@ -5775,6 +5910,13 @@ fn node_card(
         );
 
     let mut badges = div().flex().flex_row().gap(space::XS).flex_wrap();
+    if removed {
+        badges = badges.child(widgets::chip(
+            crate::i18n::explore::panel::badge_removed(app.locale),
+            theme.secondary,
+            cx,
+        ));
+    }
     if hidden {
         badges = badges.child(widgets::chip(
             crate::i18n::explore::scanning::badge_hidden(app.locale),
@@ -5951,6 +6093,11 @@ fn switch_root_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
 
 fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
     let tip = crate::i18n::explore::rescan_tooltip(app.locale);
+    let variant = if app.tree_stale && !app.is_scanning_any() {
+        ButtonVariant::Primary
+    } else {
+        ButtonVariant::Secondary
+    };
     div()
         .flex_shrink_0()
         .debug_selector(|| "trail-rescan".into())
@@ -5959,7 +6106,7 @@ fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
                 "trail-rescan",
                 IconName::RefreshCw,
                 tip,
-                ButtonVariant::Secondary,
+                variant,
                 cx,
             )
             .tab_stop(false)

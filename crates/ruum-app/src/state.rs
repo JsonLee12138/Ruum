@@ -1398,6 +1398,9 @@ pub(crate) struct ExploreSessionSnapshot {
     pub scan_started: Option<Instant>,
     pub scan_elapsed: Option<Duration>,
     pub scanned_at: i64,
+    pub tree_stale: bool,
+    pub stale_banner_dismissed: bool,
+    pub removed_paths: FxHashSet<PathBuf>,
     pub scan_epoch: u64,
     pub crumbs: Vec<usize>,
     pub selected: Option<Vec<usize>>,
@@ -1460,6 +1463,9 @@ impl Default for ExploreSessionSnapshot {
             scan_started: None,
             scan_elapsed: None,
             scanned_at: 0,
+            tree_stale: false,
+            stale_banner_dismissed: false,
+            removed_paths: FxHashSet::default(),
             scan_epoch: 0,
             crumbs: Vec::new(),
             selected: None,
@@ -1914,6 +1920,12 @@ pub(crate) struct Ruum {
     pub scan_elapsed: Option<Duration>,
     /// Unix seconds when the tree landed: the "now" ages are measured from.
     pub scanned_at: i64,
+    /// True after files have been removed until the user triggers a manual rescan.
+    pub tree_stale: bool,
+    /// User dismissed the non-blocking stale-snapshot banner for this tab.
+    pub stale_banner_dismissed: bool,
+    /// Paths confirmed removed against the current pre-cleanup tree snapshot.
+    pub removed_paths: FxHashSet<PathBuf>,
     /// Watchdog monitoring configuration (`ruum_watchdog` table).
     pub watchdog_config: WatchdogConfig,
     /// Watchdog persistent runtime state (`ruum_watchdog` table).
@@ -2513,6 +2525,9 @@ impl Ruum {
             scan_root: PathBuf::new(),
             scan_elapsed: None,
             scanned_at: now_seconds(),
+            tree_stale: false,
+            stale_banner_dismissed: false,
+            removed_paths: FxHashSet::default(),
             watchdog_config,
             watchdog_state,
             webhook_config,
@@ -8824,6 +8839,11 @@ impl Ruum {
             scan_started: self.scan_started.take(),
             scan_elapsed: self.scan_elapsed.take(),
             scanned_at: std::mem::replace(&mut self.scanned_at, 0),
+            tree_stale: std::mem::take(&mut self.tree_stale),
+            stale_banner_dismissed: std::mem::take(
+                &mut self.stale_banner_dismissed,
+            ),
+            removed_paths: std::mem::take(&mut self.removed_paths),
             scan_epoch: self.scan_epoch,
             crumbs: std::mem::take(&mut self.crumbs),
             selected: self.selected.take(),
@@ -8889,6 +8909,9 @@ impl Ruum {
         self.scan_started = None;
         self.scan_elapsed = None;
         self.scanned_at = 0;
+        self.tree_stale = false;
+        self.stale_banner_dismissed = false;
+        self.removed_paths.clear();
         self.crumbs.clear();
         self.selected = None;
         self.hovered = None;
@@ -8953,6 +8976,9 @@ impl Ruum {
         self.scan_started = snap.scan_started;
         self.scan_elapsed = snap.scan_elapsed;
         self.scanned_at = snap.scanned_at;
+        self.tree_stale = snap.tree_stale;
+        self.stale_banner_dismissed = snap.stale_banner_dismissed;
+        self.removed_paths = snap.removed_paths;
         self.crumbs = snap.crumbs;
         self.selected = snap.selected;
         self.hovered = snap.hovered;
@@ -10358,6 +10384,7 @@ impl Ruum {
             self.remember();
         }
         discard(self.tree.take());
+        self.clear_tree_stale();
         self.crumbs.clear();
         self.selected = None;
         self.hovered = None;
@@ -10566,6 +10593,7 @@ impl Ruum {
             self.progress.finished = true;
         }
         discard(self.tree.replace(tree_arc));
+        self.clear_tree_stale();
         self.scanned_at = now_seconds();
         self.cache = None;
         self.scan_preview = None;
@@ -10644,6 +10672,7 @@ impl Ruum {
             self.progress.finished = true;
         }
         self.tree = Some(Arc::new(node));
+        self.clear_tree_stale();
         self.cache = None;
         self.scan_preview = None;
         self.refresh_insights();
@@ -11784,6 +11813,18 @@ impl Ruum {
             return;
         };
         self.notice = None;
+        if self.is_path_removed(&target.path) {
+            let target_disp = display_path(&target.path, self.home.as_deref());
+            self.notice = Some((
+                crate::i18n::messages::already_removed(
+                    &target_disp,
+                    self.locale,
+                ),
+                Status::Neutral,
+            ));
+            cx.notify();
+            return;
+        }
         if !self.marks.contains(&target.path)
             && let Some(ancestor) = self.marked_ancestor(&target.path)
         {
@@ -12016,12 +12057,18 @@ impl Ruum {
         let hovered = self.hovered.clone();
         let selected = self.selected.clone();
 
-        // Marks are paths; the mosaic thinks in crumbs. Resolve once per frame
-        // rather than building a path for every tile.
+        // Marks and removed items are paths; the mosaic thinks in crumbs.
+        // Resolve once per frame rather than building a path for every tile.
         let mut marked: FxHashSet<Vec<usize>> = FxHashSet::default();
         for item in self.marks.items() {
             if let Some(crumbs) = self.crumbs_for_path(&item.path) {
                 marked.insert(crumbs);
+            }
+        }
+        let mut removed: FxHashSet<Vec<usize>> = FxHashSet::default();
+        for path in &self.removed_paths {
+            if let Some(crumbs) = self.crumbs_for_path(path) {
+                removed.insert(crumbs);
             }
         }
 
@@ -12035,7 +12082,13 @@ impl Ruum {
         // Hue comes from the node's kind; lightness from its depth in this
         // view, so the first level always reads as the first level.
         let age = self.color_mode == ColorMode::Age;
-        let now = self.scanned_at;
+        // `scanned_at` is reset to 0 after removals to invalidate the 60s
+        // freshness window; fall back to wall-clock time for age shading.
+        let now = if self.scanned_at > 0 {
+            self.scanned_at
+        } else {
+            now_seconds()
+        };
         let mut decorations = Vec::with_capacity(tiles.len());
         let mut labels = Vec::new();
         for tile in &tiles {
@@ -12066,6 +12119,13 @@ impl Ruum {
                         .get(..length)
                         .is_some_and(|prefix| marked.contains(prefix))
                 });
+            let is_removed = removed.contains(crumbs)
+                || (!removed.is_empty()
+                    && (1..crumbs.len()).any(|length| {
+                        crumbs
+                            .get(..length)
+                            .is_some_and(|prefix| removed.contains(prefix))
+                    }));
             decorations.push(TileDeco {
                 rect: self.animated_rect(tile.rect),
                 depth: tile.depth,
@@ -12076,6 +12136,7 @@ impl Ruum {
                 unreadable: node.is_some_and(|n| n.read_error),
                 marked: is_marked,
                 covered: is_covered,
+                removed: is_removed,
                 hovered: hovered.as_deref() == Some(crumbs),
                 selected: selected.as_deref() == Some(crumbs),
             });
@@ -12104,8 +12165,9 @@ impl Ruum {
                             .header
                             .map(|header| self.animated_rect(header)),
                         depth: tile.depth,
-                        dim: filtered == Filtered::Out,
+                        dim: filtered == Filtered::Out || is_removed,
                         marked: is_marked || is_covered,
+                        removed: is_removed,
                         size_text: crate::widgets::short_value(node, metric),
                     });
                 }
@@ -12116,6 +12178,7 @@ impl Ruum {
                     depth: tile.depth,
                     dim: self.matches.is_some(),
                     marked: false,
+                    removed: false,
                     size_text: String::new(),
                 }),
             }
@@ -12772,6 +12835,65 @@ impl Ruum {
         }
     }
 
+    /// True when `path` or one of its ancestors was confirmed removed against
+    /// the current pre-cleanup tree snapshot.
+    pub(crate) fn is_path_removed(&self, path: &Path) -> bool {
+        !self.removed_paths.is_empty()
+            && path
+                .ancestors()
+                .any(|ancestor| self.removed_paths.contains(ancestor))
+    }
+
+    fn mark_tree_stale(&mut self, removed: &[PathBuf]) {
+        self.tree_stale = true;
+        self.stale_banner_dismissed = false;
+        self.scanned_at = 0;
+        for path in removed {
+            self.removed_paths.insert(path.clone());
+            self.marks.remove(path);
+        }
+    }
+
+    /// Mark the `Local` host tab stale after an external cleanup window
+    /// (Watchdog / AI / MCP confirmation) removes local paths, without
+    /// triggering an automatic rescan.
+    pub(crate) fn mark_local_tab_stale_external(
+        &mut self,
+        removed: &[PathBuf],
+    ) {
+        if removed.is_empty() {
+            return;
+        }
+        if self.active_host_tab == HostTabKey::Local {
+            self.mark_tree_stale(removed);
+        }
+        if let Some(local_tab) = self
+            .host_tabs
+            .iter_mut()
+            .find(|t| t.key == HostTabKey::Local)
+            && let Some(snap) = &mut local_tab.session
+        {
+            snap.tree_stale = true;
+            snap.stale_banner_dismissed = false;
+            snap.scanned_at = 0;
+            for path in removed {
+                snap.removed_paths.insert(path.clone());
+                snap.marks.remove(path);
+            }
+        }
+    }
+
+    fn clear_tree_stale(&mut self) {
+        self.tree_stale = false;
+        self.stale_banner_dismissed = false;
+        self.removed_paths.clear();
+    }
+
+    pub(crate) fn dismiss_stale_banner(&mut self, cx: &mut Context<'_, Self>) {
+        self.stale_banner_dismissed = true;
+        cx.notify();
+    }
+
     fn finish_removal_run(
         &mut self,
         had_files: bool,
@@ -12780,17 +12902,31 @@ impl Ruum {
         self.run = None;
         self.run_stage = None;
         if had_files {
+            let cleaned_paths: Vec<PathBuf> = self
+                .run_log
+                .iter()
+                .filter(|(_, outcome)| outcome.is_ok())
+                .map(|(path, _)| path.clone())
+                .collect();
             self.marks.clear();
             if self.remote.is_none() {
                 if let Some(coord) = crate::local_scan_coordinator(cx) {
                     coord.invalidate_all();
                 }
                 self.space = space_info(&self.root_path).ok();
+                if !cleaned_paths.is_empty() {
+                    self.prune_local_ai_proposal_targets(&cleaned_paths, &[]);
+                }
             } else if let (Some(profile_id), Some(coords)) = (
                 self.active_ssh_profile_id.as_deref(),
                 crate::remote_scan_coordinators(cx),
             ) {
                 coords.invalidate_profile(profile_id);
+            }
+            if !cleaned_paths.is_empty() {
+                // Keep the pre-cleanup tree immutable and flag it stale so the
+                // user can continue working without waiting for a full rescan.
+                self.mark_tree_stale(&cleaned_paths);
             }
         }
         let home_space = (self.remote.is_none()
@@ -12800,12 +12936,20 @@ impl Ruum {
         crate::refresh_tray_status_with_space(home_space, cx);
         self.focus_request = Some(FocusTarget::Root);
         self.screen = Screen::Done;
-        if had_files {
-            // The tree on screen is now wrong; start over rather than leaving
-            // numbers that include what was just removed.
-            self.start_scan(cx);
-        }
         cx.notify();
+    }
+
+    /// Leave [`Screen::Done`] back to [`Screen::Explore`] and start a manual
+    /// rescan immediately.
+    pub(crate) fn finish_done_and_rescan(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.done_return_screen = Screen::Explore;
+        self.run_stage = None;
+        self.screen = Screen::Explore;
+        self.focus_request = Some(FocusTarget::Root);
+        self.start_scan(cx);
     }
 
     /// Leave [`Screen::Done`] back to its originating screen and reset the
@@ -13886,6 +14030,11 @@ impl Ruum {
             Screen::Done => {
                 if matches!(key, "escape" | "enter") {
                     self.finish_done_screen(cx);
+                } else if key == "r"
+                    && !control
+                    && self.done_return_screen == Screen::Explore
+                {
+                    self.finish_done_and_rescan(cx);
                 }
             }
         }
@@ -14279,6 +14428,8 @@ pub(crate) struct Label {
     /// Filtered out while typing: drawn quietly.
     pub dim: bool,
     pub marked: bool,
+    /// Removed in this session before a manual rescan.
+    pub removed: bool,
     pub size_text: String,
 }
 

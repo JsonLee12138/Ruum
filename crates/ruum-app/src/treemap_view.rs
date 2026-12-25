@@ -15,8 +15,8 @@ use gpui_kit::{
     App, Bounds, ContentMask, Context, Corners, Edges, Font, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseDownEvent, MouseMoveEvent,
     ParentElement as _, Pixels, Point, ScrollWheelEvent, SharedString, Size,
-    StatefulInteractiveElement as _, Styled, TextAlign, TextRun, Window,
-    canvas, div, pattern_slash, px, quad,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled, TextAlign,
+    TextRun, Window, canvas, div, pattern_slash, px, quad,
 };
 use gpui_omarchy::{ActiveTheme, Theme};
 use ruum_core::treemap::Rect;
@@ -47,6 +47,8 @@ pub(crate) struct TileDeco {
     pub marked: bool,
     /// Inside another marked directory, so it goes with its parent.
     pub covered: bool,
+    /// Already removed in this session before the user triggers a manual rescan.
+    pub removed: bool,
     pub hovered: bool,
     pub selected: bool,
 }
@@ -248,6 +250,9 @@ impl Colors {
         };
         // Only what matches keeps its colour; a directory holding matches
         // steps back less, so the way to them stays readable.
+        if tile.removed {
+            return palette::mix(fill, self.inset, 0.85);
+        }
         match tile.filtered {
             Filtered::Shown => fill,
             Filtered::Holds => palette::mix(fill, self.inset, 0.55),
@@ -300,6 +305,7 @@ fn paint_tiles(
         if tile.reclaimable
             && !tile.marked
             && !tile.covered
+            && !tile.removed
             && tile.filtered == Filtered::Shown
         {
             window.paint_quad(quad(
@@ -316,6 +322,7 @@ fn paint_tiles(
         // first level of structure reads before any detail.
         if tile.depth == 0
             && tile.age_bucket.is_none()
+            && !tile.removed
             && tile.filtered != Filtered::Out
         {
             let strip = Bounds::new(
@@ -465,6 +472,10 @@ fn paint_labels(
                 ..font.clone()
             },
             color,
+            strikethrough: label.removed.then_some(StrikethroughStyle {
+                thickness: px(1.0),
+                color: Some(colors.label_dim),
+            }),
             ..TextRun::default()
         };
         let line = text_system.shape_line(

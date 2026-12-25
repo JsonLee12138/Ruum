@@ -1365,6 +1365,49 @@ pub(crate) enum HostTabKey {
     Ssh(String),
 }
 
+/// Tracks whether a tab's displayed tree predates a file cleanup and prevents
+/// an older in-flight scan from clearing a newer cleanup's stale mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StaleTreeState {
+    stale: bool,
+    cleanup_generation: u64,
+    scan_cleanup_generation: u64,
+}
+
+impl StaleTreeState {
+    #[must_use]
+    pub(crate) const fn is_stale(self) -> bool {
+        self.stale
+    }
+
+    pub(crate) const fn mark_stale(&mut self) {
+        self.stale = true;
+        self.cleanup_generation = self.cleanup_generation.wrapping_add(1);
+    }
+
+    pub(crate) const fn begin_scan(&mut self) {
+        self.scan_cleanup_generation = self.cleanup_generation;
+    }
+
+    /// Finalize a completed scan. Returns `true` only when no cleanup happened
+    /// while the scan was in flight.
+    pub(crate) const fn finish_scan(&mut self) -> bool {
+        if self.scan_cleanup_generation == self.cleanup_generation {
+            self.stale = false;
+            true
+        } else {
+            self.stale = true;
+            false
+        }
+    }
+
+    pub(crate) const fn reset(&mut self) {
+        self.stale = false;
+        self.cleanup_generation = 0;
+        self.scan_cleanup_generation = 0;
+    }
+}
+
 /// Per-tab Explore session snapshot preserved across host tab switches.
 pub(crate) struct ExploreSessionSnapshot {
     pub root_path: PathBuf,
@@ -1398,9 +1441,7 @@ pub(crate) struct ExploreSessionSnapshot {
     pub scan_started: Option<Instant>,
     pub scan_elapsed: Option<Duration>,
     pub scanned_at: i64,
-    pub tree_stale: bool,
-    pub stale_banner_dismissed: bool,
-    pub removed_paths: FxHashSet<PathBuf>,
+    pub tree_freshness: StaleTreeState,
     pub scan_epoch: u64,
     pub crumbs: Vec<usize>,
     pub selected: Option<Vec<usize>>,
@@ -1463,9 +1504,7 @@ impl Default for ExploreSessionSnapshot {
             scan_started: None,
             scan_elapsed: None,
             scanned_at: 0,
-            tree_stale: false,
-            stale_banner_dismissed: false,
-            removed_paths: FxHashSet::default(),
+            tree_freshness: StaleTreeState::default(),
             scan_epoch: 0,
             crumbs: Vec::new(),
             selected: None,
@@ -1920,12 +1959,9 @@ pub(crate) struct Ruum {
     pub scan_elapsed: Option<Duration>,
     /// Unix seconds when the tree landed: the "now" ages are measured from.
     pub scanned_at: i64,
-    /// True after files have been removed until the user triggers a manual rescan.
-    pub tree_stale: bool,
-    /// User dismissed the non-blocking stale-snapshot banner for this tab.
-    pub stale_banner_dismissed: bool,
-    /// Paths confirmed removed against the current pre-cleanup tree snapshot.
-    pub removed_paths: FxHashSet<PathBuf>,
+    /// Stale/generation state for the active tab's tree across cleanups and
+    /// concurrent scans.
+    pub tree_freshness: StaleTreeState,
     /// Watchdog monitoring configuration (`ruum_watchdog` table).
     pub watchdog_config: WatchdogConfig,
     /// Watchdog persistent runtime state (`ruum_watchdog` table).
@@ -2525,9 +2561,7 @@ impl Ruum {
             scan_root: PathBuf::new(),
             scan_elapsed: None,
             scanned_at: now_seconds(),
-            tree_stale: false,
-            stale_banner_dismissed: false,
-            removed_paths: FxHashSet::default(),
+            tree_freshness: StaleTreeState::default(),
             watchdog_config,
             watchdog_state,
             webhook_config,
@@ -2769,46 +2803,54 @@ impl Ruum {
         self.scan_elapsed = None;
         self.scan_root.clone_from(&above);
         self.remember();
+        let stale = self.tree_freshness.is_stale();
+        self.tree_freshness.begin_scan();
         if self.options.is_default_cache_compatible()
             && let Some(coord) = crate::local_scan_coordinator(cx)
         {
-            match coord.join_or_begin_external_local(
-                &above_key,
-                crate::scan_cache::SCAN_CACHE_TTL,
-            ) {
-                crate::scan_cache::ExternalFlightStart::Cached(tree_arc) => {
-                    self.apply_completed_local_tree(
+            if stale {
+                self.local_scan_flight =
+                    Some(coord.replace_external_flight(above_key));
+            } else {
+                match coord.join_or_begin_external_local(
+                    &above_key,
+                    crate::scan_cache::SCAN_CACHE_TTL,
+                ) {
+                    crate::scan_cache::ExternalFlightStart::Cached(
                         tree_arc,
-                        Some(Duration::ZERO),
-                        true,
-                        cx,
-                    );
-                    if self.has_any_active_scan() {
-                        Self::poll_scan(epoch, cx);
+                    ) => {
+                        let _ = self.apply_completed_local_tree(
+                            tree_arc,
+                            Some(Duration::ZERO),
+                            true,
+                            cx,
+                        );
+                        if self.has_any_active_scan() {
+                            Self::poll_scan(epoch, cx);
+                        }
+                        cx.notify();
+                        return;
                     }
-                    cx.notify();
-                    return;
-                }
-                crate::scan_cache::ExternalFlightStart::Joined(handle) => {
-                    self.joined_local_scan = Some(handle);
-                    Self::poll_scan(epoch, cx);
-                    cx.notify();
-                    return;
-                }
-                crate::scan_cache::ExternalFlightStart::Owned(flight) => {
-                    self.local_scan_flight = Some(flight);
+                    crate::scan_cache::ExternalFlightStart::Joined(handle) => {
+                        self.joined_local_scan = Some(handle);
+                        Self::poll_scan(epoch, cx);
+                        cx.notify();
+                        return;
+                    }
+                    crate::scan_cache::ExternalFlightStart::Owned(flight) => {
+                        self.local_scan_flight = Some(flight);
+                    }
                 }
             }
         }
-        let known = Known {
+        // Never reuse a stale subtree as `Known`: removed entries would
+        // reappear in the wider tree and repopulate the 60s cache.
+        let known = (!stale).then(|| Known {
             path: self.root_path.clone(),
             tree,
-        };
-        self.scan = Some(ScanHandle::spawn_with(
-            above,
-            self.options.clone(),
-            Some(known),
-        ));
+        });
+        self.scan =
+            Some(ScanHandle::spawn_with(above, self.options.clone(), known));
         Self::poll_scan(epoch, cx);
         cx.notify();
     }
@@ -7853,9 +7895,11 @@ impl Ruum {
     fn fresh_local_tree_if_valid(
         tree: Option<&Arc<Node>>,
         scanned_at: i64,
+        stale: bool,
         now_secs: i64,
     ) -> Option<Arc<Node>> {
-        if scanned_at > 0 && now_secs.saturating_sub(scanned_at) <= 60 {
+        if !stale && scanned_at > 0 && now_secs.saturating_sub(scanned_at) <= 60
+        {
             tree.cloned()
         } else {
             None
@@ -7879,6 +7923,7 @@ impl Ruum {
                             Self::fresh_local_tree_if_valid(
                                 self.tree.as_ref(),
                                 self.scanned_at,
+                                self.tree_freshness.is_stale(),
                                 now,
                             )
                         })
@@ -7902,6 +7947,7 @@ impl Ruum {
                         Self::fresh_local_tree_if_valid(
                             snap.tree.as_ref(),
                             snap.scanned_at,
+                            snap.tree_freshness.is_stale(),
                             now,
                         )
                     })
@@ -8839,11 +8885,7 @@ impl Ruum {
             scan_started: self.scan_started.take(),
             scan_elapsed: self.scan_elapsed.take(),
             scanned_at: std::mem::replace(&mut self.scanned_at, 0),
-            tree_stale: std::mem::take(&mut self.tree_stale),
-            stale_banner_dismissed: std::mem::take(
-                &mut self.stale_banner_dismissed,
-            ),
-            removed_paths: std::mem::take(&mut self.removed_paths),
+            tree_freshness: std::mem::take(&mut self.tree_freshness),
             scan_epoch: self.scan_epoch,
             crumbs: std::mem::take(&mut self.crumbs),
             selected: self.selected.take(),
@@ -8909,9 +8951,7 @@ impl Ruum {
         self.scan_started = None;
         self.scan_elapsed = None;
         self.scanned_at = 0;
-        self.tree_stale = false;
-        self.stale_banner_dismissed = false;
-        self.removed_paths.clear();
+        self.tree_freshness.reset();
         self.crumbs.clear();
         self.selected = None;
         self.hovered = None;
@@ -8976,9 +9016,7 @@ impl Ruum {
         self.scan_started = snap.scan_started;
         self.scan_elapsed = snap.scan_elapsed;
         self.scanned_at = snap.scanned_at;
-        self.tree_stale = snap.tree_stale;
-        self.stale_banner_dismissed = snap.stale_banner_dismissed;
-        self.removed_paths = snap.removed_paths;
+        self.tree_freshness = snap.tree_freshness;
         self.crumbs = snap.crumbs;
         self.selected = snap.selected;
         self.hovered = snap.hovered;
@@ -9568,7 +9606,8 @@ impl Ruum {
         let ui_snapshot = if !self.options.is_default_cache_compatible() {
             None
         } else if self.active_host_tab == HostTabKey::Ssh(profile.id.clone()) {
-            if self.scanned_at > 0
+            if !self.tree_freshness.is_stale()
+                && self.scanned_at > 0
                 && now_i64.saturating_sub(self.scanned_at) <= 60
                 && let (Some(header), Some(tree)) =
                     (&self.remote_header, &self.tree)
@@ -9592,7 +9631,8 @@ impl Ruum {
                 .find(|t| t.key == HostTabKey::Ssh(profile.id.clone()))
                 .and_then(|t| t.session.as_ref())
                 .and_then(|snap| {
-                    (snap.scanned_at > 0
+                    (!snap.tree_freshness.is_stale()
+                        && snap.scanned_at > 0
                         && now_i64.saturating_sub(snap.scanned_at) <= 60)
                         .then_some(())?;
                     let (header, tree) =
@@ -10095,11 +10135,16 @@ impl Ruum {
         }
     }
 
-    /// Recompute "worth a look" from the tree on screen.
+    /// Recompute "worth a look" from the tree on screen without mutating
+    /// `scanned_at`, so toggling metrics never refreshes an expired snapshot.
     fn refresh_insights(&mut self) {
-        self.scanned_at = now_seconds();
+        let now = if self.scanned_at > 0 {
+            self.scanned_at
+        } else {
+            now_seconds()
+        };
         self.insights = self.tree.as_deref().map_or_else(Vec::new, |tree| {
-            worth_a_look(tree, self.scanned_at, INSIGHT_LIMIT)
+            worth_a_look(tree, now, INSIGHT_LIMIT)
         });
     }
 
@@ -10384,7 +10429,7 @@ impl Ruum {
             self.remember();
         }
         discard(self.tree.take());
-        self.clear_tree_stale();
+        self.tree_freshness.begin_scan();
         self.crumbs.clear();
         self.selected = None;
         self.hovered = None;
@@ -10515,7 +10560,7 @@ impl Ruum {
                     crate::scan_cache::ExternalFlightStart::Cached(
                         tree_arc,
                     ) => {
-                        self.apply_completed_local_tree(
+                        let _ = self.apply_completed_local_tree(
                             tree_arc,
                             Some(Duration::ZERO),
                             true,
@@ -10565,7 +10610,7 @@ impl Ruum {
         elapsed: Option<Duration>,
         populate_progress_from_tree: bool,
         cx: &mut Context<'_, Self>,
-    ) {
+    ) -> bool {
         // A widening scan lands on a new root: move the view up to it,
         // with the directory it came from selected.
         let came_from =
@@ -10593,8 +10638,8 @@ impl Ruum {
             self.progress.finished = true;
         }
         discard(self.tree.replace(tree_arc));
-        self.clear_tree_stale();
-        self.scanned_at = now_seconds();
+        let fresh = self.tree_freshness.finish_scan();
+        self.scanned_at = if fresh { now_seconds() } else { 0 };
         self.cache = None;
         self.scan_preview = None;
         self.refresh_insights();
@@ -10616,6 +10661,7 @@ impl Ruum {
         .then_some(self.space)
         .flatten();
         crate::refresh_tray_status_with_space(home_space, cx);
+        fresh
     }
 
     fn apply_completed_remote_snapshot(
@@ -10642,7 +10688,8 @@ impl Ruum {
         self.device = self.remote.as_ref().map(|host| {
             crate::i18n::messages::device_remote_read_only(host, self.locale)
         });
-        self.scanned_at = now_seconds();
+        let fresh = self.tree_freshness.finish_scan();
+        self.scanned_at = if fresh { now_seconds() } else { 0 };
         if let (Some(profile_id), Some(space)) =
             (self.active_ssh_profile_id.clone(), self.space)
             && self.db_path.is_some()
@@ -10672,7 +10719,6 @@ impl Ruum {
             self.progress.finished = true;
         }
         self.tree = Some(Arc::new(node));
-        self.clear_tree_stale();
         self.cache = None;
         self.scan_preview = None;
         self.refresh_insights();
@@ -10847,10 +10893,11 @@ impl Ruum {
                     match outcome {
                         Ok(node) => {
                             let arc_tree = Arc::new(node);
-                            apply_local_tree_to_tab(
+                            let fresh = apply_local_tree_to_tab(
                                 snap, &arc_tree, metric, now_secs, false,
                             );
                             if let Some(flight) = snap.local_scan_flight.take()
+                                && fresh
                             {
                                 flight.finish(Ok(arc_tree));
                             }
@@ -10876,7 +10923,7 @@ impl Ruum {
                     bg_changed = true;
                     match outcome {
                         Ok(arc_tree) => {
-                            apply_local_tree_to_tab(
+                            let _ = apply_local_tree_to_tab(
                                 snap, &arc_tree, metric, now_secs, true,
                             );
                         }
@@ -11034,13 +11081,15 @@ impl Ruum {
                     let tree_arc = Arc::new(node);
                     let elapsed =
                         self.scan_started.map(|started| started.elapsed());
-                    self.apply_completed_local_tree(
+                    let fresh = self.apply_completed_local_tree(
                         Arc::clone(&tree_arc),
                         elapsed,
                         false,
                         cx,
                     );
-                    if let Some(flight) = self.local_scan_flight.take() {
+                    if let Some(flight) = self.local_scan_flight.take()
+                        && fresh
+                    {
                         flight.finish(Ok(tree_arc));
                     }
                 }
@@ -11067,7 +11116,7 @@ impl Ruum {
                 Ok(tree_arc) => {
                     let elapsed =
                         self.scan_started.map(|started| started.elapsed());
-                    self.apply_completed_local_tree(
+                    let _ = self.apply_completed_local_tree(
                         tree_arc, elapsed, true, cx,
                     );
                     cx.notify();
@@ -11813,18 +11862,6 @@ impl Ruum {
             return;
         };
         self.notice = None;
-        if self.is_path_removed(&target.path) {
-            let target_disp = display_path(&target.path, self.home.as_deref());
-            self.notice = Some((
-                crate::i18n::messages::already_removed(
-                    &target_disp,
-                    self.locale,
-                ),
-                Status::Neutral,
-            ));
-            cx.notify();
-            return;
-        }
         if !self.marks.contains(&target.path)
             && let Some(ancestor) = self.marked_ancestor(&target.path)
         {
@@ -12057,18 +12094,12 @@ impl Ruum {
         let hovered = self.hovered.clone();
         let selected = self.selected.clone();
 
-        // Marks and removed items are paths; the mosaic thinks in crumbs.
-        // Resolve once per frame rather than building a path for every tile.
+        // Marks are paths; the mosaic thinks in crumbs. Resolve once per frame
+        // rather than building a path for every tile.
         let mut marked: FxHashSet<Vec<usize>> = FxHashSet::default();
         for item in self.marks.items() {
             if let Some(crumbs) = self.crumbs_for_path(&item.path) {
                 marked.insert(crumbs);
-            }
-        }
-        let mut removed: FxHashSet<Vec<usize>> = FxHashSet::default();
-        for path in &self.removed_paths {
-            if let Some(crumbs) = self.crumbs_for_path(path) {
-                removed.insert(crumbs);
             }
         }
 
@@ -12119,13 +12150,6 @@ impl Ruum {
                         .get(..length)
                         .is_some_and(|prefix| marked.contains(prefix))
                 });
-            let is_removed = removed.contains(crumbs)
-                || (!removed.is_empty()
-                    && (1..crumbs.len()).any(|length| {
-                        crumbs
-                            .get(..length)
-                            .is_some_and(|prefix| removed.contains(prefix))
-                    }));
             decorations.push(TileDeco {
                 rect: self.animated_rect(tile.rect),
                 depth: tile.depth,
@@ -12136,7 +12160,6 @@ impl Ruum {
                 unreadable: node.is_some_and(|n| n.read_error),
                 marked: is_marked,
                 covered: is_covered,
-                removed: is_removed,
                 hovered: hovered.as_deref() == Some(crumbs),
                 selected: selected.as_deref() == Some(crumbs),
             });
@@ -12165,9 +12188,8 @@ impl Ruum {
                             .header
                             .map(|header| self.animated_rect(header)),
                         depth: tile.depth,
-                        dim: filtered == Filtered::Out || is_removed,
+                        dim: filtered == Filtered::Out,
                         marked: is_marked || is_covered,
-                        removed: is_removed,
                         size_text: crate::widgets::short_value(node, metric),
                     });
                 }
@@ -12178,7 +12200,6 @@ impl Ruum {
                     depth: tile.depth,
                     dim: self.matches.is_some(),
                     marked: false,
-                    removed: false,
                     size_text: String::new(),
                 }),
             }
@@ -12835,25 +12856,6 @@ impl Ruum {
         }
     }
 
-    /// True when `path` or one of its ancestors was confirmed removed against
-    /// the current pre-cleanup tree snapshot.
-    pub(crate) fn is_path_removed(&self, path: &Path) -> bool {
-        !self.removed_paths.is_empty()
-            && path
-                .ancestors()
-                .any(|ancestor| self.removed_paths.contains(ancestor))
-    }
-
-    fn mark_tree_stale(&mut self, removed: &[PathBuf]) {
-        self.tree_stale = true;
-        self.stale_banner_dismissed = false;
-        self.scanned_at = 0;
-        for path in removed {
-            self.removed_paths.insert(path.clone());
-            self.marks.remove(path);
-        }
-    }
-
     /// Mark the `Local` host tab stale after an external cleanup window
     /// (Watchdog / AI / MCP confirmation) removes local paths, without
     /// triggering an automatic rescan.
@@ -12865,7 +12867,9 @@ impl Ruum {
             return;
         }
         if self.active_host_tab == HostTabKey::Local {
-            self.mark_tree_stale(removed);
+            self.tree_freshness.mark_stale();
+            self.scanned_at = 0;
+            self.marks.prune_paths(removed);
         }
         if let Some(local_tab) = self
             .host_tabs
@@ -12873,25 +12877,10 @@ impl Ruum {
             .find(|t| t.key == HostTabKey::Local)
             && let Some(snap) = &mut local_tab.session
         {
-            snap.tree_stale = true;
-            snap.stale_banner_dismissed = false;
+            snap.tree_freshness.mark_stale();
             snap.scanned_at = 0;
-            for path in removed {
-                snap.removed_paths.insert(path.clone());
-                snap.marks.remove(path);
-            }
+            snap.marks.prune_paths(removed);
         }
-    }
-
-    fn clear_tree_stale(&mut self) {
-        self.tree_stale = false;
-        self.stale_banner_dismissed = false;
-        self.removed_paths.clear();
-    }
-
-    pub(crate) fn dismiss_stale_banner(&mut self, cx: &mut Context<'_, Self>) {
-        self.stale_banner_dismissed = true;
-        cx.notify();
     }
 
     fn finish_removal_run(
@@ -12909,6 +12898,11 @@ impl Ruum {
                 .map(|(path, _)| path.clone())
                 .collect();
             self.marks.clear();
+            // Always invalidate the 60s cache and mark the displayed tree stale
+            // once any file removal ran, even if every top-level target
+            // returned `Err` after removing partial contents inside a dir.
+            self.scanned_at = 0;
+            self.tree_freshness.mark_stale();
             if self.remote.is_none() {
                 if let Some(coord) = crate::local_scan_coordinator(cx) {
                     coord.invalidate_all();
@@ -12923,11 +12917,6 @@ impl Ruum {
             ) {
                 coords.invalidate_profile(profile_id);
             }
-            if !cleaned_paths.is_empty() {
-                // Keep the pre-cleanup tree immutable and flag it stale so the
-                // user can continue working without waiting for a full rescan.
-                self.mark_tree_stale(&cleaned_paths);
-            }
         }
         let home_space = (self.remote.is_none()
             && self.home.as_deref() == Some(self.root_path.as_path()))
@@ -12939,31 +12928,25 @@ impl Ruum {
         cx.notify();
     }
 
-    /// Leave [`Screen::Done`] back to [`Screen::Explore`] and start a manual
-    /// rescan immediately.
-    pub(crate) fn finish_done_and_rescan(
-        &mut self,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.done_return_screen = Screen::Explore;
-        self.run_stage = None;
-        self.screen = Screen::Explore;
-        self.focus_request = Some(FocusTarget::Root);
-        self.start_scan(cx);
-    }
-
     /// Leave [`Screen::Done`] back to its originating screen and reset the
-    /// return target to [`Screen::Explore`].
+    /// return target to [`Screen::Explore`]. For file cleanups returning to
+    /// Explore, start a forced rescan on the Explore screen (bypassing the 60s
+    /// cache) rather than running silently behind the summary screen.
     pub(crate) fn finish_done_screen(&mut self, cx: &mut Context<'_, Self>) {
         let mut target = self.done_return_screen;
         if target == Screen::Docker && !self.has_local_docker_daemon() {
             target = Screen::Explore;
         }
+        let should_rescan = target == Screen::Explore;
         self.done_return_screen = Screen::Explore;
         self.run_stage = None;
         self.screen = target;
         self.focus_request = Some(FocusTarget::Root);
-        cx.notify();
+        if should_rescan {
+            self.start_scan(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn poll_removal(epoch: u64, cx: &Context<'_, Self>) {
@@ -14030,11 +14013,6 @@ impl Ruum {
             Screen::Done => {
                 if matches!(key, "escape" | "enter") {
                     self.finish_done_screen(cx);
-                } else if key == "r"
-                    && !control
-                    && self.done_return_screen == Screen::Explore
-                {
-                    self.finish_done_and_rescan(cx);
                 }
             }
         }
@@ -14428,8 +14406,6 @@ pub(crate) struct Label {
     /// Filtered out while typing: drawn quietly.
     pub dim: bool,
     pub marked: bool,
-    /// Removed in this session before a manual rescan.
-    pub removed: bool,
     pub size_text: String,
 }
 
@@ -15130,7 +15106,8 @@ fn apply_remote_snapshot_to_tab(
     snap.remote_identity.clone_from(&snapshot.header.identity);
     snap.docker = snapshot.docker.clone();
     snap.remote_header = Some(snapshot.header.clone());
-    snap.scanned_at = now_secs;
+    let fresh = snap.tree_freshness.finish_scan();
+    snap.scanned_at = if fresh { now_secs } else { 0 };
     snap.scan_elapsed = snap.scan_started.map(|t| t.elapsed());
     let node = snapshot.tree.clone();
     snap.marks.refresh(&snap.root_path, &node, metric);
@@ -15154,7 +15131,7 @@ fn apply_local_tree_to_tab(
     metric: Metric,
     now_secs: i64,
     populate_progress_from_tree: bool,
-) {
+) -> bool {
     let came_from =
         (snap.scan_root != snap.root_path).then(|| snap.root_path.clone());
     if came_from.is_some() {
@@ -15175,8 +15152,10 @@ fn apply_local_tree_to_tab(
     }
     snap.tree = Some(Arc::clone(arc_tree));
     snap.cache = None;
-    snap.scanned_at = now_secs;
+    let fresh = snap.tree_freshness.finish_scan();
+    snap.scanned_at = if fresh { now_secs } else { 0 };
     snap.scan_elapsed = snap.scan_started.map(|t| t.elapsed());
+    fresh
 }
 
 #[cfg(test)]

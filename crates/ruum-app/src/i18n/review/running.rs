@@ -135,20 +135,34 @@ pub(crate) const fn stat_volume_freed(locale: Locale) -> &'static str {
 pub(crate) const fn done_stale_note(locale: Locale) -> &'static str {
     pick(
         locale,
-        "The treemap still shows the pre-cleanup snapshot so you can keep \
-         working without waiting. Rescan whenever you want fresh numbers.",
-        "树状图仍保留清理前的快照，方便你继续操作而无需等待；需要最新数据时可随时手动重新扫描。",
-        "待機せずに作業を続けられるよう、ツリーマップは削除前のスナップショットを保持しています。最新の数値が必要なときに再スキャンしてください。",
-        "기다리지 않고 바로 작업을 이어갈 수 있도록 트리맵은 정리 이전 스냅샷을 유지합니다. 최신 수치가 필요할 때 다시 스캔하세요.",
+        "Scan cache cleared. Return to Explore to rescan the disk and refresh \
+         the treemap.",
+        "扫描缓存已清除。点击下方按钮返回首页后将重新扫描磁盘以刷新视图。",
+        "スキャンキャッシュをクリアしました。ホームに戻るとディスクを再スキャンしてツリーマップを更新します。",
+        "스캔 캐시가 초기화되었습니다. 홈으로 돌아가면 디스크를 다시 스캔하여 트리맵을 새로 고칩니다.",
     )
 }
 
-pub(crate) const fn done_rescan_button(locale: Locale) -> &'static str {
-    pick(locale, "Rescan", "重新扫描", "再スキャン", "다시 스캔")
+pub(crate) const fn done_return_and_rescan(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Back & rescan",
+        "返回并重新扫描",
+        "戻って再スキャン",
+        "돌아가서 다시 스캔",
+    )
 }
 
-pub(crate) const fn done_rescan_hint(locale: Locale) -> &'static str {
-    pick(locale, "rescan", "重新扫描", "再スキャン", "다시 스캔")
+pub(crate) const fn done_return_and_rescan_hint(
+    locale: Locale,
+) -> &'static str {
+    pick(
+        locale,
+        "back & rescan",
+        "返回并重新扫描",
+        "戻って再スキャン",
+        "돌아가서 다시 스캔",
+    )
 }
 
 pub(crate) const fn what_could_not_be_removed(locale: Locale) -> &'static str {

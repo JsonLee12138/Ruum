@@ -6335,11 +6335,10 @@ fn local_docker_workspace_batch_cleanup_and_done_routing(
     cx.run_until_parked();
     draw(cx);
 
-    // 3. Done shows outcomes without file-tree stale note or rescan button,
-    //    preserving full Docker image path with slashes.
+    // 3. Done shows outcomes without file-tree stale note, preserving full
+    //    Docker image path with slashes.
     assert_eq!(read(&view, cx, |a| a.screen), Screen::Done);
     assert!(cx.debug_bounds("done-stale-note").is_none());
-    assert!(cx.debug_bounds("done-rescan").is_none());
     read(&view, cx, |a| {
         assert_eq!(a.run_summary.removed, 3);
         assert_eq!(a.run_summary.failed, 1);
@@ -18297,19 +18296,40 @@ fn review_shows_native_tool_chip_and_requires_confirmation_in_trash_mode(
 }
 
 #[gpui_kit::test]
-fn file_removal_does_not_auto_rescan_and_marks_view_stale(
+fn file_removal_waits_on_done_invalidates_60s_cache_and_rescans_on_return(
     cx: &mut TestAppContext,
 ) {
+    use std::sync::Arc;
+
     cx.update(init_test_theme);
     let temp = fixture();
     let junk_path = temp.path().join("junk");
     let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
+    let local_coord = cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+    let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let initial_tree = read(&view, cx, |app| {
+        Arc::clone(app.tree.as_ref().expect("initial tree"))
+    });
+    local_coord.seed(root_key.clone(), initial_tree);
+    assert!(local_coord.get_fresh(&root_key).is_some());
 
     let junk_crumbs = read(&view, cx, |app| {
         app.crumbs_for_path(&junk_path).expect("junk in tree")
     });
     update(&view, cx, |app, cx| {
+        app.options = ScanOptions::default();
         app.toggle_mark(&junk_crumbs, cx);
         app.removal_mode = RemovalMode::Permanent;
         app.screen = Screen::Review;
@@ -18337,51 +18357,38 @@ fn file_removal_does_not_auto_rescan_and_marks_view_stale(
     assert!(finished, "removal finished");
     draw(cx);
 
-    read(&view, cx, |app| {
-        assert!(!app.is_scanning_any(), "must not auto-rescan after removal");
-        assert!(app.tree_stale, "tree must be marked stale after removal");
-        assert_eq!(app.scanned_at, 0, "freshness window must be invalidated");
-        assert!(app.is_path_removed(&junk_path));
-        assert!(app.is_path_removed(&junk_path.join("a.bin")));
-        assert!(app.tree().is_some(), "pre-cleanup tree stays visible");
-    });
-    assert!(cx.debug_bounds("done-stale-note").is_some());
-    assert!(cx.debug_bounds("done-rescan").is_some());
-
-    // Return to Explore without scanning: banner appears and re-marking the
-    // already-removed path is blocked.
-    press(cx, "enter");
-    draw(cx);
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
-    assert!(!read(&view, cx, Ruum::is_scanning_any));
-    assert!(cx.debug_bounds("explore-stale-banner").is_some());
-
-    update(&view, cx, |app, cx| {
-        app.toggle_mark(&junk_crumbs, cx);
-    });
+    // 1. On Screen::Done: no silent background rescan, 60s cache invalidated,
+    //    tree marked stale and rejected by freshness checks.
+    assert!(
+        local_coord.get_fresh(&root_key).is_none(),
+        "60s coordinator cache must be invalidated immediately on completion"
+    );
     read(&view, cx, |app| {
         assert!(
-            app.marks.is_empty(),
-            "already-removed paths cannot be re-marked"
+            !app.is_scanning_any(),
+            "must not auto-rescan on Done screen"
         );
-        assert!(app.notice.is_some());
+        assert!(app.tree_freshness.is_stale());
+        assert_eq!(app.scanned_at, 0);
+        let (_, fresh_tree, _) =
+            app.resolve_local_analysis_target().expect("local target");
+        assert!(
+            fresh_tree.is_none(),
+            "stale pre-cleanup tree must not be reused for AI analysis"
+        );
+    });
+    assert!(cx.debug_bounds("done-stale-note").is_some());
+
+    // 2. Pressing Enter ("Back & rescan") returns to Explore and starts a
+    //    forced fresh scan showing the normal scanning panel.
+    press(cx, "enter");
+    draw(cx);
+    read(&view, cx, |app| {
+        assert_eq!(app.screen, Screen::Explore);
+        assert!(app.is_scanning_local());
+        assert!(app.tree().is_none(), "Explore enters scanning_panel");
     });
 
-    // Dismissing the banner hides it while keeping stale state until rescan.
-    let dismiss = cx
-        .debug_bounds("stale-banner-dismiss")
-        .expect("stale banner dismiss button");
-    cx.simulate_click(dismiss.center(), gpui_kit::Modifiers::none());
-    draw(cx);
-    assert!(cx.debug_bounds("explore-stale-banner").is_none());
-    assert!(read(&view, cx, |app| app.tree_stale));
-
-    // Manual rescan clears stale flags and removed paths once the fresh tree
-    // lands.
-    let rescan = cx
-        .debug_bounds("trail-rescan")
-        .expect("trail rescan button");
-    cx.simulate_click(rescan.center(), gpui_kit::Modifiers::none());
     let scan_epoch = read(&view, cx, |app| app.scan_epoch);
     let mut rescanned = false;
     for _ in 0..400 {
@@ -18394,38 +18401,64 @@ fn file_removal_does_not_auto_rescan_and_marks_view_stale(
             break;
         }
     }
-    assert!(rescanned, "manual rescan finished");
-    draw(cx);
+    assert!(rescanned, "return rescan finished");
     read(&view, cx, |app| {
-        assert!(!app.tree_stale);
-        assert!(app.removed_paths.is_empty());
+        assert!(!app.tree_freshness.is_stale());
         assert!(app.scanned_at > 0);
-        assert!(!app.is_path_removed(&junk_path));
+        assert!(
+            app.crumbs_for_path(&junk_path).is_none(),
+            "removed dir must be absent from fresh tree"
+        );
     });
-    assert!(cx.debug_bounds("explore-stale-banner").is_none());
 }
 
 #[gpui_kit::test]
-fn done_screen_rescan_shortcut_triggers_manual_rescan(cx: &mut TestAppContext) {
+fn failed_file_removal_still_invalidates_cache_and_marks_stale(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+
     cx.update(init_test_theme);
     let temp = fixture();
-    let junk_path = temp.path().join("junk");
     let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    let junk_crumbs = read(&view, cx, |app| {
-        app.crumbs_for_path(&junk_path).expect("junk in tree")
+    let local_coord = cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
     });
+    let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let initial_tree = read(&view, cx, |app| {
+        Arc::clone(app.tree.as_ref().expect("initial tree"))
+    });
+    local_coord.seed(root_key.clone(), initial_tree);
+
+    // Mark a path that disappears before removal so every target in the run
+    // finishes with `Err` (simulating a partial failure where `Err` is returned
+    // after disk contents already changed).
+    let missing_path = temp.path().join("vanished.bin");
     update(&view, cx, |app, cx| {
-        app.toggle_mark(&junk_crumbs, cx);
+        app.marks.toggle(ruum_core::removal::Target {
+            path: missing_path,
+            bytes: 128,
+            is_dir: false,
+            hidden: false,
+        });
         app.removal_mode = RemovalMode::Permanent;
         app.screen = Screen::Review;
         cx.notify();
     });
     draw(cx);
+    press(cx, "enter");
+    press(cx, "enter");
 
-    press(cx, "enter");
-    press(cx, "enter");
     let epoch = read(&view, cx, |app| app.run_epoch);
     for _ in 0..400 {
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -18437,29 +18470,171 @@ fn done_screen_rescan_shortcut_triggers_manual_rescan(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(read(&view, cx, |app| app.screen), Screen::Done);
-    assert!(!read(&view, cx, Ruum::is_scanning_any));
-
-    // Pressing `r` on Screen::Done returns to Explore and starts a fresh scan.
-    press(cx, "r");
+    assert!(local_coord.get_fresh(&root_key).is_none());
     read(&view, cx, |app| {
-        assert_eq!(app.screen, Screen::Explore);
-        assert!(app.is_scanning_local());
-        assert!(!app.tree_stale);
-        assert!(app.removed_paths.is_empty());
+        assert_eq!(app.run_summary.removed, 0);
+        assert_eq!(app.run_summary.failed, 1);
+        assert!(!app.is_scanning_any());
+        assert!(app.tree_freshness.is_stale());
+        assert_eq!(app.scanned_at, 0);
     });
 }
 
 #[gpui_kit::test]
-fn stale_tree_state_is_isolated_per_host_tab_and_synced_on_external_cleanup(
+fn refresh_insights_and_widen_to_respect_stale_tree(cx: &mut TestAppContext) {
+    use ruum_core::tree::{Metric, Node, NodeKind, aggregate};
+    use std::sync::Arc;
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let sub_root = temp.path().join("workspace");
+    let doomed = sub_root.join("stale-cache");
+    std::fs::create_dir_all(&doomed).expect("mkdir doomed");
+    std::fs::write(doomed.join("blob.bin"), vec![b'z'; 4096]).expect("write");
+    std::fs::write(sub_root.join("keep.txt"), b"ok").expect("write keep");
+
+    let (view, cx) = view_over(&sub_root, cx);
+    let local_coord = cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            sub_root.clone(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+    let parent_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    // Seed a stale parent entry in the 60s cache containing `stale-cache` to
+    // verify `widen_to` bypasses both `Known` and cached entries when stale.
+    let mut cached_parent = Node::directory("root");
+    cached_parent.children.push(Node::entry(
+        "phantom-cached",
+        NodeKind::File,
+        9999,
+    ));
+    aggregate(&mut cached_parent, Metric::Bytes);
+    local_coord.seed(parent_key, Arc::new(cached_parent));
+
+    // Mark the current tree stale, then toggle metric (`refresh_insights`).
+    update(&view, cx, |app, cx| {
+        app.options = ScanOptions::default();
+        app.mark_local_tab_stale_external(std::slice::from_ref(&doomed));
+        app.toggle_metric(cx);
+    });
+    read(&view, cx, |app| {
+        assert!(app.tree_freshness.is_stale());
+        assert_eq!(
+            app.scanned_at, 0,
+            "refresh_insights must not overwrite scanned_at on a stale tree"
+        );
+        let (_, fresh_tree, _) =
+            app.resolve_local_analysis_target().expect("local target");
+        assert!(fresh_tree.is_none());
+    });
+
+    // Remove `doomed` from disk, then widen to parent: `widen_to` must NOT
+    // reuse the stale subtree via `Known` or hit the seeded parent cache.
+    std::fs::remove_dir_all(&doomed).expect("rm doomed");
+    update(&view, cx, |app, cx| {
+        app.widen_to(temp.path().to_path_buf(), cx);
+    });
+    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
+    let mut widened = false;
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        widened = update(&view, cx, |app, cx| {
+            let keep = app.poll_scan_once(scan_epoch, cx);
+            !keep && app.root_path == temp.path()
+        });
+        if widened {
+            break;
+        }
+    }
+    assert!(widened, "widen scan finished");
+    read(&view, cx, |app| {
+        assert!(!app.tree_freshness.is_stale());
+        assert!(app.scanned_at > 0);
+        assert!(
+            app.crumbs_for_path(&doomed).is_none(),
+            "removed subtree must not reappear via stale Known reuse"
+        );
+        assert!(
+            app.crumbs_for_path(&temp.path().join("phantom-cached"))
+                .is_none(),
+            "stale widen_to must bypass cached parent entries"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn external_cleanup_prunes_nested_marks_and_blocks_in_flight_scan_overwrite(
     cx: &mut TestAppContext,
 ) {
     cx.update(init_test_theme);
     let temp = fixture();
-    let keep_path = temp.path().join("keep");
-    let junk_path = temp.path().join("junk");
+    let junk_dir = temp.path().join("junk");
+    let junk_file = junk_dir.join("a.bin");
+    let keep_file = temp.path().join("keep").join("notes.txt");
     let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
 
+    // 1. Mark a child inside `junk` and an unrelated file, start a scan, then
+    //    simulate an external cleanup finishing while that scan is in flight.
+    update(&view, cx, |app, cx| {
+        app.marks.toggle(ruum_core::removal::Target {
+            path: junk_file.clone(),
+            bytes: 1024,
+            is_dir: false,
+            hidden: false,
+        });
+        app.marks.toggle(ruum_core::removal::Target {
+            path: keep_file.clone(),
+            bytes: 512,
+            is_dir: false,
+            hidden: false,
+        });
+        app.start_scan(cx);
+        app.mark_local_tab_stale_external(std::slice::from_ref(&junk_dir));
+    });
+    read(&view, cx, |app| {
+        assert!(
+            !app.marks.contains(&junk_file),
+            "nested child mark must be pruned when its ancestor is cleaned"
+        );
+        assert!(app.marks.contains(&keep_file));
+        assert!(app.tree_freshness.is_stale());
+    });
+
+    // Let the older scan finish: it started before the external cleanup, so
+    // it must NOT clear `tree_freshness.is_stale()` or restore `scanned_at`.
+    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if update(&view, cx, |app, cx| {
+            let keep = app.poll_scan_once(scan_epoch, cx);
+            !keep && app.tree().is_some()
+        }) {
+            break;
+        }
+    }
+    read(&view, cx, |app| {
+        assert!(
+            app.tree_freshness.is_stale(),
+            "in-flight scan predating cleanup must not clear stale state"
+        );
+        assert_eq!(app.scanned_at, 0);
+        let (_, fresh_tree, _) =
+            app.resolve_local_analysis_target().expect("local target");
+        assert!(fresh_tree.is_none());
+    });
+
+    // 2. Background Local tab: start a fresh scan on Local, switch to an SSH
+    //    tab, trigger external cleanup, and confirm background completion
+    //    preserves stale state; a subsequent scan started *after* cleanup
+    //    clears stale state on background completion too.
     let ssh_key = crate::state::HostTabKey::Ssh("srv-1".into());
     update(&view, cx, |app, cx| {
         let mut ssh_session = crate::state::ExploreSessionSnapshot::default();
@@ -18470,37 +18645,49 @@ fn stale_tree_state_is_isolated_per_host_tab_and_synced_on_external_cleanup(
             label: "prod".into(),
             session: Some(ssh_session),
         });
-        app.mark_local_tab_stale_external(std::slice::from_ref(&junk_path));
-        cx.notify();
-    });
-    draw(cx);
-    assert!(read(&view, cx, |app| app.tree_stale));
-    assert!(cx.debug_bounds("explore-stale-banner").is_some());
-
-    // Switching to an SSH tab isolates it from the local stale state.
-    update(&view, cx, |app, cx| {
+        app.start_scan(cx);
         app.switch_host_tab(ssh_key.clone(), cx);
+        app.mark_local_tab_stale_external(std::slice::from_ref(&junk_dir));
     });
-    draw(cx);
-    read(&view, cx, |app| {
-        assert!(!app.tree_stale);
-        assert!(app.removed_paths.is_empty());
-        assert!(!app.is_scanning_any());
-    });
-    assert!(cx.debug_bounds("explore-stale-banner").is_none());
-
-    // External cleanup while on SSH tab still marks the background Local tab
-    // snapshot stale without auto-rescanning.
+    let bg_epoch = read(&view, cx, |app| app.scan_epoch);
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if update(&view, cx, |app, cx| !app.poll_scan_once(bg_epoch, cx)) {
+            break;
+        }
+    }
     update(&view, cx, |app, cx| {
-        app.mark_local_tab_stale_external(std::slice::from_ref(&keep_path));
         app.switch_host_tab(crate::state::HostTabKey::Local, cx);
     });
-    draw(cx);
     read(&view, cx, |app| {
-        assert!(app.tree_stale);
-        assert!(!app.is_scanning_any());
-        assert!(app.is_path_removed(&junk_path));
-        assert!(app.is_path_removed(&keep_path));
+        assert!(
+            app.tree_freshness.is_stale(),
+            "background scan predating external cleanup must stay stale"
+        );
+        assert_eq!(app.scanned_at, 0);
     });
-    assert!(cx.debug_bounds("explore-stale-banner").is_some());
+
+    // Now start a post-cleanup scan on Local, switch away so it finishes in
+    // the background, and verify `apply_local_tree_to_tab` clears stale state.
+    update(&view, cx, |app, cx| {
+        app.start_scan(cx);
+        app.switch_host_tab(ssh_key.clone(), cx);
+    });
+    let bg_epoch2 = read(&view, cx, |app| app.scan_epoch);
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if update(&view, cx, |app, cx| !app.poll_scan_once(bg_epoch2, cx)) {
+            break;
+        }
+    }
+    update(&view, cx, |app, cx| {
+        app.switch_host_tab(crate::state::HostTabKey::Local, cx);
+    });
+    read(&view, cx, |app| {
+        assert!(
+            !app.tree_freshness.is_stale(),
+            "background scan started after cleanup must clear stale state"
+        );
+        assert!(app.scanned_at > 0);
+    });
 }

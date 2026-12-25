@@ -107,32 +107,6 @@ pub(crate) const fn rescan_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub(crate) const fn stale_banner_note(locale: Locale) -> &'static str {
-    pick(
-        locale,
-        "View shows the pre-cleanup snapshot; removed items are dimmed.",
-        "当前显示清理前快照，已清理项已灰显。",
-        "削除前のスナップショットを表示しています（削除済み項目はグレー表示）。",
-        "정리 이전 스냅샷을 표시 중이며 삭제된 항목은 흐리게 표시됩니다.",
-    )
-}
-
-pub(crate) const fn stale_banner_rescan(locale: Locale) -> &'static str {
-    pick(locale, "Rescan", "重新扫描", "再スキャン", "다시 스캔")
-}
-
-pub(crate) const fn stale_banner_dismiss_tooltip(
-    locale: Locale,
-) -> &'static str {
-    pick(
-        locale,
-        "Dismiss notice",
-        "关闭提示",
-        "通知を閉じる",
-        "알림 닫기",
-    )
-}
-
 pub(crate) const fn filter_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,

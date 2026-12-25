@@ -86,10 +86,6 @@ pub(crate) const fn badge_partly_unreadable(locale: Locale) -> &'static str {
     )
 }
 
-pub(crate) const fn badge_removed(locale: Locale) -> &'static str {
-    pick(locale, "Removed", "已清理", "削除済み", "삭제됨")
-}
-
 pub(crate) const fn action_open(locale: Locale) -> &'static str {
     pick(locale, "Open", "打开", "開く", "열기")
 }
@@ -115,10 +111,6 @@ pub(crate) const fn action_mark_for_removal(locale: Locale) -> &'static str {
         "削除対象にマーク",
         "삭제 대상으로 표시",
     )
-}
-
-pub(crate) const fn action_removed(locale: Locale) -> &'static str {
-    pick(locale, "Removed", "已清理", "削除済み", "삭제됨")
 }
 
 pub(crate) const fn worth_eyebrow(locale: Locale) -> &'static str {

@@ -104,6 +104,20 @@ impl TrashDisposition {
     }
 }
 
+/// A single OS trash container targeted by a system-wide empty-trash action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashEmptyTarget {
+    pub path: PathBuf,
+    pub root: PathBuf,
+    pub disposition: TrashDisposition,
+}
+
+/// Outcome of emptying the current user's system trash / Recycle Bin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmptyTrashReport {
+    pub emptied_containers: usize,
+}
+
 /// Adapter interface encapsulating OS-specific trash classification and
 /// permanent empty-in-place execution.
 pub trait TrashAdapter: Send + Sync + std::fmt::Debug {
@@ -120,6 +134,62 @@ pub trait TrashAdapter: Send + Sync + std::fmt::Debug {
         root: &Path,
         disposition: &TrashDisposition,
     ) -> io::Result<()>;
+    fn empty_targets(
+        &self,
+        _env: &TrashEnv,
+        _mounts: &[PathBuf],
+    ) -> Vec<TrashEmptyTarget> {
+        Vec::new()
+    }
+    fn empty_all(
+        &self,
+        env: &TrashEnv,
+        mounts: &[PathBuf],
+    ) -> io::Result<EmptyTrashReport> {
+        let targets = self.empty_targets(env, mounts);
+        let mut emptied_containers = 0_usize;
+        let mut failures = 0_usize;
+        let mut first_error: Option<io::Error> = None;
+
+        for target in targets {
+            let sys_path = host_syscall_path(&target.path);
+            match fs::symlink_metadata(&sys_path) {
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                    continue;
+                }
+                Err(err) => {
+                    failures += 1;
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                    continue;
+                }
+            }
+
+            match self.remove_permanent(
+                &target.path,
+                &target.root,
+                &target.disposition,
+            ) {
+                Ok(()) => emptied_containers += 1,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    failures += 1;
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+        }
+
+        if failures == 0 {
+            Ok(EmptyTrashReport { emptied_containers })
+        } else {
+            Err(summarize_drain_errors(failures, first_error))
+        }
+    }
 }
 
 /// macOS Trash adapter (`~/.Trash` and `<mount>/.Trashes/<uid>`).
@@ -209,6 +279,45 @@ impl TrashAdapter for MacOsTrashAdapter {
                 "unsupported trash container for macOS adapter",
             )),
         }
+    }
+
+    fn empty_targets(
+        &self,
+        env: &TrashEnv,
+        mounts: &[PathBuf],
+    ) -> Vec<TrashEmptyTarget> {
+        let mut targets = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        if let Some(home) = env.home.as_deref() {
+            let trash_path = home.join(".Trash");
+            let key = guard_key_for(&trash_path, true);
+            if seen.insert(key) {
+                targets.push(TrashEmptyTarget {
+                    path: trash_path,
+                    root: home.to_path_buf(),
+                    disposition: TrashDisposition::Container(
+                        TrashContainer::DirKeepSelf,
+                    ),
+                });
+            }
+        }
+        for mount in mounts {
+            if mount == Path::new("/") {
+                continue;
+            }
+            let trashes = mount.join(".Trashes");
+            let key = guard_key_for(&trashes, true);
+            if seen.insert(key) {
+                targets.push(TrashEmptyTarget {
+                    path: trashes,
+                    root: mount.clone(),
+                    disposition: TrashDisposition::Container(
+                        TrashContainer::MacOsVolumeTrashesRoot,
+                    ),
+                });
+            }
+        }
+        targets
     }
 }
 
@@ -317,6 +426,57 @@ impl TrashAdapter for LinuxTrashAdapter {
                 "unsupported trash container for Linux adapter",
             )),
         }
+    }
+
+    fn empty_targets(
+        &self,
+        env: &TrashEnv,
+        mounts: &[PathBuf],
+    ) -> Vec<TrashEmptyTarget> {
+        let mut targets = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        if let Some(xdg_root) = linux_home_trash_root(env)
+            && let Some(parent) = xdg_root.parent()
+            && seen.insert(xdg_root.clone())
+        {
+            targets.push(TrashEmptyTarget {
+                path: xdg_root.clone(),
+                root: parent.to_path_buf(),
+                disposition: TrashDisposition::Container(
+                    TrashContainer::XdgRoot,
+                ),
+            });
+        }
+        for mount in mounts {
+            if mount == Path::new("/") {
+                continue;
+            }
+            let vol_trash = mount.join(".Trash");
+            let vol_key = guard_key_for(&vol_trash, false);
+            if seen.insert(vol_key) {
+                targets.push(TrashEmptyTarget {
+                    path: vol_trash,
+                    root: mount.clone(),
+                    disposition: TrashDisposition::Container(
+                        TrashContainer::LinuxVolumeTrashRoot,
+                    ),
+                });
+            }
+            if let Some(uid) = env.uid {
+                let uid_trash = mount.join(format!(".Trash-{uid}"));
+                let uid_key = guard_key_for(&uid_trash, false);
+                if seen.insert(uid_key) {
+                    targets.push(TrashEmptyTarget {
+                        path: uid_trash,
+                        root: mount.clone(),
+                        disposition: TrashDisposition::Container(
+                            TrashContainer::XdgRoot,
+                        ),
+                    });
+                }
+            }
+        }
+        targets
     }
 }
 
@@ -465,6 +625,53 @@ impl TrashAdapter for WindowsTrashAdapter {
             )),
         }
     }
+
+    fn empty_targets(
+        &self,
+        env: &TrashEnv,
+        mounts: &[PathBuf],
+    ) -> Vec<TrashEmptyTarget> {
+        let mut targets = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+
+        let push_volume =
+            |vol: &Path,
+             targets: &mut Vec<TrashEmptyTarget>,
+             seen: &mut rustc_hash::FxHashSet<String>| {
+                let Ok(clean) = sanitize_windows_volume_root(vol) else {
+                    return;
+                };
+                let key = clean.to_lowercase();
+                if !seen.insert(key) {
+                    return;
+                }
+                let volume_root = PathBuf::from(&clean);
+                let bin_path = PathBuf::from(format!("{clean}$Recycle.Bin"));
+                targets.push(TrashEmptyTarget {
+                    path: bin_path,
+                    root: volume_root.clone(),
+                    disposition: TrashDisposition::Container(
+                        TrashContainer::WindowsRecycleRoot { volume_root },
+                    ),
+                });
+            };
+
+        for mount in mounts {
+            push_volume(mount, &mut targets, &mut seen);
+        }
+        if targets.is_empty()
+            && let Some(home) = env.home.as_deref()
+            && let Some(parsed) = parse_win_path(home)
+            && parsed.root_display != "/"
+        {
+            push_volume(
+                Path::new(&parsed.root_display),
+                &mut targets,
+                &mut seen,
+            );
+        }
+        targets
+    }
 }
 
 /// Sanitize a Windows volume root for `SHEmptyRecycleBinW`: strips `\\?\`,
@@ -522,6 +729,26 @@ impl TrashAdapterFactory {
     pub fn create() -> Box<dyn TrashAdapter> {
         Self::create_for(Self::current_os())
     }
+}
+
+/// Empty all user-accessible OS trash / Recycle Bin containers for `env` and
+/// `mounts` using the active platform adapter.
+pub fn empty_system_trash(
+    env: &TrashEnv,
+    mounts: &[PathBuf],
+) -> io::Result<EmptyTrashReport> {
+    TrashAdapterFactory::create().empty_all(env, mounts)
+}
+
+/// Empty the current host user's system trash / Recycle Bin across all mounted
+/// local volumes.
+pub fn empty_current_system_trash() -> io::Result<EmptyTrashReport> {
+    let env = TrashEnv::current();
+    let mounts: Vec<PathBuf> = crate::space::volumes()
+        .into_iter()
+        .map(|v| v.point)
+        .collect();
+    empty_system_trash(&env, &mounts)
 }
 
 fn is_ascii_uid(part: &OsStr) -> bool {
@@ -1870,5 +2097,69 @@ mod tests {
             fs::set_permissions(&locked_sub, fs::Permissions::from_mode(0o755));
 
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn empty_targets_resolve_across_all_three_platforms() {
+        let mac = TrashAdapterFactory::create_for(TrashOs::MacOs);
+        let mac_env = TrashEnv {
+            home: Some(PathBuf::from("/Users/alice")),
+            xdg_data_home: None,
+            uid: Some(501),
+        };
+        let mac_targets = mac.empty_targets(
+            &mac_env,
+            &[PathBuf::from("/"), PathBuf::from("/Volumes/Data")],
+        );
+        assert_eq!(mac_targets.len(), 2);
+        assert_eq!(mac_targets[0].path, PathBuf::from("/Users/alice/.Trash"));
+        assert_eq!(
+            mac_targets[1].path,
+            PathBuf::from("/Volumes/Data/.Trashes")
+        );
+
+        let linux = TrashAdapterFactory::create_for(TrashOs::Linux);
+        let linux_env = TrashEnv {
+            home: Some(PathBuf::from("/home/alice")),
+            xdg_data_home: None,
+            uid: Some(1000),
+        };
+        let linux_targets = linux.empty_targets(
+            &linux_env,
+            &[PathBuf::from("/"), PathBuf::from("/mnt/data")],
+        );
+        assert_eq!(linux_targets.len(), 3);
+        assert_eq!(
+            linux_targets[0].path,
+            PathBuf::from("/home/alice/.local/share/Trash")
+        );
+        assert_eq!(linux_targets[1].path, PathBuf::from("/mnt/data/.Trash"));
+        assert_eq!(
+            linux_targets[2].path,
+            PathBuf::from("/mnt/data/.Trash-1000")
+        );
+
+        let win = TrashAdapterFactory::create_for(TrashOs::Windows);
+        let win_env = TrashEnv {
+            home: Some(PathBuf::from(r"C:\Users\alice")),
+            xdg_data_home: None,
+            uid: None,
+        };
+        let win_targets = win.empty_targets(
+            &win_env,
+            &[
+                PathBuf::from(r"C:\"),
+                PathBuf::from(r"d:\"),
+                PathBuf::from(r"C:\"),
+            ],
+        );
+        assert_eq!(win_targets.len(), 2);
+        assert_eq!(win_targets[0].path, PathBuf::from(r"C:\$Recycle.Bin"));
+        assert_eq!(win_targets[1].path, PathBuf::from(r"D:\$Recycle.Bin"));
+
+        // Fallback to home drive when mount list is empty.
+        let win_fallback = win.empty_targets(&win_env, &[]);
+        assert_eq!(win_fallback.len(), 1);
+        assert_eq!(win_fallback[0].path, PathBuf::from(r"C:\$Recycle.Bin"));
     }
 }

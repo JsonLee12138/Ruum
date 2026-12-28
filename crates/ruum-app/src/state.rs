@@ -1831,9 +1831,23 @@ pub(crate) struct Ruum {
     pub trash_env: Option<ruum_core::trash_adapter::TrashEnv>,
     #[cfg(test)]
     pub trash_os: Option<ruum_core::trash_adapter::TrashOs>,
+    #[cfg(test)]
+    pub empty_trash_override: Option<
+        Arc<
+            dyn Fn() -> std::io::Result<
+                    ruum_core::trash_adapter::EmptyTrashReport,
+                > + Send
+                + Sync,
+        >,
+    >,
     /// The permanent-deletion alert dialog is open. Trash needs no dialog: it
     /// is reversible, so it commits directly.
     pub confirm_open: bool,
+    /// The one-click Empty Trash confirmation dialog is open.
+    pub empty_trash_confirm_open: bool,
+    /// True while emptying the OS Trash / Recycle Bin on a background thread.
+    pub empty_trash_running: bool,
+    empty_trash_epoch: u64,
     /// Focus owner for the alert dialog while it is open.
     pub confirm_focus: FocusHandle,
     /// Focus to move on the next occasion a window is in hand. Key handling
@@ -2487,7 +2501,12 @@ impl Ruum {
             trash_env: None,
             #[cfg(test)]
             trash_os: None,
+            #[cfg(test)]
+            empty_trash_override: None,
             confirm_open: false,
+            empty_trash_confirm_open: false,
+            empty_trash_running: false,
+            empty_trash_epoch: 0,
             confirm_focus: cx.focus_handle(),
             focus_request: None,
             window_title: String::new(),
@@ -2964,6 +2983,13 @@ impl Ruum {
         }
         if target != Screen::Docker {
             self.pending_open_docker = false;
+        }
+        if self.screen == Screen::Done
+            && target == Screen::Explore
+            && self.done_return_screen == Screen::Explore
+        {
+            self.finish_done_screen(cx);
+            return;
         }
         if self.screen != target {
             self.notice = None;
@@ -12465,6 +12491,143 @@ impl Ruum {
         cx.notify();
     }
 
+    /// Open the confirmation dialog before permanently emptying the local OS
+    /// Trash / Recycle Bin.
+    pub(crate) fn open_empty_trash_confirm(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.remote.is_some()
+            || self.confirm_open
+            || self.empty_trash_running
+            || self.run.is_some()
+        {
+            return;
+        }
+        if self.restarting {
+            self.notice = Some((
+                crate::i18n::messages::not_while_restarting(self.locale).into(),
+                Status::Warning,
+            ));
+            cx.notify();
+            return;
+        }
+        self.empty_trash_confirm_open = true;
+        self.focus_request = Some(FocusTarget::Dialog);
+        cx.notify();
+    }
+
+    /// Close the Empty Trash confirmation dialog without emptying.
+    pub(crate) fn cancel_empty_trash(&mut self, cx: &mut Context<'_, Self>) {
+        self.empty_trash_confirm_open = false;
+        self.focus_request = Some(FocusTarget::Root);
+        cx.notify();
+    }
+
+    /// Confirm and execute emptying the local OS Trash / Recycle Bin on a
+    /// background worker thread.
+    pub(crate) fn confirm_empty_trash(&mut self, cx: &mut Context<'_, Self>) {
+        self.empty_trash_confirm_open = false;
+        self.focus_request = Some(FocusTarget::Root);
+        if self.remote.is_some() || self.empty_trash_running {
+            cx.notify();
+            return;
+        }
+        self.empty_trash_running = true;
+        self.empty_trash_epoch = self.empty_trash_epoch.wrapping_add(1);
+        let epoch = self.empty_trash_epoch;
+        let root_path = self.root_path.clone();
+        let before_avail = self.space.map(|s| s.available);
+        #[cfg(test)]
+        let test_override = self.empty_trash_override.clone();
+
+        let task = cx.background_executor().spawn(async move {
+            #[cfg(test)]
+            let res = if let Some(override_fn) = test_override {
+                override_fn()
+            } else {
+                ruum_core::trash_adapter::empty_current_system_trash()
+            };
+            #[cfg(not(test))]
+            let res = ruum_core::trash_adapter::empty_current_system_trash();
+            let after_space = if root_path.as_os_str().is_empty() {
+                None
+            } else {
+                space_info(&root_path).ok()
+            };
+            (res, after_space)
+        });
+        cx.spawn(async move |this, cx| {
+            let (res, after_space) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.empty_trash_epoch != epoch {
+                    return;
+                }
+                this.empty_trash_running = false;
+                match res {
+                    Ok(_) => {
+                        if let Some(coord) = crate::local_scan_coordinator(cx) {
+                            coord.invalidate_all();
+                        }
+                        if this.active_host_tab == HostTabKey::Local {
+                            if let Some(space) = after_space {
+                                this.space = Some(space);
+                            }
+                            this.scanned_at = 0;
+                            this.tree_freshness.mark_stale();
+                        }
+                        if let Some(local_tab) = this
+                            .host_tabs
+                            .iter_mut()
+                            .find(|t| t.key == HostTabKey::Local)
+                            && let Some(snap) = &mut local_tab.session
+                        {
+                            if let Some(space) = after_space {
+                                snap.space = Some(space);
+                            }
+                            snap.scanned_at = 0;
+                            snap.tree_freshness.mark_stale();
+                        }
+                        let home_space = (this.remote.is_none()
+                            && this.home.as_deref()
+                                == Some(this.root_path.as_path()))
+                        .then_some(this.space)
+                        .flatten();
+                        crate::refresh_tray_status_with_space(home_space, cx);
+                        let freed_text = before_avail
+                            .zip(after_space.map(|s| s.available))
+                            .and_then(|(before, after)| {
+                                after
+                                    .checked_sub(before)
+                                    .filter(|&delta| delta > 0)
+                                    .map(ruum_core::size::human_bytes)
+                            });
+                        this.push_toast(
+                            crate::i18n::messages::empty_trash_done(
+                                freed_text.as_deref(),
+                                this.locale,
+                            ),
+                            Status::Neutral,
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        this.push_toast(
+                            crate::i18n::messages::empty_trash_failed(
+                                &err.to_string(),
+                                this.locale,
+                            ),
+                            Status::Error,
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Move focus if something asked for it. Called wherever a window is in
     /// hand: the key listener and the click listeners.
     pub(crate) fn apply_focus(
@@ -13857,7 +14020,7 @@ impl Ruum {
 
         // The alert dialog owns Enter and Escape while it is open; a key that
         // bubbles up to here must not also act on the screen behind it.
-        if self.confirm_open {
+        if self.confirm_open || self.empty_trash_confirm_open {
             return;
         }
         if self.generated_script_dialog.is_some() {

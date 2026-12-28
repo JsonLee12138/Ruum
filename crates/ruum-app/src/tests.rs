@@ -18014,9 +18014,17 @@ fn explore_mouse_controls_trigger_shortcut_actions(cx: &mut TestAppContext) {
     draw(win_cx);
     assert!(read(&view, win_cx, |app| (app.view.scale - 1.0).abs() < 0.01));
 
+    assert!(
+        win_cx.debug_bounds("trail-rescan").is_none(),
+        "top-bar rescan icon button was removed"
+    );
+    assert!(
+        win_cx.debug_bounds("trail-empty-trash").is_some(),
+        "local Explore top bar exposes Empty Trash button"
+    );
     let rescan_btn = win_cx
-        .debug_bounds("trail-rescan")
-        .expect("trail-rescan button");
+        .debug_bounds("keybar-rescan")
+        .expect("keybar-rescan button");
     win_cx.simulate_click(rescan_btn.center(), Modifiers::none());
     draw(win_cx);
     assert!(read(&view, win_cx, |app| {
@@ -18478,6 +18486,17 @@ fn failed_file_removal_still_invalidates_cache_and_marks_stale(
         assert!(app.tree_freshness.is_stale());
         assert_eq!(app.scanned_at, 0);
     });
+
+    // Leaving Screen::Done via the left navigation rail to Explore must also
+    // trigger the forced rescan instead of returning to the stale tree.
+    update(&view, cx, |app, cx| {
+        app.navigate_rail(Screen::Explore, cx);
+    });
+    read(&view, cx, |app| {
+        assert_eq!(app.screen, Screen::Explore);
+        assert!(app.is_scanning_local());
+        assert!(app.tree().is_none());
+    });
 }
 
 #[gpui_kit::test]
@@ -18690,4 +18709,90 @@ fn external_cleanup_prunes_nested_marks_and_blocks_in_flight_scan_overwrite(
         );
         assert!(app.scanned_at > 0);
     });
+}
+
+#[gpui_kit::test]
+fn empty_trash_button_and_done_screen_confirm_flow_invalidates_cache(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    cx.update(init_test_theme);
+    let temp = fixture();
+    let (view, cx) = view_over(temp.path(), cx);
+    let local_coord = cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            temp.path().to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    });
+    let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
+    let initial_tree = read(&view, cx, |app| {
+        Arc::clone(app.tree.as_ref().expect("initial tree"))
+    });
+    local_coord.seed(root_key.clone(), initial_tree);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_cb = Arc::clone(&calls);
+    update(&view, cx, |app, _cx| {
+        app.empty_trash_override = Some(Arc::new(move || {
+            calls_cb.fetch_add(1, Ordering::SeqCst);
+            Ok(ruum_core::trash_adapter::EmptyTrashReport {
+                emptied_containers: 1,
+            })
+        }));
+    });
+    draw(cx);
+
+    assert!(cx.debug_bounds("trail-rescan").is_none());
+    let trash_btn = cx
+        .debug_bounds("trail-empty-trash")
+        .expect("trail-empty-trash button");
+    cx.simulate_click(trash_btn.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.empty_trash_confirm_open));
+
+    // Escape cancels without calling the backend.
+    press(cx, "escape");
+    draw(cx);
+    assert!(!read(&view, cx, |app| app.empty_trash_confirm_open));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // Re-open and confirm with Enter: empties on background worker,
+    // invalidates 60s cache, marks tree stale, and emits a toast.
+    cx.simulate_click(trash_btn.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.empty_trash_confirm_open));
+    press(cx, "enter");
+    cx.run_until_parked();
+    draw(cx);
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(local_coord.get_fresh(&root_key).is_none());
+    read(&view, cx, |app| {
+        assert!(!app.empty_trash_confirm_open);
+        assert!(!app.empty_trash_running);
+        assert!(app.tree_freshness.is_stale());
+        assert_eq!(app.scanned_at, 0);
+        assert!(app.notice.is_some());
+    });
+
+    // Screen::Done after a Trash-mode removal exposes the Empty Trash button.
+    update(&view, cx, |app, cx| {
+        app.removal_mode = RemovalMode::Trash;
+        app.done_return_screen = Screen::Explore;
+        app.run_summary.removed = 1;
+        app.screen = Screen::Done;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("done-empty-trash").is_some());
 }

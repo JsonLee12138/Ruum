@@ -165,6 +165,41 @@ pub(crate) const fn done_return_and_rescan_hint(
     )
 }
 
+pub(crate) const fn empty_trash_button(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Empty Trash",
+        "清空回收站",
+        "ゴミ箱を空にする",
+        "휴지통 비우기",
+    )
+}
+
+pub(crate) const fn empty_trash_dialog_title(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Empty the Trash permanently?",
+        "确定要清空回收站？",
+        "ゴミ箱を完全に空にしますか？",
+        "휴지통을 영구적으로 비울까요?",
+    )
+}
+
+pub(crate) const fn empty_trash_dialog_body(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "All items in the system Trash / Recycle Bin across local volumes will \
+         be permanently deleted to reclaim disk space. This cannot be undone.",
+        "本地卷上的系统回收站内容将被永久删除以立即释放磁盘空间，此操作无法撤销。",
+        "ローカルボリュームのゴミ箱内の項目が完全に削除され、ディスク容量がすぐに解放されます。この操作は取り消せません。",
+        "로컬 볼륨의 휴지통 항목이 영구 삭제되어 디스크 공간이 즉시 확보됩니다. 이 작업은 되돌릴 수 없습니다.",
+    )
+}
+
+pub(crate) const fn empty_trash_confirm(locale: Locale) -> &'static str {
+    pick(locale, "Empty Trash", "清空回收站", "空にする", "비우기")
+}
+
 pub(crate) const fn what_could_not_be_removed(locale: Locale) -> &'static str {
     pick(
         locale,

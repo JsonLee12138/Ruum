@@ -97,13 +97,23 @@ pub(crate) const fn switch_directory_tooltip(locale: Locale) -> &'static str {
     )
 }
 
-pub(crate) const fn rescan_tooltip(locale: Locale) -> &'static str {
+pub(crate) const fn empty_trash_tooltip(locale: Locale) -> &'static str {
     pick(
         locale,
-        "Scan again from this root \u{00b7} r",
-        "从当前根目录重新扫描 \u{00b7} r",
-        "このルートから再スキャン \u{00b7} r",
-        "이 루트에서 다시 스캔 \u{00b7} r",
+        "Empty Trash",
+        "清空回收站",
+        "ゴミ箱を空にする",
+        "휴지통 비우기",
+    )
+}
+
+pub(crate) const fn emptying_trash_tooltip(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Emptying Trash\u{2026}",
+        "正在清空回收站\u{2026}",
+        "ゴミ箱を空にしています\u{2026}",
+        "휴지통 비우는 중\u{2026}",
     )
 }
 

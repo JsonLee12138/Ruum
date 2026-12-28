@@ -80,6 +80,32 @@ pub(crate) const fn settings_saved(locale: Locale) -> &'static str {
     )
 }
 
+pub(crate) fn empty_trash_done(freed: Option<&str>, locale: Locale) -> String {
+    match (freed, locale) {
+        (Some(bytes), Locale::En) => format!("Trash emptied ({bytes} freed)"),
+        (Some(bytes), Locale::Zh) => format!("回收站已清空（释放 {bytes}）"),
+        (Some(bytes), Locale::Ja) => {
+            format!("ゴミ箱を空にしました（{bytes} 解放）")
+        }
+        (Some(bytes), Locale::Ko) => {
+            format!("휴지통을 비웠습니다({bytes} 확보)")
+        }
+        (None, Locale::En) => "Trash emptied".to_owned(),
+        (None, Locale::Zh) => "回收站已清空".to_owned(),
+        (None, Locale::Ja) => "ゴミ箱を空にしました".to_owned(),
+        (None, Locale::Ko) => "휴지통을 비웠습니다".to_owned(),
+    }
+}
+
+pub(crate) fn empty_trash_failed(err: &str, locale: Locale) -> String {
+    match locale {
+        Locale::En => format!("Failed to empty Trash: {err}"),
+        Locale::Zh => format!("清空回收站失败：{err}"),
+        Locale::Ja => format!("ゴミ箱を空にできませんでした: {err}"),
+        Locale::Ko => format!("휴지통 비우기 실패: {err}"),
+    }
+}
+
 pub(crate) const fn settings_saved_autostart_requires_approval(
     locale: Locale,
 ) -> &'static str {

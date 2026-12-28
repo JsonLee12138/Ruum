@@ -262,6 +262,9 @@ pub(crate) fn root(
     if app.confirm_open {
         root = root.child(delete_dialog(app, cx));
     }
+    if app.empty_trash_confirm_open {
+        root = root.child(empty_trash_dialog(app, cx));
+    }
     if let Some(dialog) = remote_connect_dialog(app, cx) {
         root = root.child(dialog);
     }
@@ -428,6 +431,82 @@ fn delete_dialog(app: &Ruum, cx: &mut Context<'_, Ruum>) -> impl IntoElement {
         .on_cancel(move |_, window, cx| {
             let _ = cancel.update(cx, |this, cx| {
                 this.cancel_delete(cx);
+                this.apply_focus(window, cx);
+            });
+            false
+        })
+        .popup(centred)
+}
+
+/// Confirmation dialog before permanently emptying the local OS Trash /
+/// Recycle Bin.
+fn empty_trash_dialog(
+    app: &Ruum,
+    cx: &mut Context<'_, Ruum>,
+) -> impl IntoElement {
+    let locale = app.locale;
+    let confirm = cx.entity().downgrade();
+    let cancel = confirm.clone();
+    let actions = div()
+        .flex()
+        .flex_row()
+        .justify_end()
+        .gap(space::SM)
+        .child(
+            dialog_button(
+                "empty-trash-cancel",
+                crate::i18n::review::cancel(locale),
+                ButtonVariant::Secondary,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.cancel_empty_trash(cx);
+                this.apply_focus(window, cx);
+            })),
+        )
+        .child(
+            dialog_button(
+                "empty-trash-confirm",
+                crate::i18n::review::empty_trash_confirm(locale),
+                ButtonVariant::Danger,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.confirm_empty_trash(cx);
+                this.apply_focus(window, cx);
+            })),
+        );
+    let popup = dialog_popup(cx)
+        .child(dialog_title(
+            crate::i18n::review::empty_trash_dialog_title(locale),
+            cx,
+        ))
+        .child(dialog_description(
+            crate::i18n::review::empty_trash_dialog_body(locale),
+            cx,
+        ))
+        .child(actions);
+    let centred = centred_popup(popup, {
+        let close = cancel.clone();
+        move |_, window, cx| {
+            let _ = close.update(cx, |this, cx| {
+                this.cancel_empty_trash(cx);
+                this.apply_focus(window, cx);
+            });
+        }
+    });
+    alert_dialog(&app.confirm_focus, cx)
+        .open(true)
+        .on_ok(move |_, window, cx| {
+            let _ = confirm.update(cx, |this, cx| {
+                this.confirm_empty_trash(cx);
+                this.apply_focus(window, cx);
+            });
+            false
+        })
+        .on_cancel(move |_, window, cx| {
+            let _ = cancel.update(cx, |this, cx| {
+                this.cancel_empty_trash(cx);
                 this.apply_focus(window, cx);
             });
             false
@@ -1766,7 +1845,9 @@ fn top_bar(
         // Where you are is navigation, and it belongs to the whole window.
         .child(trail(app, theme, cx))
         .child(switch_root_button(app, cx))
-        .child(rescan_button(app, cx))
+        .when(app.remote.is_none(), |bar| {
+            bar.child(empty_trash_button(app, cx))
+        })
         .child(explore_ai_button(app, cx))
         .when(
             app.remote.is_some()
@@ -5461,25 +5542,15 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
     if let Some(space) = app.space {
         body = body.child(widgets::space_meter_in(space, 0, locale, cx));
     }
-    if app.is_scanning_any() {
-        body = body
-            .child(
-                div()
-                    .debug_selector(|| "done-rescan-note".into())
-                    .text_size(text::CAPTION)
-                    .text_color(theme.secondary)
-                    .child(crate::i18n::review::done_rescan_note(locale)),
-            )
-            .child(widgets::meter_row(
-                crate::i18n::review::rescanning_label(locale),
-                crate::i18n::review::rescanning_files(
-                    app.progress.files,
-                    locale,
-                ),
-                progress_estimate(app.progress.files),
-                theme.accent,
-                cx,
-            ));
+    let return_to_explore = app.done_return_screen == Screen::Explore;
+    if return_to_explore && app.tree_freshness.is_stale() {
+        body = body.child(
+            div()
+                .debug_selector(|| "done-stale-note".into())
+                .text_size(text::CAPTION)
+                .text_color(theme.secondary)
+                .child(crate::i18n::review::done_stale_note(locale)),
+        );
     }
     if summary.failed > 0 {
         body = body
@@ -5489,6 +5560,62 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
                 cx,
             ))
             .child(failures);
+    }
+
+    let primary_label = if return_to_explore {
+        crate::i18n::review::done_return_and_rescan(locale)
+    } else {
+        crate::i18n::review::done_title(locale)
+    };
+    let primary_hint = if return_to_explore {
+        crate::i18n::review::done_return_and_rescan_hint(locale)
+    } else {
+        crate::i18n::review::continue_hint(locale)
+    };
+
+    let show_empty_trash_on_done = return_to_explore
+        && app.remote.is_none()
+        && app.removal_mode == RemovalMode::Trash
+        && summary.removed > 0;
+
+    let mut footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(space::LG)
+        .px(space::LG)
+        .py(space::SM)
+        .border_t_1()
+        .border_color(theme.divider())
+        .child(
+            // For file cleanups, returning to Explore kicks off the
+            // fresh scan on the main screen rather than silently behind
+            // the summary.
+            button("continue", primary_label, ButtonVariant::Primary, cx)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.finish_done_screen(cx);
+                    window.focus(&this.focus, cx);
+                })),
+        )
+        .child(widgets::hint("enter", primary_hint, cx));
+    if show_empty_trash_on_done {
+        footer = footer.child(
+            div().debug_selector(|| "done-empty-trash".into()).child(
+                button(
+                    "done-empty-trash",
+                    crate::i18n::review::empty_trash_button(locale),
+                    ButtonVariant::Secondary,
+                    cx,
+                )
+                .disabled(app.empty_trash_running)
+                .on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.open_empty_trash_confirm(cx);
+                        this.apply_focus(window, cx);
+                    },
+                )),
+            ),
+        );
     }
 
     div()
@@ -5503,37 +5630,7 @@ fn done(app: &Ruum, cx: &gpui_kit::Context<'_, Ruum>) -> Div {
             cx,
         ))
         .child(body)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(space::LG)
-                .px(space::LG)
-                .py(space::SM)
-                .border_t_1()
-                .border_color(theme.divider())
-                .child(
-                    // An acknowledgement: the result is already on screen.
-                    button(
-                        "continue",
-                        crate::i18n::review::done_title(locale),
-                        ButtonVariant::Primary,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.finish_done_screen(cx);
-                            window.focus(&this.focus, cx);
-                        },
-                    )),
-                )
-                .child(widgets::hint(
-                    "enter",
-                    crate::i18n::review::continue_hint(locale),
-                    cx,
-                )),
-        )
+        .child(footer)
 }
 
 // ── shared ──────────────────────────────────────────────────────────────
@@ -5949,27 +6046,33 @@ fn switch_root_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
         ))
 }
 
-fn rescan_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
-    let tip = crate::i18n::explore::rescan_tooltip(app.locale);
+fn empty_trash_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {
+    let tip = if app.empty_trash_running {
+        crate::i18n::explore::emptying_trash_tooltip(app.locale)
+    } else {
+        crate::i18n::explore::empty_trash_tooltip(app.locale)
+    };
+    let color = cx.omarchy().foreground;
+    let btn = button("trail-empty-trash", "", ButtonVariant::Secondary, cx)
+        .accessibility_label(tip)
+        .justify_center()
+        .p(space::ICON_BUTTON)
+        .tab_stop(false)
+        .disabled(app.empty_trash_running || app.run.is_some())
+        .child(if app.empty_trash_running {
+            crate::rail_pages::spinning_loader("trail-empty-trash-spin", color)
+                .into_any_element()
+        } else {
+            crate::rail_pages::trash_icon(color).into_any_element()
+        })
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_empty_trash_confirm(cx);
+            this.apply_focus(window, cx);
+        }));
     div()
         .flex_shrink_0()
-        .debug_selector(|| "trail-rescan".into())
-        .child(with_tooltip(
-            gpui_omarchy::icon_button(
-                "trail-rescan",
-                IconName::RefreshCw,
-                tip,
-                ButtonVariant::Secondary,
-                cx,
-            )
-            .tab_stop(false)
-            .disabled(app.is_scanning_any())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.start_scan(cx);
-                this.apply_focus(window, cx);
-            })),
-            tip,
-        ))
+        .debug_selector(|| "trail-empty-trash".into())
+        .child(with_tooltip(btn, tip))
 }
 
 fn explore_ai_button(app: &Ruum, cx: &Context<'_, Ruum>) -> impl IntoElement {

@@ -116,7 +116,7 @@ fn pencil_icon(color: Hsla) -> Svg {
         .text_color(color)
 }
 
-fn trash_icon(color: Hsla) -> Svg {
+pub(crate) fn trash_icon(color: Hsla) -> Svg {
     svg()
         .data(TRASH_SVG)
         .size(icon::MD)

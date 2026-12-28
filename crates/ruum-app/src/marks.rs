@@ -59,6 +59,29 @@ impl Marks {
         self.index.clear();
     }
 
+    /// Remove marks matching any path in `removed` or nested beneath one,
+    /// using normalized local path keys so Windows prefixes and casing match.
+    pub(crate) fn prune_paths(&mut self, removed: &[PathBuf]) {
+        if removed.is_empty() || self.items.is_empty() {
+            return;
+        }
+        let normalized: Vec<PathBuf> = removed
+            .iter()
+            .map(|path| crate::scan_cache::normalize_local_cache_key(path))
+            .collect();
+        self.items.retain(|item| {
+            let item_key =
+                crate::scan_cache::normalize_local_cache_key(&item.path);
+            let removed_match = normalized
+                .iter()
+                .any(|root| item_key == *root || item_key.starts_with(root));
+            if removed_match {
+                self.index.remove(&item.path);
+            }
+            !removed_match
+        });
+    }
+
     /// Re-read sizes from a freshly scanned tree and drop marks whose path no
     /// longer exists, so the tally never claims space that is already gone.
     pub(crate) fn refresh(
@@ -164,6 +187,23 @@ mod tests {
         assert!(marks.is_empty());
         assert!(marks.toggle(target("/home/tobi/a", 1)));
         assert_eq!(marks.len(), 1);
+    }
+
+    #[test]
+    fn prune_paths_removes_exact_and_nested_children_only() {
+        let mut marks = Marks::default();
+        assert!(marks.toggle(target("/home/tobi/junk/sub/a.bin", 1)));
+        assert!(marks.toggle(target("/home/tobi/junk", 2)));
+        assert!(marks.toggle(target("/home/tobi/junk2/keep.bin", 3)));
+        assert!(marks.toggle(target("/home/tobi/keep/notes.txt", 4)));
+
+        marks.prune_paths(&[PathBuf::from("/home/tobi/junk")]);
+
+        assert!(!marks.contains(Path::new("/home/tobi/junk")));
+        assert!(!marks.contains(Path::new("/home/tobi/junk/sub/a.bin")));
+        assert!(marks.contains(Path::new("/home/tobi/junk2/keep.bin")));
+        assert!(marks.contains(Path::new("/home/tobi/keep/notes.txt")));
+        assert_eq!(marks.len(), 2);
     }
 
     #[test]

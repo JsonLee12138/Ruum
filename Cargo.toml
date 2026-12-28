@@ -208,6 +208,11 @@ opt-level = 0
 opt-level = 1
 debug = 0
 
+# Deep recursive MFT cycle tests overflow Windows's 1 MB default thread stack
+# at opt-level = 0; optimize ruum-core while leaving ruum-app at opt-level = 0.
+[profile.dev.package.ruum-core]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -98,7 +98,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "ruum-${{ runner.os }}-${{ runner.arch }}"
+          shared-key: "ruum-v2-${{ runner.os }}-${{ runner.arch }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint
@@ -133,7 +133,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "ruum-${{ runner.os }}-${{ runner.arch }}"
+          shared-key: "ruum-v2-${{ runner.os }}-${{ runner.arch }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint
@@ -177,7 +177,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "ruum-${{ runner.os }}-${{ runner.arch }}"
+          shared-key: "ruum-v2-${{ runner.os }}-${{ runner.arch }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint
@@ -279,7 +279,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "ruum-${{ runner.os }}-${{ runner.arch }}"
+          shared-key: "ruum-v2-${{ runner.os }}-${{ runner.arch }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
@@ -300,7 +300,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "ruum-${{ runner.os }}-${{ runner.arch }}"
+          shared-key: "ruum-v2-${{ runner.os }}-${{ runner.arch }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test

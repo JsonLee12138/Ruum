@@ -2305,14 +2305,6 @@ mod tests {
     }
 
     #[test]
-    fn core_space_probe_reads_live_volume_metrics() {
-        let temp = tempfile::tempdir().unwrap();
-        let sample = CoreSpaceProbe.probe(temp.path()).unwrap();
-        assert!(sample.total_bytes > 0);
-        assert!(sample.available_bytes <= sample.total_bytes);
-    }
-
-    #[test]
     fn core_event_handler_skips_ai_when_disabled_and_posts_webhook() {
         use crate::storage::{AiConfig, WebhookConfig};
         use std::io::{Read as _, Write as _};

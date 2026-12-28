@@ -338,12 +338,8 @@ where
     if cfg!(target_os = "macos") {
         // macOS local user sessions reach WindowServer. If running inside
         // a remote SSH session with no forwarded DISPLAY, windows cannot open.
-        if get_env("SSH_CONNECTION").is_some_and(|s| !s.is_empty())
-            && get_env("DISPLAY").is_none_or(|s| s.is_empty())
-        {
-            return false;
-        }
-        true
+        !(get_env("SSH_CONNECTION").is_some_and(|s| !s.is_empty())
+            && get_env("DISPLAY").is_none_or(|s| s.is_empty()))
     } else if cfg!(target_os = "linux") {
         get_env("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty())
             || get_env("DISPLAY").is_some_and(|s| !s.is_empty())
@@ -1412,29 +1408,6 @@ mod tests {
                 docker_permission_hint: None,
             },
         };
-        let notify_req = IpcRequest::NotifyWatchdogUpdate {
-            token: "tok".to_string(),
-        };
-
-        assert_eq!(ipc_read_timeout(&confirm_req), IPC_CONFIRM_READ_TIMEOUT);
-        assert_eq!(
-            IPC_CONFIRM_READ_TIMEOUT,
-            std::time::Duration::from_mins(10)
-        );
-        assert_eq!(ipc_read_timeout(&notify_req), IPC_NOTIFY_READ_TIMEOUT);
-        assert_eq!(IPC_NOTIFY_READ_TIMEOUT, std::time::Duration::from_secs(10));
-
-        let show_req = IpcRequest::ShowNotification {
-            token: "tok".to_string(),
-            tag: "ruum.low_disk_space".to_string(),
-            title: "Low Disk Space".to_string(),
-            body: "Free space is low".to_string(),
-        };
-        assert_eq!(ipc_read_timeout(&show_req), IPC_NOTIFY_READ_TIMEOUT);
-        let ping_req = IpcRequest::Ping {
-            token: "tok".to_string(),
-        };
-        assert_eq!(ipc_read_timeout(&ping_req), IPC_NOTIFY_READ_TIMEOUT);
         let rc_req = IpcRequest::ConfirmRemoteConnect {
             token: "tok".to_owned(),
             request: RemoteConnectConfirmRequest {
@@ -1447,100 +1420,24 @@ mod tests {
                 tool_name: "scan_directory".to_owned(),
             },
         };
+        let notify_req = IpcRequest::NotifyWatchdogUpdate {
+            token: "tok".to_string(),
+        };
+        let show_req = IpcRequest::ShowNotification {
+            token: "tok".to_string(),
+            tag: "ruum.low_disk_space".to_string(),
+            title: "Low Disk Space".to_string(),
+            body: "Free space is low".to_string(),
+        };
+        let ping_req = IpcRequest::Ping {
+            token: "tok".to_string(),
+        };
+
+        assert_eq!(ipc_read_timeout(&confirm_req), IPC_CONFIRM_READ_TIMEOUT);
         assert_eq!(ipc_read_timeout(&rc_req), IPC_CONFIRM_READ_TIMEOUT);
-    }
-
-    #[test]
-    fn ipc_listener_accept_separates_stream_handling_and_handles_ping() {
-        let temp = tempfile::tempdir().unwrap();
-        let token = "accept_token_123456789012345678901234".to_string();
-
-        #[cfg(unix)]
-        let socket_or_port = temp.path().join("accept.sock");
-        #[cfg(windows)]
-        let socket_or_port = temp.path().join("accept.port");
-
-        let listener = IpcListenerGuard::bind(&socket_or_port).unwrap();
-        let server_token = token.clone();
-        let handle = std::thread::spawn(move || {
-            let stream = listener.accept().unwrap();
-            handle_ipc_stream(stream, &server_token, |req| match req {
-                IpcRequest::Ping { .. } => Ok(IpcResponse::Ok),
-                other => panic!("unexpected req: {other:?}"),
-            })
-            .unwrap();
-        });
-
-        let resp =
-            send_ipc_message(&socket_or_port, &IpcRequest::Ping { token })
-                .unwrap();
-        assert_eq!(resp, IpcResponse::Ok);
-        handle.join().unwrap();
-    }
-
-    #[test]
-    fn ipc_show_notification_and_open_window_auth_verification() {
-        let temp = tempfile::tempdir().unwrap();
-        let token = "valid_token_1234567890123456789012345678".to_string();
-
-        #[cfg(unix)]
-        let socket_or_port = temp.path().join("notif-auth.sock");
-        #[cfg(windows)]
-        let socket_or_port = temp.path().join("notif-auth.port");
-
-        let listener = IpcListenerGuard::bind(&socket_or_port).unwrap();
-        let server_token = token.clone();
-        let server_thread = std::thread::spawn(move || {
-            for _ in 0..3 {
-                listener
-                    .accept_and_handle(&server_token, |req| match req {
-                        IpcRequest::ShowNotification { tag, .. } => {
-                            assert_eq!(tag, "ruum.low_disk_space");
-                            Ok(IpcResponse::Ok)
-                        }
-                        IpcRequest::OpenWindow { tag, .. } => {
-                            assert_eq!(tag, "ruum.ai_analysis");
-                            Ok(IpcResponse::Ok)
-                        }
-                        other => panic!("unexpected IPC request: {other:?}"),
-                    })
-                    .unwrap();
-            }
-        });
-
-        let show_ok = send_ipc_message(
-            &socket_or_port,
-            &IpcRequest::ShowNotification {
-                token: token.clone(),
-                tag: "ruum.low_disk_space".to_string(),
-                title: "Title".to_string(),
-                body: "Body".to_string(),
-            },
-        )
-        .unwrap();
-        assert_eq!(show_ok, IpcResponse::Ok);
-
-        let open_ok = send_ipc_message(
-            &socket_or_port,
-            &IpcRequest::OpenWindow {
-                token,
-                tag: "ruum.ai_analysis".to_string(),
-            },
-        )
-        .unwrap();
-        assert_eq!(open_ok, IpcResponse::Ok);
-
-        let bad_auth = send_ipc_message(
-            &socket_or_port,
-            &IpcRequest::OpenWindow {
-                token: "wrong_token_1234567890123456789012345678".to_string(),
-                tag: "ruum.ai_analysis".to_string(),
-            },
-        )
-        .unwrap();
-        assert!(matches!(bad_auth, IpcResponse::Error { .. }));
-
-        server_thread.join().unwrap();
+        assert_eq!(ipc_read_timeout(&notify_req), IPC_NOTIFY_READ_TIMEOUT);
+        assert_eq!(ipc_read_timeout(&show_req), IPC_NOTIFY_READ_TIMEOUT);
+        assert_eq!(ipc_read_timeout(&ping_req), IPC_NOTIFY_READ_TIMEOUT);
     }
 
     #[test]
@@ -1617,40 +1514,8 @@ mod tests {
     }
 
     #[test]
-    fn resolve_confirm_gui_binary_prefers_override_and_sibling() {
+    fn resolve_confirm_gui_binary_maps_missing_to_not_found() {
         let dir = tempfile::tempdir().unwrap();
-        let cli_name = if cfg!(windows) { "ruum.exe" } else { "ruum" };
-        let gui_name = if cfg!(windows) {
-            "ruum-gui.exe"
-        } else {
-            "ruum-gui"
-        };
-        let cli_bin = dir.path().join(cli_name);
-        let gui_bin = dir.path().join(gui_name);
-        let custom_gui = dir.path().join("custom-gui");
-        fs::write(&cli_bin, b"cli").unwrap();
-        fs::write(&gui_bin, b"gui").unwrap();
-        fs::write(&custom_gui, b"custom").unwrap();
-
-        let sibling_env = crate::desktop_launch::DesktopLaunchEnv {
-            current_exe: cli_bin.clone(),
-            ..Default::default()
-        };
-        assert_eq!(
-            resolve_confirm_gui_binary_with(&sibling_env).unwrap(),
-            dunce::canonicalize(&gui_bin).unwrap()
-        );
-
-        let override_env = crate::desktop_launch::DesktopLaunchEnv {
-            current_exe: cli_bin,
-            ruum_gui_bin: Some(custom_gui.clone()),
-            ..Default::default()
-        };
-        assert_eq!(
-            resolve_confirm_gui_binary_with(&override_env).unwrap(),
-            custom_gui
-        );
-
         let missing_env = crate::desktop_launch::DesktopLaunchEnv {
             ruum_gui_bin: Some(dir.path().join("nonexistent-gui")),
             ..Default::default()

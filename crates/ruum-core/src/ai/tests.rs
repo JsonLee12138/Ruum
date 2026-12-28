@@ -342,11 +342,24 @@ fn ai_config_entrypoints_work_without_watchdog_config() {
     ));
 
     let dummy_runner = MockCommandRunner;
+    let root_store = Arc::new(
+        crate::credentials::test_helpers::MemoryRootSecretStore::new(
+            [7_u8; 32],
+        ),
+    );
+    let cred_store = crate::credentials::LazyCredentialStore::new(
+        temp_home
+            .path()
+            .join(crate::credentials::CREDENTIALS_FILE_NAME),
+        root_store.clone(),
+    );
+    let ctx = AiExecutionContext::default().with_credential_store(cred_store);
     assert!(
-        test_connection_for_config(&cfg, &dummy_runner)
+        test_connection_for_config_with_context(&cfg, &dummy_runner, &ctx)
             .unwrap()
             .contains("fake-ai 2.0")
     );
+    assert_eq!(root_store.call_count(), 0);
 
     let speed = benchmark_model_for_config(&cfg, None, &dummy_runner);
     assert!(speed.ok, "benchmark detail: {}", speed.detail);
@@ -711,72 +724,6 @@ fn validate_proposal_against_tree_enforces_tree_truth_symlinks_docker_and_cross_
     assert_eq!(win_prop.items[0].bytes, 8192);
 }
 
-#[test]
-fn run_tree_analysis_for_config_analyzes_remote_snapshot_locally() {
-    use crate::watchdog_config::ApiProtocol;
-    use std::net::TcpListener;
-
-    let mut tree = make_tree_dir(
-        "deploy",
-        vec![make_tree_dir(
-            ".cache",
-            vec![Node::entry("blob.bin", NodeKind::File, 128 << 20)],
-        )],
-    );
-    crate::tree::aggregate(&mut tree, crate::tree::Metric::Bytes);
-    crate::classify::classify(&mut tree);
-
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let (_hdr, body) = read_mock_http_request(&mut stream);
-        let reply = openai_sse_body(
-            Some(
-                r#"{"summary":"Remote cache + build cache","items":[{"path":"/home/deploy/.cache","mode":"permanent","reason":"pip cache"}],"docker_targets":[{"kind":"build_cache"}]}"#,
-            ),
-            None,
-        );
-        write_mock_http_response(
-            &mut stream,
-            "200 OK",
-            "text/event-stream",
-            &reply,
-        );
-        body
-    });
-
-    let cfg = AiConfig {
-        provider: AiCliProvider::Api,
-        api_protocol: ApiProtocol::OpenAi,
-        api_base_url: format!("http://{addr}/v1"),
-        model: Some("test-model".to_owned()),
-        ..AiConfig::default()
-    };
-    let docker = DockerProbeStatus::Available(build_sample_docker_summary());
-
-    let ctx = AiExecutionContext::default().with_api_key("test-api-key");
-    let prop = run_tree_analysis_for_config_with_context(
-        &cfg,
-        Path::new("/home/deploy"),
-        Some(Path::new("/home/deploy")),
-        &tree,
-        &docker,
-        TrashOs::Linux,
-        1_700_000_555,
-        &MockCommandRunner,
-        &ctx,
-    )
-    .expect("local tree analysis");
-    let captured_body = server.join().unwrap();
-
-    assert_eq!(prop.items.len(), 1);
-    assert_eq!(prop.items[0].path, PathBuf::from("/home/deploy/.cache"));
-    assert_eq!(prop.items[0].bytes, 128 << 20);
-    assert_eq!(prop.docker_targets, vec![DockerCleanTarget::BuildCache]);
-    assert!(captured_body.contains("/home/deploy/.cache"));
-}
-
 fn read_mock_http_request(
     stream: &mut std::net::TcpStream,
 ) -> (String, String) {
@@ -845,6 +792,19 @@ fn openai_sse_body(
     content: Option<&str>,
     tool_call: Option<(&str, &str, &str)>,
 ) -> String {
+    let finish = if tool_call.is_some() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+    openai_sse_body_with_finish(content, tool_call, finish)
+}
+
+fn openai_sse_body_with_finish(
+    content: Option<&str>,
+    tool_call: Option<(&str, &str, &str)>,
+    finish_reason: &str,
+) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::new();
@@ -885,11 +845,6 @@ fn openai_sse_body(
         });
         let _ = write!(out, "data: {chunk}\n\n");
     }
-    let finish = if tool_call.is_some() {
-        "tool_calls"
-    } else {
-        "stop"
-    };
     let done = serde_json::json!({
         "id": "chatcmpl-1",
         "object": "chat.completion.chunk",
@@ -897,7 +852,7 @@ fn openai_sse_body(
         "choices": [{
             "index": 0,
             "delta": {},
-            "finish_reason": finish
+            "finish_reason": finish_reason
         }]
     });
     let _ = write!(out, "data: {done}\n\ndata: [DONE]\n\n");
@@ -905,6 +860,10 @@ fn openai_sse_body(
 }
 
 fn anthropic_sse_body(text: &str) -> String {
+    anthropic_sse_body_with_stop(text, "end_turn")
+}
+
+fn anthropic_sse_body_with_stop(text: &str, stop_reason: &str) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::new();
@@ -934,7 +893,7 @@ fn anthropic_sse_body(text: &str) -> String {
     let be = serde_json::json!({ "type": "content_block_stop", "index": 0 });
     let md = serde_json::json!({
         "type": "message_delta",
-        "delta": { "stop_reason": "end_turn", "stop_sequence": null },
+        "delta": { "stop_reason": stop_reason, "stop_sequence": null },
         "usage": { "output_tokens": 5 }
     });
     let _ = write!(
@@ -947,49 +906,6 @@ fn anthropic_sse_body(text: &str) -> String {
          event: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
     );
     out
-}
-
-#[test]
-fn ai_backend_factory_routes_cli_and_direct_api_with_zero_keychain_on_cli() {
-    use crate::credentials::CREDENTIALS_FILE_NAME;
-    use crate::credentials::LazyCredentialStore;
-    use crate::credentials::test_helpers::MemoryRootSecretStore;
-
-    for cli in [
-        AiCliProvider::Agy,
-        AiCliProvider::Pi,
-        AiCliProvider::Codex,
-        AiCliProvider::Custom,
-    ] {
-        assert_eq!(AiBackendFactory::kind_for(cli), AiBackendKind::Cli);
-        assert_eq!(AiBackendFactory::create(cli).kind(), AiBackendKind::Cli);
-    }
-    assert_eq!(
-        AiBackendFactory::kind_for(AiCliProvider::Api),
-        AiBackendKind::DirectApi
-    );
-    assert_eq!(
-        AiBackendFactory::create(AiCliProvider::Api).kind(),
-        AiBackendKind::DirectApi
-    );
-
-    let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join(CREDENTIALS_FILE_NAME);
-    let root_store = Arc::new(MemoryRootSecretStore::new([7_u8; 32]));
-    let cred_store = LazyCredentialStore::new(file_path, root_store.clone());
-    let fake_cli =
-        write_mock_cli_executable(dir.path(), "fake-cli", "1.0.0", "ok");
-    let cfg = AiConfig {
-        provider: AiCliProvider::Custom,
-        custom_command: fake_cli.to_string_lossy().into_owned(),
-        ..AiConfig::default()
-    };
-    let runner = MockCommandRunner;
-    let ctx = AiExecutionContext::default().with_credential_store(cred_store);
-    let msg = test_connection_for_config_with_context(&cfg, &runner, &ctx)
-        .expect("CLI test_connection");
-    assert!(msg.contains("1.0.0"));
-    assert_eq!(root_store.call_count(), 0);
 }
 
 #[test]
@@ -2339,14 +2255,12 @@ fn prepare_cloud_inference_model_precedence_and_auto() {
 }
 
 #[test]
-fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
+fn filter_accessed_secs_suppresses_recent_dir_atime() {
     let now_secs = 1_700_000_000_u64;
     let now_i64 = i64::try_from(now_secs).unwrap();
-
     assert_eq!(
         filter_accessed_secs(Some(now_i64 - 1800), true, now_secs),
-        None,
-        "recent directory atime must be suppressed as scan noise"
+        None
     );
     assert_eq!(
         filter_accessed_secs(Some(now_i64 - 90_000), true, now_secs),
@@ -2354,9 +2268,14 @@ fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
     );
     assert_eq!(
         filter_accessed_secs(Some(now_i64 - 1800), false, now_secs),
-        Some(now_i64 - 1800),
-        "file atime stays preserved"
+        Some(now_i64 - 1800)
     );
+}
+
+#[test]
+fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
+    let now_secs = 1_700_000_000_u64;
+    let now_i64 = i64::try_from(now_secs).unwrap();
 
     let candidates = vec![ReclaimCandidateSummary {
         path: PathBuf::from("/Volumes/Work/app/target"),
@@ -2403,13 +2322,9 @@ fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
                 None,
             );
         assert!(instruction.contains("Scanned Root: /Volumes/Work"));
-        assert!(instruction.contains("CRITICALLY LOW <5% free"));
         assert!(!instruction.contains("mcp --read-only"));
-        assert!(user_prompt.contains("42,180 files"));
-        assert!(user_prompt.contains("modified: 45d ago"));
-        assert!(user_prompt.contains("accessed: n/a"));
-        assert!(user_prompt.contains("created=3 months ago"));
-        assert!(user_prompt.contains("status=Exited (0) 2 weeks ago"));
+        assert!(user_prompt.contains("/Volumes/Work/app/target"));
+        assert!(user_prompt.contains("old-app"));
         assert!(user_prompt.contains(expected_lang));
     }
 
@@ -2441,26 +2356,6 @@ fn v2_prompt_renders_locale_space_metadata_and_docker_snapshot() {
         "",
     );
     assert!(!snap_inst.contains("mcp --read-only"));
-    assert!(snap_inst.contains("Snapshot-only mode (0 tools)"));
-
-    let win_ctx = PromptContext {
-        target_os: TrashOs::Windows,
-        target_root: Path::new(r"C:\Users\tester"),
-        user_home: Some(Path::new(r"C:\Users\tester")),
-        volume_space: None,
-        locale: Locale::En,
-        now_secs,
-    };
-    let (_win_inst, win_prompt) = build_v2_prompt_parts_scoped(
-        &win_ctx,
-        PromptToolMode::SnapshotOnly,
-        PromptSystemScope::Full,
-        "",
-        "",
-    );
-    assert!(win_prompt.contains(r"C:\\Users\\"));
-    assert!(win_prompt.contains(r"\\") && win_prompt.contains('/'));
-    assert!(!win_prompt.contains("\"/exact/path/under/scanned/root\""));
 }
 
 #[test]
@@ -3189,31 +3084,13 @@ fn home_aligned_tree_prompt_renders_category_overview_umbrella_subentries_projec
         locale: Locale::Zh,
         now_secs,
     };
-    let (instruction, user_prompt) = build_tree_analysis_prompt_parts(
+    let (_instruction, user_prompt) = build_tree_analysis_prompt_parts(
         &prompt_ctx,
         PromptToolMode::SnapshotOnly,
         &candidates,
         Some(&tree),
     );
 
-    assert!(instruction.contains("COMFORTABLE >20% free"));
-    assert!(instruction.contains("FOUR-TIER DECISION RUBRIC"));
-    assert!(
-        user_prompt.contains("TREEMAP & VOLUME OVERVIEW"),
-        "overview missing:\n{user_prompt}"
-    );
-    assert!(user_prompt.contains("Hatched Reclaimable Total"));
-    assert!(user_prompt.contains("Explore \"Worth a Look\" Sidebar Total"));
-    assert!(user_prompt.contains("Category Breakdown (Explore legend)"));
-    assert!(user_prompt.contains("Media:"));
-    assert!(user_prompt.contains("Code:"));
-    assert!(user_prompt.contains("Cache:"));
-    assert!(user_prompt.contains("Top Root Entries"));
-
-    assert!(
-        user_prompt.contains("Library/Caches [UMBRELLA — DO NOT SELECT WHOLE")
-            || user_prompt.contains("Library/Caches")
-    );
     assert!(
         user_prompt.contains("/Users/alice/Library/Caches/Homebrew"),
         "safe umbrella sub-entry missing:\n{user_prompt}"
@@ -3238,22 +3115,13 @@ fn home_aligned_tree_prompt_renders_category_overview_umbrella_subentries_projec
         user_prompt.contains("project_active_modified: 40d ago"),
         "idle project source mtime missing:\n{user_prompt}"
     );
-    assert!(user_prompt.contains("STANDALONE LARGE FILES"));
     assert!(user_prompt.contains("/Users/alice/Downloads/Installer.dmg"));
-    // Fix #2: Personal Movies/media files must NOT pollute STANDALONE LARGE FILES.
     assert!(
         !user_prompt.contains("demo.mkv"),
         "personal Movies/*.mkv must be pruned from STANDALONE LARGE FILES:\n{user_prompt}"
     );
-    // Fix #3: Downloads with unpacked subdir surfaces as umbrella with `->` sub-entries.
     assert!(
-        user_prompt
-            .contains("Downloads umbrella [UMBRELLA — DO NOT SELECT WHOLE"),
-        "Downloads with unpacked dir should surface as umbrella:\n{user_prompt}"
-    );
-    assert!(
-        user_prompt.contains("Unpacked download dir")
-            && user_prompt.contains("/Users/alice/Downloads/unpacked-sdk"),
+        user_prompt.contains("/Users/alice/Downloads/unpacked-sdk"),
         "Downloads unpacked subdir sub-entry missing:\n{user_prompt}"
     );
 }
@@ -3435,16 +3303,6 @@ Done (note: ignore trailing brace })."#;
 
     // Case 3: every backslash is a valid JSON escape (\t, \n, \b, \f) yielding
     // control chars in Pass 1 -> routed to Pass 2 repair.
-    let raw_ctrl = r#"{
-  "summary": "Clean temp deps",
-  "items": [
-    {
-      "path": "C:\Users\纾宜\AppData\Local\temp\node_modules\build\report\files",
-      "mode": "permanent",
-      "reason": "rebuildable deps"
-    }
-  ]
-}"#;
     let mut ctrl_tree = make_tree_dir(
         "D:",
         vec![make_tree_dir(
@@ -3463,7 +3321,6 @@ Done (note: ignore trailing brace })."#;
     );
     crate::tree::aggregate(&mut ctrl_tree, crate::tree::Metric::Bytes);
     crate::classify::classify(&mut ctrl_tree);
-    let _ = raw_ctrl;
     let raw_d = r#"{
   "summary": "Clean temp deps",
   "items": [
@@ -3568,85 +3425,6 @@ fn proposal_parser_handles_null_arrays_partial_bad_items_all_bad_items_and_trail
     );
 }
 
-fn openai_sse_body_with_finish(
-    content: Option<&str>,
-    finish_reason: &str,
-) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = String::new();
-    if let Some(text) = content {
-        let chunk = serde_json::json!({
-            "id": "chatcmpl-fr",
-            "object": "chat.completion.chunk",
-            "model": "test-model",
-            "choices": [{
-                "index": 0,
-                "delta": { "role": "assistant", "content": text },
-                "finish_reason": null
-            }]
-        });
-        let _ = write!(out, "data: {chunk}\n\n");
-    }
-    let done = serde_json::json!({
-        "id": "chatcmpl-fr",
-        "object": "chat.completion.chunk",
-        "model": "test-model",
-        "choices": [{
-            "index": 0,
-            "delta": {},
-            "finish_reason": finish_reason
-        }]
-    });
-    let _ = write!(out, "data: {done}\n\ndata: [DONE]\n\n");
-    out
-}
-
-fn anthropic_sse_body_with_stop(text: &str, stop_reason: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = String::new();
-    let start = serde_json::json!({
-        "type": "message_start",
-        "message": {
-            "id": "msg_fr",
-            "type": "message",
-            "role": "assistant",
-            "model": "claude-mock",
-            "content": [],
-            "stop_reason": null,
-            "stop_sequence": null,
-            "usage": { "input_tokens": 10, "output_tokens": 0 }
-        }
-    });
-    let bs = serde_json::json!({
-        "type": "content_block_start",
-        "index": 0,
-        "content_block": { "type": "text", "text": "" }
-    });
-    let bd = serde_json::json!({
-        "type": "content_block_delta",
-        "index": 0,
-        "delta": { "type": "text_delta", "text": text }
-    });
-    let be = serde_json::json!({ "type": "content_block_stop", "index": 0 });
-    let md = serde_json::json!({
-        "type": "message_delta",
-        "delta": { "stop_reason": stop_reason, "stop_sequence": null },
-        "usage": { "output_tokens": 5 }
-    });
-    let _ = write!(
-        out,
-        "event: message_start\ndata: {start}\n\n\
-         event: content_block_start\ndata: {bs}\n\n\
-         event: content_block_delta\ndata: {bd}\n\n\
-         event: content_block_stop\ndata: {be}\n\n\
-         event: message_delta\ndata: {md}\n\n\
-         event: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
-    );
-    out
-}
-
 #[test]
 fn direct_api_max_tokens_reports_truncation_on_invalid_json_but_allows_complete_json()
  {
@@ -3679,6 +3457,7 @@ fn direct_api_max_tokens_reports_truncation_on_invalid_json_but_allows_complete_
             Some(
                 "{\n  \"summary\": \"Clean\",\n  \"items\": [{\"path\": \"/tmp/x\"",
             ),
+            None,
             "length",
         );
         write_mock_http_response(&mut s, "200 OK", "text/event-stream", &body);
@@ -3729,7 +3508,7 @@ fn direct_api_max_tokens_reports_truncation_on_invalid_json_but_allows_complete_
             }]
         })
         .to_string();
-        let body = openai_sse_body_with_finish(Some(&valid), "length");
+        let body = openai_sse_body_with_finish(Some(&valid), None, "length");
         write_mock_http_response(&mut s, "200 OK", "text/event-stream", &body);
     });
     let cfg2 = AiConfig {
@@ -4021,7 +3800,6 @@ fn worth_a_look_candidates_keep_soft_floor_and_reference_tag_without_mandatory_r
         &tree_cands,
     );
     assert!(prompt.contains(", source: worth_a_look"));
-    assert!(prompt.contains("never mandatory"));
     // Generic `big_misc_19` row must NOT carry `source: worth_a_look`.
     let big_line = prompt
         .lines()

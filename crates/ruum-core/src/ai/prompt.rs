@@ -597,7 +597,7 @@ fn is_shared_umbrella_dir(rel_segments: &[&str]) -> bool {
             && last.eq_ignore_ascii_case("pnpm"))
 }
 
-fn is_shared_umbrella_reclaim_parent(rel_segments: &[&str]) -> bool {
+const fn is_shared_umbrella_reclaim_parent(rel_segments: &[&str]) -> bool {
     match rel_segments {
         [.., parent, last]
             if parent.eq_ignore_ascii_case("Library")
@@ -617,7 +617,7 @@ fn is_shared_umbrella_reclaim_parent(rel_segments: &[&str]) -> bool {
     }
 }
 
-fn is_downloads_rel(rel_segments: &[&str]) -> bool {
+const fn is_downloads_rel(rel_segments: &[&str]) -> bool {
     matches!(rel_segments, [only] if only.eq_ignore_ascii_case("Downloads"))
 }
 

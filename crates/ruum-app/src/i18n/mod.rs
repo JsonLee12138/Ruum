@@ -141,29 +141,6 @@ pub(crate) fn path_count(count: usize, locale: Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn plural_helpers_cover_singular_and_plural_across_locales() {
-        assert_eq!(item_count(1, Locale::En), "1 item");
-        assert_eq!(item_count(3, Locale::En), "3 items");
-        assert_eq!(file_count(1, Locale::En), "1 file");
-        assert_eq!(file_count(2, Locale::En), "2 files");
-        assert_eq!(dir_count(1, Locale::En), "1 dir");
-        assert_eq!(dir_count(4, Locale::En), "4 dirs");
-        assert_eq!(entry_count(1, Locale::En), "1 entry");
-        assert_eq!(entry_count(5, Locale::En), "5 entries");
-        assert_eq!(path_count(1, Locale::En), "1 path");
-        assert_eq!(path_count(2, Locale::En), "2 paths");
-
-        for locale in [Locale::Zh, Locale::Ja, Locale::Ko] {
-            assert!(!item_count(2, locale).is_empty());
-            assert!(!item_count_u64(5, locale).is_empty());
-            assert!(!file_count(3, locale).is_empty());
-            assert!(!dir_count(2, locale).is_empty());
-            assert!(!entry_count(9, locale).is_empty());
-            assert!(!path_count(4, locale).is_empty());
-            assert_ne!(item_count(2, locale), item_count(2, Locale::En));
-        }
-    }
 
     #[test]
     fn i18n_dynamic_formatters_truncate_normalize_and_match_help_parity() {

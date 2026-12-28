@@ -280,7 +280,7 @@ impl RootSecretStore for EnvHexRootSecretStore {
                 .to_owned());
         }
         let mut out = Zeroizing::new([0_u8; 32]);
-        for (idx, chunk) in bytes.chunks_exact(2).enumerate() {
+        for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
             let pair = std::str::from_utf8(chunk)
                 .map_err(|_| "invalid UTF-8 in RUUM_TEST_ROOT_SECRET_HEX")?;
             if let Some(slot) = out.get_mut(idx) {
@@ -452,12 +452,7 @@ impl fmt::Debug for LazyCredentialStore {
                 guard.as_ref().and_then(|g| g.unavailable.clone()),
             )
         };
-        let in_flight = self
-            .root_init
-            .0
-            .try_lock()
-            .ok()
-            .is_some_and(|g| g.in_flight);
+        let in_flight = self.root_init.0.try_lock().is_ok_and(|g| g.in_flight);
         f.debug_struct("LazyCredentialStore")
             .field("file_path", &file_path)
             .field("is_loaded", &is_loaded)
@@ -990,8 +985,7 @@ impl LazyCredentialStore {
     pub fn file_path(&self) -> PathBuf {
         self.inner
             .lock()
-            .map(|inner| inner.file_path.clone())
-            .unwrap_or_default()
+            .map_or_default(|inner| inner.file_path.clone())
     }
 
     /// Return whether `device-credentials.enc` currently exists on disk without
@@ -1278,7 +1272,9 @@ fn decode_ed25519_seed(raw: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
     }
     if text.len() == 64 {
         let mut seed = Zeroizing::new([0_u8; 32]);
-        for (idx, chunk) in text.as_bytes().chunks_exact(2).enumerate() {
+        for (idx, chunk) in
+            text.as_bytes().as_chunks::<2>().0.iter().enumerate()
+        {
             let pair = std::str::from_utf8(chunk)
                 .map_err(|_| "无效的云端设备密钥编码".to_owned())?;
             if let Some(slot) = seed.get_mut(idx) {

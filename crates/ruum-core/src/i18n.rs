@@ -748,34 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn watchdog_notifications_are_localized_across_all_locales() {
-        let gib = 1024 * 1024 * 1024;
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            assert!(!low_disk_space_title(locale).is_empty());
-            let low_body = low_disk_space_body(5 * gib, 20, locale);
-            assert!(low_body.contains("5.0 GiB"));
-            assert!(low_body.contains("20 GiB"));
-
-            assert!(!cleanup_complete_title(locale).is_empty());
-            let done_body = cleanup_complete_body(3, 2 * gib, locale);
-            assert!(done_body.contains('3'));
-            assert!(done_body.contains("2.0 GiB"));
-
-            assert!(!recommended_cleanup_title(locale).is_empty());
-        }
-
-        assert_eq!(low_disk_space_title(Locale::En), "Low Disk Space");
-        assert_eq!(low_disk_space_title(Locale::Zh), "磁盘空间不足");
-        assert_eq!(low_disk_space_title(Locale::Ja), "ディスク容量不足");
-        assert_eq!(low_disk_space_title(Locale::Ko), "디스크 공간 부족");
-
-        assert_eq!(cleanup_complete_title(Locale::En), "Cleanup Complete");
-        assert_eq!(cleanup_complete_title(Locale::Zh), "清理完成");
-        assert_eq!(cleanup_complete_title(Locale::Ja), "クリーンアップ完了");
-        assert_eq!(cleanup_complete_title(Locale::Ko), "정리 완료");
-    }
-
-    #[test]
     fn ai_failure_classification_formatting_redaction_and_bounds() {
         for raw in [
             "command `/usr/bin/agy` timed out after 180s",

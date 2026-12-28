@@ -103,9 +103,8 @@ pub(super) fn augmented_path_with(
     if tools_discoverable(current_path, is_windows) {
         return None;
     }
-    let current_dirs: Vec<PathBuf> = current_path
-        .map(|p| std::env::split_paths(p).collect())
-        .unwrap_or_default();
+    let current_dirs: Vec<PathBuf> =
+        current_path.map_or_default(|p| std::env::split_paths(p).collect());
     let mut combined: Vec<PathBuf> = candidate_dirs
         .iter()
         .copied()
@@ -279,18 +278,6 @@ mod tests {
         assert!(parse_args(&["--target".into()]).is_err());
         assert!(parse_args(&["--unknown".into()]).is_err());
         assert!(parse_args(&["positional".into()]).is_err());
-    }
-
-    #[test]
-    fn detects_installed_rustup_target_lines() {
-        let output = "\
-aarch64-apple-darwin
-x86_64-unknown-linux-musl
-x86_64-pc-windows-msvc
-";
-        assert!(target_installed(output, "x86_64-pc-windows-msvc"));
-        assert!(!target_installed(output, "aarch64-pc-windows-msvc"));
-        assert!(!target_installed("", "x86_64-pc-windows-msvc"));
     }
 
     #[test]

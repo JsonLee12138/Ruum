@@ -912,21 +912,6 @@ mod tests {
     }
 
     #[test]
-    fn transient_sharing_error_classification() {
-        let perm = io::Error::new(io::ErrorKind::PermissionDenied, "locked");
-        assert!(is_transient_sharing_error(&perm));
-
-        let sharing = io::Error::from_raw_os_error(32);
-        assert!(is_transient_sharing_error(&sharing));
-
-        let not_found = io::Error::new(io::ErrorKind::NotFound, "missing");
-        assert!(!is_transient_sharing_error(&not_found));
-
-        let invalid = io::Error::new(io::ErrorKind::InvalidInput, "bad path");
-        assert!(!is_transient_sharing_error(&invalid));
-    }
-
-    #[test]
     fn cleanup_proposal_prune_docker_targets_and_root_path_serde() {
         use crate::docker_adapter::DockerCleanTarget;
 

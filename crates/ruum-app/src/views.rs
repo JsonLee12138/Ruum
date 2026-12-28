@@ -4351,7 +4351,7 @@ fn progress_estimate(files: u64) -> f32 {
     } else {
         // Asymptotic: the bar keeps moving while the walk continues.
         let scaled = files as f32 / (files as f32 + 20_000.0);
-        (0.1 + scaled * 0.85).min(0.99)
+        scaled.mul_add(0.85, 0.1).min(0.99)
     }
 }
 

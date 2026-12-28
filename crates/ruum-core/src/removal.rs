@@ -955,12 +955,11 @@ fn read_mount_points() -> Vec<PathBuf> {
             .output()
             .ok()
             .filter(|output| output.status.success())
-            .map(|output| {
+            .map_or_default(|output| {
                 crate::space::parse_macos_mounts(&String::from_utf8_lossy(
                     &output.stdout,
                 ))
             })
-            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -3623,19 +3622,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn trash_names_avoid_collisions() {
-        let temp = TempDir::new().expect("tempdir");
-        let (first, first_name) = unique_name(temp.path(), "notes");
-        assert_eq!(first_name, "notes");
-        fs::write(&first, b"x").expect("write");
-
-        let (second, second_name) = unique_name(temp.path(), "notes");
-        assert_eq!(second_name, "notes.1");
-        assert_ne!(first, second);
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn the_xdg_trash_moves_a_file_and_records_where_it_came_from() {
         // A private trash directory keeps the test out of the real trash can.
         let trash = TempDir::new().expect("tempdir");
@@ -3660,6 +3646,18 @@ mod tests {
             .expect("a path");
         assert!(recorded.ends_with("/with%20space.bin"), "{recorded}");
         assert!(info.contains("DeletionDate="));
+
+        // Trashing a second file with the same name must suffix instead of overwriting.
+        fs::write(&file, b"second").expect("write second");
+        trash_into(&file, trash.path()).expect("trashed second");
+        let moved_dup = trash.path().join("files/with space.bin.1");
+        assert_eq!(fs::read(&moved_dup).expect("read dup"), b"second");
+        assert!(
+            trash
+                .path()
+                .join("info/with space.bin.1.trashinfo")
+                .exists()
+        );
     }
 
     #[test]

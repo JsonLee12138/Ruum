@@ -1289,8 +1289,7 @@ fn cmd_config_watchdog(args: &[OsString]) -> Result<()> {
 fn webhook_endpoint_json(ep: &WebhookEndpoint) -> serde_json::Value {
     let header_names: Vec<String> = ep
         .parsed_headers()
-        .map(|m| m.into_keys().collect())
-        .unwrap_or_default();
+        .map_or_default(|m| m.into_keys().collect());
     json!({
         "id": ep.id,
         "name": ep.name,
@@ -1426,8 +1425,7 @@ fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
                 for ep in endpoints {
                     let header_names: Vec<String> = ep
                         .parsed_headers()
-                        .map(|m| m.into_keys().collect())
-                        .unwrap_or_default();
+                        .map_or_default(|m| m.into_keys().collect());
                     println!(
                         "{}  {}  enabled={}  {}  headers={header_names:?}  \
                          timeout={}s",
@@ -1472,8 +1470,7 @@ fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
             let cfg = db.load_webhook_config()?;
             let header_names: Vec<String> = cfg
                 .parsed_headers()
-                .map(|m| m.into_keys().collect())
-                .unwrap_or_default();
+                .map_or_default(|m| m.into_keys().collect());
             if json_out {
                 // Redact header secret values in terminal output.
                 println!(
@@ -1530,8 +1527,7 @@ fn cmd_config_webhook(args: &[OsString]) -> Result<()> {
             let saved = db.load_webhook_config()?;
             let header_names: Vec<String> = saved
                 .parsed_headers()
-                .map(|m| m.into_keys().collect())
-                .unwrap_or_default();
+                .map_or_default(|m| m.into_keys().collect());
             if json_out {
                 println!(
                     "{}",
@@ -2064,28 +2060,23 @@ fn cmd_watchdog(args: &[OsString]) -> Result<()> {
     match parse_watchdog_args(args)? {
         WatchdogSubcommand::Help => {
             println!("{WATCHDOG_HELP}");
-            Ok(())
         }
         WatchdogSubcommand::RunOnce => {
             let _ = run_default_once_with_db()?;
-            Ok(())
         }
         WatchdogSubcommand::RunLoop => {
             let cancel = AtomicBool::new(false);
             run_default_loop_with_db(&cancel)?;
-            Ok(())
         }
         WatchdogSubcommand::Install => {
             let current_exe = std::env::current_exe()?;
             let exe = dunce::canonicalize(&current_exe).unwrap_or(current_exe);
             install_service(&DefaultCommandRunner, &exe)?;
             println!("watchdog service installed");
-            Ok(())
         }
         WatchdogSubcommand::Uninstall => {
             uninstall_service(&DefaultCommandRunner)?;
             println!("watchdog service uninstalled");
-            Ok(())
         }
         WatchdogSubcommand::Status => {
             let status = service_status(&DefaultCommandRunner)?;
@@ -2096,9 +2087,9 @@ fn cmd_watchdog(args: &[OsString]) -> Result<()> {
                 ServiceStatus::Unsupported => "unsupported",
             };
             println!("{label}");
-            Ok(())
         }
     }
+    Ok(())
 }
 
 fn cmd_analyze(args: &[OsString]) -> Result<()> {

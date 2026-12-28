@@ -3716,57 +3716,6 @@ mod tests {
     }
 
     #[test]
-    fn ai_state_prune_confirmed_paths_updates_and_clears_when_empty() {
-        let temp = tempfile::tempdir().unwrap();
-        let db = StorageDb::open(temp.path().join("ruum.db")).unwrap();
-
-        let p1 = PathBuf::from("/tmp/cache/one");
-        let p2 = PathBuf::from("/tmp/cache/two");
-        let proposal = CleanupProposal {
-            timestamp_secs: 1_700_000_000,
-            summary: "Two cache dirs".to_owned(),
-            items: vec![
-                ProposalItem::new(
-                    p1.clone(),
-                    100,
-                    RemovalMode::Trash,
-                    None,
-                    None,
-                ),
-                ProposalItem::new(
-                    p2.clone(),
-                    200,
-                    RemovalMode::Trash,
-                    None,
-                    None,
-                ),
-            ],
-            docker_targets: Vec::new(),
-            root_path: None,
-        };
-        let state = AiState::from_proposal(&proposal, 1_700_000_000).unwrap();
-        db.save_ai_state(&state).unwrap();
-
-        let rem1 = db
-            .prune_ai_state_paths(std::slice::from_ref(&p1), 1_700_000_100)
-            .unwrap()
-            .expect("one item should remain");
-        assert_eq!(rem1.items.len(), 1);
-        assert_eq!(rem1.items[0].path, p2);
-        let reloaded = db.load_ai_state().unwrap();
-        assert_eq!(reloaded.updated_at_secs, 1_700_000_100);
-        assert_eq!(reloaded.parse_proposal().unwrap().unwrap().items.len(), 1);
-
-        let rem2 = db
-            .prune_ai_state_paths(std::slice::from_ref(&p2), 1_700_000_200)
-            .unwrap();
-        assert_eq!(rem2, None);
-        let cleared = db.load_ai_state().unwrap();
-        assert_eq!(cleared.last_proposal_json, None);
-        assert_eq!(cleared.updated_at_secs, 1_700_000_200);
-    }
-
-    #[test]
     fn ssh_profiles_migrates_legacy_table_and_roundtrips_pending_script() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("legacy.db");

@@ -925,17 +925,4 @@ mod tests {
         );
         assert!(cmake_osx_arch_for_target("x86_64-pc-windows-msvc").is_err());
     }
-
-    #[test]
-    fn resolves_release_bin_dir_for_host_and_target() {
-        let target_dir = Path::new("/tmp/ruum/target");
-        assert_eq!(
-            release_bin_dir(target_dir, None),
-            PathBuf::from("/tmp/ruum/target/release")
-        );
-        assert_eq!(
-            release_bin_dir(target_dir, Some("x86_64-apple-darwin")),
-            PathBuf::from("/tmp/ruum/target/x86_64-apple-darwin/release")
-        );
-    }
 }

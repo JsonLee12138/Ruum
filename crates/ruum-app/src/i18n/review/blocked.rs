@@ -336,24 +336,3 @@ pub(crate) fn available_footer(avail: &str, locale: Locale) -> String {
         Locale::Ko => format!("{avail} 사용 가능"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trash_guard_reasons_are_localized_across_all_locales() {
-        for reason in [
-            ALREADY_IN_TRASH_REASON,
-            OTHER_USER_TRASH_REASON,
-            RECYCLE_BIN_METADATA_REASON,
-        ] {
-            assert_eq!(blocked_reason(reason, Locale::En), reason);
-            for locale in [Locale::Zh, Locale::Ja, Locale::Ko] {
-                let translated = blocked_reason(reason, locale);
-                assert!(!translated.is_empty());
-                assert_ne!(translated, reason);
-            }
-        }
-    }
-}

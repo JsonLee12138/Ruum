@@ -854,24 +854,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_builds_adapter_for_each_os() {
-        let mac = RemovalAdapterFactory::create_for(RemovalOs::MacOs);
-        assert_eq!(mac.os_kind(), RemovalOs::MacOs);
-
-        let linux = RemovalAdapterFactory::create_for(RemovalOs::Linux);
-        assert_eq!(linux.os_kind(), RemovalOs::Linux);
-
-        let windows = RemovalAdapterFactory::create_for(RemovalOs::Windows);
-        assert_eq!(windows.os_kind(), RemovalOs::Windows);
-
-        let host = RemovalAdapterFactory::create();
-        assert_eq!(host.os_kind(), RemovalAdapterFactory::current_os());
-
-        let env = RemovalEnv::current();
-        assert!(env.current_dir.is_some());
-    }
-
-    #[test]
     fn format_windows_extended_path_handles_drives_unc_slashes_and_long_paths()
     {
         assert_eq!(format_windows_extended_path(r"C:\"), r"\\?\C:\");

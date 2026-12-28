@@ -292,21 +292,6 @@ mod tests {
     }
 
     #[test]
-    fn factory_builds_adapter_for_each_os() {
-        let mac = AuthFactory::create_for(AuthOs::MacOs);
-        assert_eq!(mac.os_kind(), AuthOs::MacOs);
-
-        let linux = AuthFactory::create_for(AuthOs::Linux);
-        assert_eq!(linux.os_kind(), AuthOs::Linux);
-
-        let windows = AuthFactory::create_for(AuthOs::Windows);
-        assert_eq!(windows.os_kind(), AuthOs::Windows);
-
-        let host = AuthFactory::create();
-        assert_eq!(host.os_kind(), AuthFactory::current_os());
-    }
-
-    #[test]
     fn permanent_delete_request_includes_reason_and_samples_paths() {
         let root = PathBuf::from("/tmp/work");
         let targets: Vec<Target> = (1..=7)

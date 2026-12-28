@@ -1836,9 +1836,9 @@ mod tests {
 
     #[cfg(unix)]
     fn find_export_shell(name: &str) -> Option<PathBuf> {
-        let mut dirs = std::env::var_os("PATH")
-            .map(|val| std::env::split_paths(&val).collect::<Vec<_>>())
-            .unwrap_or_default();
+        let mut dirs = std::env::var_os("PATH").map_or_default(|val| {
+            std::env::split_paths(&val).collect::<Vec<_>>()
+        });
         for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
             let p = PathBuf::from(extra);
             if !dirs.contains(&p) {

@@ -2692,7 +2692,7 @@ fn ai_cli_acp_controls(
             format!("spec-acp-{spec_id}")
         };
         let sel_for_debug = sel_id.clone();
-        let click_id = spec_id.clone();
+        let click_id = spec_id;
         spec_buttons = spec_buttons.child(
             div().debug_selector(move || sel_for_debug).child(
                 button(

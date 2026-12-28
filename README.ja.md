@@ -102,7 +102,7 @@ Windows 10 / 11（`x86_64` および `aarch64`）向けに [最新リリース�
 
 ### ソースからのビルドとダウンロード検証
 
-ビルドには **Rust 1.97 以降** が必要です（[rustup](https://rustup.rs) 使用時はリポジトリ直下の `rust-toolchain.toml` により自動的に切り替わります）。
+ビルドには **Rust 1.100.1 以降** が必要です（[rustup](https://rustup.rs) 使用時はリポジトリ直下の `rust-toolchain.toml` により自動的に切り替わります）。
 
 - **macOS & Linux**（Linux では Vulkan 対応 GPU を備えた Wayland または X11 セッションが必要です。macOS・Linux ともに以下の 2 つの `musl` ターゲットを追加すると、`make install` / `make bundle` 時に C クロスコンパイラなしで静的 Linux SSH スキャナを自動同梱できます）：
   ```sh

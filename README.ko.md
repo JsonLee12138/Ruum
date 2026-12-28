@@ -102,7 +102,7 @@ Windows 10 및 11(`x86_64`, `aarch64`)용 파일은 [최신 릴리스 페이지]
 
 ### 소스에서 빌드 및 다운로드 검증
 
-소스 빌드에는 **Rust 1.97 이상**이 필요합니다([rustup](https://rustup.rs) 환경에서는 루트의 `rust-toolchain.toml` 버전이 자동 적용됩니다).
+소스 빌드에는 **Rust 1.100.1 이상**이 필요합니다([rustup](https://rustup.rs) 환경에서는 루트의 `rust-toolchain.toml` 버전이 자동 적용됩니다).
 
 - **macOS & Linux**(Linux는 Vulkan 지원 GPU가 있는 Wayland/X11 세션이 필요하며, macOS와 Linux 모두 아래 두 `musl` 타깃을 설치하면 별도의 C 크로스 컴파일러 없이 `make install` / `make bundle` 시 정적 Linux SSH 스캐너를 함께 내장할 수 있습니다):
   ```sh

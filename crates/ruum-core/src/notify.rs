@@ -666,9 +666,7 @@ fn sha256_prefix16(bytes: &[u8]) -> String {
 }
 
 fn stamp_matches(stamp_path: &Path, expected: &str) -> bool {
-    fs::read_to_string(stamp_path)
-        .ok()
-        .is_some_and(|existing| existing == expected)
+    fs::read_to_string(stamp_path).is_ok_and(|existing| existing == expected)
 }
 
 fn write_stamp(app_data_dir: &Path, stamp: &str) -> io::Result<()> {

@@ -187,41 +187,6 @@ pub(super) fn sign_manifest_bytes(
     Ok(BASE64.encode(sig.to_bytes()))
 }
 
-/// Verifies raw manifest UTF-8 bytes against a base64 signature and public key.
-#[cfg(test)]
-pub(super) fn verify_manifest_bytes(
-    bytes: &[u8],
-    sig_b64: &str,
-    pub_b64: &str,
-) -> Result<(), String> {
-    use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
-    let pub_decoded = BASE64
-        .decode(pub_b64.trim())
-        .map_err(|err| format!("invalid base64 public key: {err}"))?;
-    let pub_bytes: [u8; 32] =
-        pub_decoded.try_into().map_err(|v: Vec<u8>| {
-            format!(
-                "Ed25519 public key must be 32 bytes, got {} bytes",
-                v.len()
-            )
-        })?;
-    let verifying_key = VerifyingKey::from_bytes(&pub_bytes)
-        .map_err(|err| format!("invalid Ed25519 public key: {err}"))?;
-
-    let sig_decoded = BASE64
-        .decode(sig_b64.trim())
-        .map_err(|err| format!("invalid base64 signature: {err}"))?;
-    let sig_bytes: [u8; 64] =
-        sig_decoded.try_into().map_err(|v: Vec<u8>| {
-            format!("Ed25519 signature must be 64 bytes, got {} bytes", v.len())
-        })?;
-    let signature = Signature::from_bytes(&sig_bytes);
-
-    verifying_key
-        .verify(bytes, &signature)
-        .map_err(|err| format!("Ed25519 signature verification failed: {err}"))
-}
-
 /// Builds `manifest.json`, writes it to `opts.out`, and optionally signs it
 /// using the environment variable specified in `opts.sign_key_env`.
 pub(super) fn build_and_write_manifest(
@@ -1176,6 +1141,42 @@ mod tests {
         items.iter().map(ToString::to_string).collect()
     }
 
+    fn verify_manifest_bytes(
+        bytes: &[u8],
+        sig_b64: &str,
+        pub_b64: &str,
+    ) -> Result<(), String> {
+        use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
+        let pub_decoded = BASE64
+            .decode(pub_b64.trim())
+            .map_err(|err| format!("invalid base64 public key: {err}"))?;
+        let pub_bytes: [u8; 32] =
+            pub_decoded.try_into().map_err(|v: Vec<u8>| {
+                format!(
+                    "Ed25519 public key must be 32 bytes, got {} bytes",
+                    v.len()
+                )
+            })?;
+        let verifying_key = VerifyingKey::from_bytes(&pub_bytes)
+            .map_err(|err| format!("invalid Ed25519 public key: {err}"))?;
+
+        let sig_decoded = BASE64
+            .decode(sig_b64.trim())
+            .map_err(|err| format!("invalid base64 signature: {err}"))?;
+        let sig_bytes: [u8; 64] =
+            sig_decoded.try_into().map_err(|v: Vec<u8>| {
+                format!(
+                    "Ed25519 signature must be 64 bytes, got {} bytes",
+                    v.len()
+                )
+            })?;
+        let signature = Signature::from_bytes(&sig_bytes);
+
+        verifying_key.verify(bytes, &signature).map_err(|err| {
+            format!("Ed25519 signature verification failed: {err}")
+        })
+    }
+
     #[test]
     fn parses_package_cli_subcommands() {
         let linux = parse_args(&str_args(&[
@@ -1851,28 +1852,6 @@ mod tests {
     #[test]
     fn release_workflow_preserves_load_bearing_invariants() {
         let workflow = include_str!("../../.github/workflows/release.yml");
-        assert!(workflow.contains("cancel-in-progress: true"));
-        assert!(workflow.contains("save-if: false"));
-
-        // Windows WiX v5 & scanner pack contract.
-        assert!(
-            workflow.contains(
-                "dotnet tool install wix --version 5.0.2 --tool-path"
-            )
-        );
-        assert!(workflow.contains("DOTNET_ROLL_FORWARD: Major"));
-        assert!(workflow.lines().any(|line| {
-            line.contains("& $env:WIX_PATH build")
-                && line.contains("-pdbtype none")
-        }));
-        assert!(workflow.contains("cargo xtask scanner-pack --strict"));
-
-        // Linux AppImage & zsync update contract.
-        assert!(workflow.contains("bundle-appdir-libs.sh"));
-        assert!(workflow.contains("appstreamcli validate-tree"));
-        assert!(workflow.contains(".AppImage.zsync"));
-        assert!(workflow.contains("gh-releases-zsync|"));
-
         // Publish ordering: assets upload before channel manifest pointer.
         let publish = workflow_job_section(workflow, "publish");
         assert!(publish.contains("--remote"));

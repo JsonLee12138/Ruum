@@ -417,7 +417,7 @@ impl McpServer {
     }
 
     #[cfg(test)]
-    pub(crate) fn expire_remote_leases_for_test(&mut self) {
+    fn expire_remote_leases_for_test(&mut self) {
         let past = Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
@@ -454,36 +454,6 @@ impl McpServer {
         entry: CachedScan,
     ) {
         self.cache.insert((ssh_host, root), entry);
-    }
-
-    /// Seed the local scan cache from an existing in-memory treemap so
-    /// in-process read-only AI tool calls reuse it without rescanning disk.
-    #[cfg(test)]
-    pub(crate) fn seed_local_tree_cache(
-        &mut self,
-        root: &Path,
-        tree: Node,
-        home: Option<PathBuf>,
-    ) {
-        let root_norm = if root.is_absolute() {
-            normalize(root)
-        } else if let Ok(cwd) = std::env::current_dir() {
-            normalize(&cwd.join(root))
-        } else {
-            normalize(root)
-        };
-        let home_norm = home.map(|h| normalize(&h)).or_else(std::env::home_dir);
-        let entry = CachedScan {
-            tree,
-            space: space_info(&root_norm).ok(),
-            home: home_norm,
-            platform: std::env::consts::OS.to_owned(),
-            identity: crate::identity::HostIdentity::current(),
-            options: ScanOptions::default(),
-            scan_count: 1,
-            captured_at: Instant::now(),
-        };
-        self.cache.insert((None, root_norm), entry);
     }
 
     /// Return a fresh (within 60s TTL) local [`Node`] tree for `root` from
@@ -2902,63 +2872,6 @@ mod tests {
     }
 
     #[test]
-    fn find_reclaimable_and_overlap_invalidation() {
-        let mut root = Node::directory("root");
-        let mut cache_dir = Node::directory(".cache");
-        cache_dir.children.push(Node::entry(
-            "blob.bin",
-            NodeKind::File,
-            128 * 1024 * 1024,
-        ));
-        root.children.push(cache_dir);
-        aggregate(&mut root, Metric::Bytes);
-        classify(&mut root);
-
-        let mut server = McpServer::new(Box::new(DenyAuth));
-        let root_path = normalize(&std::env::temp_dir().join("synth-work"));
-        let root_str = root_path.to_str().expect("utf8").to_owned();
-        let cache_str = root_path.join(".cache").display().to_string();
-        server.insert_cached(
-            None,
-            root_path.clone(),
-            CachedScan {
-                tree: root,
-                space: None,
-                home: None,
-                platform: "linux".to_owned(),
-                identity: None,
-                options: ScanOptions::default(),
-                scan_count: 1,
-                captured_at: Instant::now(),
-            },
-        );
-
-        let responses = run_session(
-            &mut server,
-            &[json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "find_reclaimable",
-                    "arguments": { "root": root_str }
-                }
-            })],
-        )
-        .expect("serve succeeds");
-
-        let (is_err, payload) = parse_tool_payload(&responses[0]);
-        assert!(!is_err);
-        let candidates = payload["candidates"].as_array().expect("candidates");
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0]["path"], cache_str);
-        assert_eq!(candidates[0]["finding"]["kind"], "reclaimable");
-
-        server.invalidate_overlapping(None, &root_path.join(".cache"));
-        assert!(server.cache().is_empty());
-    }
-
-    #[test]
     fn check_git_safety_detects_dirty_checkout_and_rejects_ssh_host() {
         let dir = tempfile::tempdir().expect("tempdir");
         let status = Command::new("git")
@@ -3766,20 +3679,7 @@ mod tests {
         );
     }
 
-    #[derive(Debug)]
-    struct CountingRootStore {
-        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        secret: [u8; 32],
-    }
-
-    impl crate::credentials::RootSecretStore for CountingRootStore {
-        fn get_or_create_root_secret(
-            &self,
-        ) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(zeroize::Zeroizing::new(self.secret))
-        }
-    }
+    use crate::credentials::test_helpers::MemoryRootSecretStore;
 
     #[derive(Debug)]
     struct CountingRemoteConfirm {
@@ -3991,14 +3891,9 @@ mod tests {
 
         let cred_path = temp_dir.join(CREDENTIALS_FILE_NAME);
         let root_secret = [0x42_u8; 32];
-        let seed_calls =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seed_store = LazyCredentialStore::new(
             cred_path.clone(),
-            std::sync::Arc::new(CountingRootStore {
-                calls: seed_calls,
-                secret: root_secret,
-            }),
+            std::sync::Arc::new(MemoryRootSecretStore::new(root_secret)),
         );
         let key = ssh_key::PrivateKey::random(
             &mut OsRng,
@@ -4020,100 +3915,13 @@ mod tests {
     }
 
     #[test]
-    fn list_ssh_profiles_returns_metadata_with_zero_secrets_keychain_or_confirm()
-     {
-        use crate::credentials::LazyCredentialStore;
-        use crate::storage::AuthMode;
-
-        let temp = tempfile::tempdir().unwrap();
-        let (db, prod, cred_path, root_secret) =
-            seed_profile_and_keychain(temp.path());
-        let staging = SshProfile::new(
-            "staging-pw",
-            "staging.example.com",
-            22,
-            "ubuntu",
-            AuthMode::Password,
-        );
-        db.add_ssh_profile(&staging).unwrap();
-
-        let kc_calls =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let creds = LazyCredentialStore::new(
-            cred_path,
-            std::sync::Arc::new(CountingRootStore {
-                calls: std::sync::Arc::clone(&kc_calls),
-                secret: root_secret,
-            }),
-        );
-        let remote_confirm =
-            CountingRemoteConfirm::always(RemoteConnectConfirmDecision::Denied);
-        let confirm_calls = std::sync::Arc::clone(&remote_confirm.calls);
-        let exec = MockRemoteExecutor::default();
-        let exec_calls = std::sync::Arc::clone(&exec.calls);
-
-        let mut server = McpServer::new(Box::new(DenyAuth))
-            .with_storage(db)
-            .with_credentials(creds)
-            .with_remote_confirm(Box::new(remote_confirm))
-            .with_remote_executor(Box::new(exec));
-
-        let responses = run_session(
-            &mut server,
-            &[json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": { "name": "list_ssh_profiles", "arguments": {} }
-            })],
-        )
-        .unwrap();
-
-        let (is_err, payload) = parse_tool_payload(&responses[0]);
-        assert!(!is_err, "list_ssh_profiles failed: {payload}");
-        let profiles = payload["profiles"].as_array().unwrap();
-        assert_eq!(profiles.len(), 2);
-        assert_eq!(profiles[0]["id"], prod.id);
-        assert_eq!(profiles[0]["alias"], "prod-web");
-        assert_eq!(profiles[0]["host"], "10.0.1.25");
-        assert_eq!(profiles[0]["port"], 2222);
-        assert_eq!(profiles[0]["username"], "deploy");
-        assert_eq!(profiles[0]["auth_mode"], "private_key");
-        assert_eq!(profiles[0]["default_path"], "/var/log");
-        assert!(profiles[0].get("password").is_none());
-        assert!(profiles[0].get("private_key_pem").is_none());
-        assert!(profiles[0].get("secret").is_none());
-
-        assert_eq!(
-            kc_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "list_ssh_profiles must never access keychain"
-        );
-        assert_eq!(
-            confirm_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "list_ssh_profiles must never trigger remote connect confirmation"
-        );
-        assert_eq!(
-            exec_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "list_ssh_profiles must never open SSH connections"
-        );
-    }
-
-    #[test]
     fn profile_and_ssh_host_conflict_and_disallowed_tools_rejected() {
         let temp = tempfile::tempdir().unwrap();
         let (db, _prod, cred_path, root_secret) =
             seed_profile_and_keychain(temp.path());
         let creds = crate::credentials::LazyCredentialStore::new(
             cred_path,
-            std::sync::Arc::new(CountingRootStore {
-                calls: std::sync::Arc::new(
-                    std::sync::atomic::AtomicUsize::new(0),
-                ),
-                secret: root_secret,
-            }),
+            std::sync::Arc::new(MemoryRootSecretStore::new(root_secret)),
         );
         let remote_confirm = CountingRemoteConfirm::always(
             RemoteConnectConfirmDecision::Approved,
@@ -4212,14 +4020,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (db, prod, cred_path, root_secret) =
             seed_profile_and_keychain(temp.path());
-        let kc_calls =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let root_store =
+            std::sync::Arc::new(MemoryRootSecretStore::new(root_secret));
+        let kc_calls = &root_store.calls;
         let creds = crate::credentials::LazyCredentialStore::new(
             cred_path,
-            std::sync::Arc::new(CountingRootStore {
-                calls: std::sync::Arc::clone(&kc_calls),
-                secret: root_secret,
-            }),
+            root_store.clone(),
         );
 
         let remote_confirm = CountingRemoteConfirm::sequence(
@@ -4362,14 +4168,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (db, prod, cred_path, root_secret) =
             seed_profile_and_keychain(temp.path());
-        let kc_calls =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let root_store =
+            std::sync::Arc::new(MemoryRootSecretStore::new(root_secret));
+        let kc_calls = &root_store.calls;
         let creds = crate::credentials::LazyCredentialStore::new(
             cred_path,
-            std::sync::Arc::new(CountingRootStore {
-                calls: std::sync::Arc::clone(&kc_calls),
-                secret: root_secret,
-            }),
+            root_store.clone(),
         );
 
         let remote_confirm = CountingRemoteConfirm::sequence(
@@ -4556,7 +4360,20 @@ mod tests {
         classify(&mut tree);
 
         let mut server = McpServer::default().with_read_only(true);
-        server.seed_local_tree_cache(&root_path, tree, Some(root_path.clone()));
+        server.insert_cached(
+            None,
+            root_path.clone(),
+            CachedScan {
+                tree,
+                space: space_info(&root_path).ok(),
+                home: Some(root_path.clone()),
+                platform: std::env::consts::OS.to_owned(),
+                identity: crate::identity::HostIdentity::current(),
+                options: ScanOptions::default(),
+                scan_count: 1,
+                captured_at: Instant::now(),
+            },
+        );
 
         // Forbidden tools & any non-null profile/ssh_host are rejected.
         for forbidden in

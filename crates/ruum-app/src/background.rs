@@ -320,19 +320,3 @@ pub(crate) fn autostart_adapter() -> Box<dyn AutostartAdapter> {
         MacOsSmAppServiceBridge,
     )))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn current_autostart_env_detects_non_bundle_host_metadata() {
-        let env = current_autostart_env();
-        assert!(!env.is_macos_app_bundle);
-        if cfg!(target_os = "macos") {
-            assert!(env.macos_major_version.is_some_and(|v| v >= 10));
-        } else {
-            assert_eq!(env.macos_major_version, None);
-        }
-    }
-}

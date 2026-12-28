@@ -102,7 +102,7 @@ windowrule = size 1400 900, class:^(ruum)$
 
 ### 从源码编译与下载校验
 
-源码编译需要 **Rust 1.97 或更高版本**（仓库根目录的 `rust-toolchain.toml` 已锁定版本，通过 [rustup](https://rustup.rs) 会自动拉取）。
+源码编译需要 **Rust 1.100.1 或更高版本**（仓库根目录的 `rust-toolchain.toml` 已锁定版本，通过 [rustup](https://rustup.rs) 会自动拉取）。
 
 - **macOS 与 Linux**（Linux 需在支持 Vulkan GPU 的 Wayland 或 X11 会话下运行；macOS 与 Linux 均通过安装以下两个 `musl` 标准库目标，在 `make install` / `make bundle` 时自动内嵌静态 Linux SSH 扫描器，无需外部 C 交叉编译器）：
   ```sh

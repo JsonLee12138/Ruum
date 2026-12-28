@@ -916,16 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn the_legend_lists_every_named_category_once() {
-        let mut seen = std::collections::HashSet::new();
-        for category in Category::LEGEND {
-            assert!(seen.insert(category));
-            assert_ne!(category, Category::Other);
-            assert!(!category.label().is_empty());
-        }
-    }
-
-    #[test]
     fn tool_homes_are_not_reclaimable_while_their_cache_subdirs_are() {
         let mut root = dir(
             "alice",

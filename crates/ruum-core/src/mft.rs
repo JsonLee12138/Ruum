@@ -615,7 +615,7 @@ fn read_records(
                     break;
                 }
                 let buffer = buffer.bytes(usize::try_from(size).ok()?);
-                volume.seek_read_exact(buffer, offset).ok()?;
+                read_exact_at(&volume, buffer, offset).ok()?;
                 let chunk = parse_chunk(
                     buffer,
                     record,
@@ -660,33 +660,26 @@ fn read_at(volume: &File, offset: u64, len: usize) -> Option<Vec<u8>> {
         .checked_next_multiple_of(BLOCK)?;
     let mut buffer = Aligned::default();
     let block = buffer.bytes(usize::try_from(end - start).ok()?);
-    volume.seek_read_exact(block, start).ok()?;
+    read_exact_at(volume, block, start).ok()?;
     let at = usize::try_from(offset - start).ok()?;
     block.get(at..at + len).map(<[u8]>::to_vec)
 }
 
-trait ReadExact {
-    fn seek_read_exact(&self, buffer: &mut [u8], offset: u64)
-    -> io::Result<()>;
-}
-
-impl ReadExact for File {
-    fn seek_read_exact(
-        &self,
-        mut buffer: &mut [u8],
-        mut offset: u64,
-    ) -> io::Result<()> {
-        while !buffer.is_empty() {
-            match self.seek_read(buffer, offset)? {
-                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-                read => {
-                    buffer = buffer.get_mut(read..).unwrap_or(&mut []);
-                    offset += read as u64;
-                }
+fn read_exact_at(
+    volume: &File,
+    mut buffer: &mut [u8],
+    mut offset: u64,
+) -> io::Result<()> {
+    while !buffer.is_empty() {
+        match volume.seek_read(buffer, offset)? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            read => {
+                buffer = buffer.get_mut(read..).unwrap_or(&mut []);
+                offset += read as u64;
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn parse_chunk(
@@ -857,8 +850,11 @@ fn file_name(value: &[u8], text: &mut String) -> Option<(u32, u16)> {
     }
     let units = value
         .get(0x42..0x42 + length * 2)?
-        .chunks_exact(2)
-        .filter_map(|pair| Some(u16::from_le_bytes(pair.try_into().ok()?)));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes);
     let start = text.len();
     text.extend(
         char::decode_utf16(units)

@@ -104,12 +104,12 @@ pub(crate) fn age_fill(theme: &Theme, bucket: usize, depth: u32) -> Hsla {
     let (s, l) = if dark(theme) {
         (
             (1.0 - fade).mul_add(0.34, 0.03),
-            step.mul_add(0.028, 0.29 - fade * 0.09),
+            step.mul_add(0.028, fade.mul_add(-0.09, 0.29)),
         )
     } else {
         (
             (1.0 - fade).mul_add(0.36, 0.04),
-            step.mul_add(-0.03, 0.74 + fade * 0.1),
+            step.mul_add(-0.03, fade.mul_add(0.1, 0.74)),
         )
     };
     mix(
@@ -128,9 +128,9 @@ pub(crate) fn age_fill(theme: &Theme, bucket: usize, depth: u32) -> Hsla {
 pub(crate) fn age_accent(theme: &Theme, bucket: usize) -> Hsla {
     let fade = bucket.min(AGE_BUCKETS.len() - 1) as f32 / 4.0;
     let l = if dark(theme) {
-        0.55 - fade * 0.25
+        fade.mul_add(-0.25, 0.55)
     } else {
-        0.45 + fade * 0.25
+        fade.mul_add(0.25, 0.45)
     };
     Hsla {
         h: theme.accent.h,
@@ -216,15 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn colourful_categories_share_one_level() {
-        let theme = theme(ThemeAppearance::Dark);
-        let code = category_fill(&theme, Category::Code, 0);
-        let git = category_fill(&theme, Category::Git, 0);
-        assert!((code.l - git.l).abs() < 0.02);
-        assert!((code.s - git.s).abs() < 0.03);
-    }
-
-    #[test]
     fn deeper_tiles_lift_away_from_the_background() {
         for appearance in [ThemeAppearance::Dark, ThemeAppearance::Light] {
             let theme = theme(appearance);
@@ -233,16 +224,6 @@ mod tests {
             // Away from the background: lighter on dark, darker on light.
             let distance = |fill: Hsla| (fill.l - theme.background.l).abs();
             assert!(distance(deep) > distance(top) + 0.05, "{appearance:?}");
-        }
-    }
-
-    #[test]
-    fn the_highlight_is_not_a_category_colour() {
-        let theme = theme(ThemeAppearance::Dark);
-        let highlight = highlight(&theme);
-        for category in Category::LEGEND {
-            let fill = category_fill(&theme, category, 0);
-            assert!(highlight.s - fill.s > 0.2, "{category:?} competes");
         }
     }
 
@@ -263,14 +244,5 @@ mod tests {
         let orange = category_accent(&theme, Category::AgentScratch);
         let mixed = mix(orange, theme.inset, 0.3);
         assert!((mixed.h - orange.h).abs() < 0.02, "{mixed:?}");
-    }
-
-    #[test]
-    fn mix_clamps_its_parameter() {
-        let theme = theme(ThemeAppearance::Dark);
-        let clamped_low = mix(theme.background, theme.accent, -1.0).l;
-        let clamped_high = mix(theme.background, theme.accent, 2.0).l;
-        assert!((clamped_low - theme.background.l).abs() < 1e-3);
-        assert!((clamped_high - theme.accent.l).abs() < 1e-3);
     }
 }

@@ -24,6 +24,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
@@ -92,7 +93,7 @@ jobs:
       # clippy's new lints are a change to make on purpose, not by surprise.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -127,7 +128,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -166,7 +167,7 @@ jobs:
       # beyond the Windows SDK the runner already has.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -264,7 +265,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -285,7 +286,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
 
       - uses: Swatinem/rust-cache@v2
         with:

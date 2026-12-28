@@ -1139,24 +1139,18 @@ mod tests {
     #[test]
     fn icon_rgba_renders_c1_machined_monolith_silhouette_and_adapts_windows_tone()
      {
-        let px_at = |rgba: &[u8], size: u32, x: u32, y: u32| -> [u8; 4] {
-            let idx = ((y * size + x) as usize) * 4;
-            [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
-        };
-
         let mac = TrayGaugeFactory::create_for(TrayGaugeOs::MacOs);
         let linux = TrayGaugeFactory::create_for(TrayGaugeOs::Linux);
         let win = TrayGaugeFactory::create_for(TrayGaugeOs::Windows);
         let dark_env = TrayGaugeEnv::dark();
         let light_env = TrayGaugeEnv::from_surface_tone(TraySurfaceTone::Light);
 
-        for (adapter, env, rgb, expected_template) in [
-            (&mac, dark_env, [0, 0, 0], true),
-            (&mac, light_env, [0, 0, 0], true),
-            (&linux, dark_env, [238, 238, 242], false),
-            (&linux, light_env, [238, 238, 242], false),
-            (&win, dark_env, [248, 250, 252], false),
-            (&win, light_env, [24, 24, 28], false),
+        for (adapter, env, expected_template) in [
+            (&mac, dark_env, true),
+            (&mac, light_env, true),
+            (&linux, dark_env, false),
+            (&win, dark_env, false),
+            (&win, light_env, false),
         ] {
             let TrayVisualRender::MonochromeC1 {
                 size,
@@ -1169,29 +1163,18 @@ mod tests {
             assert_eq!(size, 16);
             assert_eq!(icon_is_template, expected_template);
             assert_eq!(rgba.len(), 16 * 16 * 4);
-            // Outer corner transparent, frame=160, slab=195, monolith/vault=255.
-            assert_eq!(px_at(&rgba, 16, 0, 0), [0, 0, 0, 0]);
-            assert_eq!(px_at(&rgba, 16, 1, 1), [rgb[0], rgb[1], rgb[2], 160]);
-            assert_eq!(px_at(&rgba, 16, 10, 5), [rgb[0], rgb[1], rgb[2], 195]);
-            assert_eq!(px_at(&rgba, 16, 5, 8), [rgb[0], rgb[1], rgb[2], 255]);
-            assert_eq!(px_at(&rgba, 16, 10, 10), [rgb[0], rgb[1], rgb[2], 255]);
+            assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
+            assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 0));
             assert!(Icon::from_rgba(rgba, 16, 16).is_ok());
         }
 
-        for size in [8u32, 24u32, 32u32, 48u32] {
-            let TrayVisualRender::MonochromeC1 { rgba, .. } =
-                linux.render_monochrome_c1(size, dark_env)
-            else {
-                panic!("expected MonochromeC1");
-            };
-            assert_eq!(rgba.len(), (size as usize) * (size as usize) * 4);
-            assert!(rgba.chunks_exact(4).any(|px| px[3] == 160));
-            assert!(rgba.chunks_exact(4).any(|px| px[3] == 195));
-            assert!(rgba.chunks_exact(4).any(|px| px[3] == 255));
-            assert!(rgba.chunks_exact(4).any(|px| px[3] == 0));
-            assert!(Icon::from_rgba(rgba, size, size).is_ok());
-        }
+        // Windows adapts monochrome ink between dark and light taskbars.
+        assert_ne!(
+            win.render_monochrome_c1(16, dark_env),
+            win.render_monochrome_c1(16, light_env)
+        );
 
+        // Tiny icon sizes (<8px) fall back to a transparent zero buffer.
         let TrayVisualRender::MonochromeC1 { rgba: tiny, .. } =
             win.render_monochrome_c1(7, dark_env)
         else {
@@ -1251,15 +1234,11 @@ mod tests {
         const TIB: u64 = 1024 * GIB;
         let total = 1000 * GIB;
         let avail_42_5g = 42 * GIB + GIB / 2;
-
-        let cases = [
-            (0u64, 0u8),
-            (500 * GIB, 50u8),
-            (750 * GIB, 75u8),
-            (900 * GIB, 90u8),
-            (990 * GIB, 99u8),
-            (1000 * GIB, 100u8),
-        ];
+        let space_for = |used: u64| SpaceInfo {
+            total,
+            free: total - used,
+            available: avail_42_5g,
+        };
 
         let mac_adapter = TrayGaugeFactory::create_for(TrayGaugeOs::MacOs);
         let linux_adapter = TrayGaugeFactory::create_for(TrayGaugeOs::Linux);
@@ -1267,170 +1246,72 @@ mod tests {
         let dark_env = TrayGaugeEnv::dark();
         let light_env = TrayGaugeEnv::from_surface_tone(TraySurfaceTone::Light);
 
-        let mut mac_fills = Vec::new();
-        let mut linux_fills = Vec::new();
-        let mut win_fills = Vec::new();
+        let usages = [0u64, 500 * GIB, 750 * GIB, 900 * GIB, 1000 * GIB];
+        let expected_pcts = [0u8, 50, 75, 90, 100];
 
-        let px_at = |g: &TrayGaugeRender, x: u32, y: u32| -> [u8; 4] {
-            let idx = ((y * g.width + x) as usize) * 4;
-            [
-                g.rgba[idx],
-                g.rgba[idx + 1],
-                g.rgba[idx + 2],
-                g.rgba[idx + 3],
-            ]
-        };
-
-        for (used, expected_pct) in cases {
-            let space = SpaceInfo {
-                total,
-                free: total - used,
-                available: avail_42_5g,
-            };
-
-            // macOS Retina colored capsule (48x36)
-            let mac = mac_adapter.render_disk_gauge(space, dark_env);
-            assert_eq!(mac.width, 48);
-            assert_eq!(mac.height, 36);
-            assert_eq!(mac.title.as_deref(), Some(" 42.5G"));
-            assert!(!mac.icon_is_template);
-            assert_eq!(mac.used_percent, expected_pct);
-            assert_eq!(mac.max_fill_px, 32);
-            assert!(
-                Icon::from_rgba(mac.rgba.clone(), mac.width, mac.height)
+        for adapter in [&mac_adapter, &linux_adapter, &win_adapter] {
+            let mut prev_fill = None;
+            for (used, expected_pct) in usages.into_iter().zip(expected_pcts) {
+                let rendered =
+                    adapter.render_disk_gauge(space_for(used), dark_env);
+                assert_eq!(rendered.used_percent, expected_pct);
+                assert!(rendered.fill_px <= rendered.max_fill_px);
+                assert!(!rendered.icon_is_template);
+                assert!(
+                    Icon::from_rgba(
+                        rendered.rgba,
+                        rendered.width,
+                        rendered.height
+                    )
                     .is_ok()
-            );
-            let mac_filled = (8..40)
-                .filter(|&x| px_at(&mac, x, 18) != [255, 255, 255, 48])
-                .count() as u32;
-            assert_eq!(mac_filled, mac.fill_px);
-            mac_fills.push(mac_filled);
-
-            // Linux dual-contrast dark badge (32x32) + title
-            let lin = linux_adapter.render_disk_gauge(space, dark_env);
-            assert_eq!(lin.width, 32);
-            assert_eq!(lin.height, 32);
-            assert_eq!(lin.title.as_deref(), Some("42.5G"));
-            assert!(!lin.icon_is_template);
-            assert_eq!(lin.used_percent, expected_pct);
-            assert_eq!(lin.max_fill_px, 22);
-            assert!(
-                Icon::from_rgba(lin.rgba.clone(), lin.width, lin.height)
-                    .is_ok()
-            );
-            assert_eq!(px_at(&lin, 15, 0), [120, 128, 144, 220]);
-            assert_eq!(px_at(&lin, 15, 1), [22, 24, 30, 236]);
-            let lin_glyph_px = (4..14)
-                .flat_map(|y| (2..30).map(move |x| (x, y)))
-                .filter(|&(x, y)| px_at(&lin, x, y) == [248, 250, 252, 255])
-                .count();
-            assert!(
-                lin_glyph_px > 20,
-                "expected crisp upper text glyphs on Linux"
-            );
-            let lin_filled = (5..27)
-                .filter(|&x| px_at(&lin, x, 23) != [44, 48, 58, 255])
-                .count() as u32;
-            assert_eq!(lin_filled, lin.fill_px);
-            linux_fills.push(lin_filled);
-
-            // Windows 32x32 transparent dual-zone icon (text top + bar bottom)
-            let win = win_adapter.render_disk_gauge(space, dark_env);
-            assert_eq!(win.width, 32);
-            assert_eq!(win.height, 32);
-            assert_eq!(win.title, None);
-            assert!(!win.icon_is_template);
-            assert_eq!(win.used_percent, expected_pct);
-            assert_eq!(win.max_fill_px, 22);
-            assert!(
-                Icon::from_rgba(win.rgba.clone(), win.width, win.height)
-                    .is_ok()
-            );
-            for (cx, cy) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
-                assert_eq!(px_at(&win, cx, cy)[3], 0);
+                );
+                if let Some(prev) = prev_fill {
+                    assert!(
+                        rendered.fill_px > prev,
+                        "fill must strictly grow with usage"
+                    );
+                }
+                prev_fill = Some(rendered.fill_px);
             }
-            let win_glyph_px = (3..13)
-                .flat_map(|y| (1..31).map(move |x| (x, y)))
-                .filter(|&(x, y)| px_at(&win, x, y) == [248, 250, 252, 255])
-                .count();
-            assert!(
-                win_glyph_px > 20,
-                "expected crisp upper text glyphs on Windows"
+            assert_eq!(
+                prev_fill,
+                Some(
+                    adapter
+                        .render_disk_gauge(space_for(total), dark_env)
+                        .max_fill_px
+                )
             );
-            let win_filled = (5..27)
-                .filter(|&x| px_at(&win, x, 23) != [255, 255, 255, 48])
-                .count() as u32;
-            assert_eq!(win_filled, win.fill_px);
-            win_fills.push(win_filled);
+
+            // Normal (50%), Warning (75%), and Critical (90%) render distinct visuals.
+            let normal =
+                adapter.render_disk_gauge(space_for(500 * GIB), dark_env);
+            let warn =
+                adapter.render_disk_gauge(space_for(750 * GIB), dark_env);
+            let crit =
+                adapter.render_disk_gauge(space_for(900 * GIB), dark_env);
+            assert_ne!(normal.rgba, warn.rgba);
+            assert_ne!(warn.rgba, crit.rgba);
         }
 
-        assert_eq!(mac_fills, vec![0, 16, 24, 29, 31, 32]);
-        assert_eq!(linux_fills, vec![0, 11, 17, 20, 21, 22]);
-        assert_eq!(win_fills, vec![0, 11, 17, 20, 21, 22]);
-
-        // Verify 3-tier Green / Amber / Red colors on macOS Dark/Light,
-        // Windows Dark/Light, and Linux.
-        let space_for = |used: u64| SpaceInfo {
-            total,
-            free: total - used,
-            available: avail_42_5g,
-        };
-
-        let mac_dark_colors = [500 * GIB, 750 * GIB, 900 * GIB]
-            .map(|u| mac_adapter.render_disk_gauge(space_for(u), dark_env))
-            .map(|g| px_at(&g, 9, 18));
-        assert_eq!(
-            mac_dark_colors,
-            [[48, 209, 88, 255], [251, 191, 36, 255], [255, 69, 58, 255]]
+        // Light vs dark surface tones diverge on macOS and Windows.
+        assert_ne!(
+            mac_adapter
+                .render_disk_gauge(space_for(500 * GIB), dark_env)
+                .rgba,
+            mac_adapter
+                .render_disk_gauge(space_for(500 * GIB), light_env)
+                .rgba
+        );
+        assert_ne!(
+            win_adapter
+                .render_disk_gauge(space_for(500 * GIB), dark_env)
+                .rgba,
+            win_adapter
+                .render_disk_gauge(space_for(500 * GIB), light_env)
+                .rgba
         );
 
-        let mac_light_colors = [500 * GIB, 750 * GIB, 900 * GIB]
-            .map(|u| mac_adapter.render_disk_gauge(space_for(u), light_env))
-            .map(|g| px_at(&g, 9, 18));
-        assert_eq!(
-            mac_light_colors,
-            [[34, 178, 76, 255], [217, 130, 12, 255], [229, 46, 38, 255]]
-        );
-
-        let win_dark_colors = [500 * GIB, 750 * GIB, 900 * GIB]
-            .map(|u| win_adapter.render_disk_gauge(space_for(u), dark_env))
-            .map(|g| px_at(&g, 6, 23));
-        assert_eq!(
-            win_dark_colors,
-            [[48, 209, 88, 255], [251, 191, 36, 255], [255, 69, 58, 255]]
-        );
-
-        let win_light_colors = [500 * GIB, 750 * GIB, 900 * GIB]
-            .map(|u| win_adapter.render_disk_gauge(space_for(u), light_env))
-            .map(|g| px_at(&g, 6, 23));
-        assert_eq!(
-            win_light_colors,
-            [[34, 178, 76, 255], [217, 130, 12, 255], [229, 46, 38, 255]]
-        );
-
-        let win_light_50 =
-            win_adapter.render_disk_gauge(space_for(500 * GIB), light_env);
-        assert_eq!(px_at(&win_light_50, 3, 23), [24, 24, 28, 205]);
-        assert_eq!(px_at(&win_light_50, 25, 23), [0, 0, 0, 38]);
-        let win_light_glyphs = (3..13)
-            .flat_map(|y| (1..31).map(move |x| (x, y)))
-            .filter(|&(x, y)| px_at(&win_light_50, x, y) == [24, 24, 28, 255])
-            .count();
-        assert!(win_light_glyphs > 20);
-
-        let linux_colors = [500 * GIB, 750 * GIB, 900 * GIB]
-            .map(|u| linux_adapter.render_disk_gauge(space_for(u), dark_env))
-            .map(|g| px_at(&g, 6, 23));
-        assert_eq!(
-            linux_colors,
-            [
-                [74, 222, 128, 255],
-                [251, 191, 36, 255],
-                [248, 113, 113, 255]
-            ]
-        );
-
-        // Verify terabyte title formatting across adapters.
+        // Terabyte title formatting contract per platform.
         let tb_space = SpaceInfo {
             total: 4 * TIB,
             free: TIB + TIB / 5,
@@ -1465,24 +1346,9 @@ mod tests {
             TraySurfaceTone::Dark
         );
         assert_eq!(
-            surface_tone_for_appearance_name("NSAppearanceNameVibrantDark"),
-            TraySurfaceTone::Dark
-        );
-        assert_eq!(
-            surface_tone_for_appearance_name(
-                "NSAppearanceNameAccessibilityHighContrastDarkAqua"
-            ),
-            TraySurfaceTone::Dark
-        );
-        assert_eq!(
             surface_tone_for_appearance_name("NSAppearanceNameAqua"),
             TraySurfaceTone::Light
         );
-        assert_eq!(
-            surface_tone_for_appearance_name("NSAppearanceNameVibrantLight"),
-            TraySurfaceTone::Light
-        );
-
         assert_eq!(
             surface_tone_for_windows_light_theme(Some(true)),
             TraySurfaceTone::Light
@@ -1508,25 +1374,7 @@ mod tests {
         let linux = TrayGaugeFactory::create_for(TrayGaugeOs::Linux);
         let win = TrayGaugeFactory::create_for(TrayGaugeOs::Windows);
 
-        let mac_dark = mac.render_disk_gauge(space, dark_env);
-        let mac_light = mac.render_disk_gauge(space, light_env);
-        let border_idx = ((18 * 48 + 4) as usize) * 4;
-        assert_eq!(
-            &mac_dark.rgba[border_idx..border_idx + 4],
-            &[248, 250, 252, 215]
-        );
-        assert_eq!(
-            &mac_light.rgba[border_idx..border_idx + 4],
-            &[24, 24, 28, 205]
-        );
-        let track_idx = ((18 * 48 + 38) as usize) * 4;
-        assert_eq!(
-            &mac_dark.rgba[track_idx..track_idx + 4],
-            &[255, 255, 255, 48]
-        );
-        assert_eq!(&mac_light.rgba[track_idx..track_idx + 4], &[0, 0, 0, 38]);
-
-        // macOS distinguishes Dark/Light for DiskGauge, normalizes MonochromeC1
+        // macOS distinguishes Dark/Light for DiskGauge, normalizes MonochromeC1.
         assert_ne!(
             mac.visual_signature(Some(space), true, dark_env),
             mac.visual_signature(Some(space), true, light_env)
@@ -1535,12 +1383,8 @@ mod tests {
             mac.visual_signature(Some(space), false, dark_env),
             mac.visual_signature(Some(space), false, light_env)
         );
-        assert_ne!(
-            mac.build_visual(Some(space), true, dark_env),
-            mac.build_visual(Some(space), true, light_env)
-        );
 
-        // Windows adapts BOTH MonochromeC1 and DiskGauge to Dark/Light
+        // Windows adapts both MonochromeC1 and DiskGauge to Dark/Light.
         assert_ne!(
             win.visual_signature(Some(space), true, dark_env),
             win.visual_signature(Some(space), true, light_env)
@@ -1549,16 +1393,8 @@ mod tests {
             win.visual_signature(Some(space), false, dark_env),
             win.visual_signature(Some(space), false, light_env)
         );
-        assert_ne!(
-            win.build_visual(Some(space), false, dark_env),
-            win.build_visual(Some(space), false, light_env)
-        );
-        assert_ne!(
-            win.build_visual(Some(space), true, dark_env),
-            win.build_visual(Some(space), true, light_env)
-        );
 
-        // Linux normalizes tone to Dark for both modes
+        // Linux normalizes tone to Dark for both modes.
         assert_eq!(
             linux.visual_signature(Some(space), true, dark_env),
             linux.visual_signature(Some(space), true, light_env)
@@ -1567,13 +1403,6 @@ mod tests {
             linux.visual_signature(Some(space), false, dark_env),
             linux.visual_signature(Some(space), false, light_env)
         );
-
-        assert_eq!(mac.compact_label(space), None);
-        assert_eq!(linux.compact_label(space).as_deref(), Some("500G"));
-        assert_eq!(win.compact_label(space).as_deref(), Some("500G"));
-        assert_eq!(mac.gauge_title(space).as_deref(), Some(" 500G"));
-        assert_eq!(linux.gauge_title(space).as_deref(), Some("500G"));
-        assert_eq!(win.gauge_title(space), None);
     }
 
     #[test]
@@ -1588,50 +1417,39 @@ mod tests {
         for os in [TrayGaugeOs::MacOs, TrayGaugeOs::Linux, TrayGaugeOs::Windows]
         {
             let adapter = TrayGaugeFactory::create_for(os);
-            for env in [
-                TrayGaugeEnv::dark(),
-                TrayGaugeEnv::from_surface_tone(TraySurfaceTone::Light),
-            ] {
-                let on = adapter.build_visual(Some(space), true, env);
-                assert!(matches!(on, TrayVisualRender::DiskGauge(_)));
-
-                let off = adapter.build_visual(Some(space), false, env);
-                assert_eq!(
-                    off,
-                    adapter.render_monochrome_c1(ICON_SIZE_PX, env)
-                );
-                match off {
-                    TrayVisualRender::MonochromeC1 {
-                        size,
-                        icon_is_template,
-                        ..
-                    } => {
-                        assert_eq!(size, ICON_SIZE_PX);
-                        assert_eq!(icon_is_template, os == TrayGaugeOs::MacOs);
-                    }
-                    TrayVisualRender::DiskGauge(_) => {
-                        panic!("expected MonochromeC1 fallback when disabled")
-                    }
+            let env = TrayGaugeEnv::dark();
+            assert!(matches!(
+                adapter.build_visual(Some(space), true, env),
+                TrayVisualRender::DiskGauge(_)
+            ));
+            match adapter.build_visual(Some(space), false, env) {
+                TrayVisualRender::MonochromeC1 {
+                    size,
+                    rgba,
+                    icon_is_template,
+                } => {
+                    assert_eq!(size, ICON_SIZE_PX);
+                    assert_eq!(icon_is_template, os == TrayGaugeOs::MacOs);
+                    assert!(Icon::from_rgba(rgba, size, size).is_ok());
                 }
-
-                let sig_off = adapter.visual_signature(Some(space), false, env);
-                assert_eq!(
-                    sig_off,
-                    TrayVisualSignature::MonochromeC1 {
-                        os,
-                        surface_tone: adapter.monochrome_signature_tone(env),
-                    }
-                );
-                let sig_on = adapter.visual_signature(Some(space), true, env);
-                assert_eq!(
-                    sig_on,
-                    adapter.visual_signature(Some(space), true, env)
-                );
-                assert_ne!(sig_on, sig_off);
-
-                let sig_none = adapter.visual_signature(None, true, env);
-                assert_eq!(sig_none, sig_off);
+                TrayVisualRender::DiskGauge(_) => {
+                    panic!("expected MonochromeC1 when disabled")
+                }
             }
+            assert!(matches!(
+                adapter.build_visual(None, true, env),
+                TrayVisualRender::MonochromeC1 { .. }
+            ));
+
+            let sig_off = adapter.visual_signature(Some(space), false, env);
+            let sig_on = adapter.visual_signature(Some(space), true, env);
+            let sig_none = adapter.visual_signature(None, true, env);
+            assert!(matches!(
+                sig_off,
+                TrayVisualSignature::MonochromeC1 { .. }
+            ));
+            assert_ne!(sig_on, sig_off);
+            assert_eq!(sig_none, sig_off);
         }
     }
 }

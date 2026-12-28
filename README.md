@@ -102,7 +102,7 @@ On Windows 10 or 11 (`x86_64` or `aarch64`), download from the [latest release](
 
 ### Build from Source & Verify Downloads
 
-Building requires **Rust 1.97 or newer** (pinned in `rust-toolchain.toml` via [rustup](https://rustup.rs)).
+Building requires **Rust 1.100.1 or newer** (pinned in `rust-toolchain.toml` via [rustup](https://rustup.rs)).
 
 - **macOS & Linux** (Linux also requires a Wayland or X11 session with a Vulkan-capable GPU; both macOS and Linux use the `musl` stdlib targets below to embed static Linux SSH scanners during `make install` / `make bundle` with no C cross-compiler required):
   ```sh

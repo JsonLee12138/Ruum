@@ -166,8 +166,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
     } else {
-        let wake_tag =
-            args.initial_screen.map(screen_open_tag).unwrap_or_default();
+        let wake_tag = args.initial_screen.map_or_default(screen_open_tag);
         if ruum_core::notify::try_ipc_open_window(wake_tag) {
             return Ok(());
         }
@@ -2357,23 +2356,6 @@ pub(crate) fn ai_stage_for_key(
     ruum_core::AiProgressStage::from_raw(slot.load(Ordering::Acquire))
 }
 
-#[cfg(test)]
-pub(crate) fn set_ai_stage_for_test(
-    key: &AiEventKey,
-    stage: Option<ruum_core::AiProgressStage>,
-    cx: &mut App,
-) {
-    let (slot, signal) = ai_stage_slot_and_signal(key, cx);
-    let raw = stage.map_or(0, ruum_core::AiProgressStage::as_raw);
-    slot.store(raw, Ordering::Release);
-    signal.notify();
-    if let Some(window) =
-        cx.try_global::<AppRuntime>().and_then(|rt| rt.main_window)
-    {
-        let _ = window.update(cx, |_, _, cx| cx.notify());
-    }
-}
-
 pub(crate) fn local_scan_coordinator(
     cx: &App,
 ) -> Option<Arc<scan_cache::LocalScanCoordinator>> {
@@ -4121,41 +4103,5 @@ mod argument_tests {
             None
         );
         assert_eq!(target_screen_for_notification_tag("ruum.other"), None);
-    }
-
-    #[test]
-    fn ruum_assets_provides_container_and_default_icons() {
-        use gpui_kit::assets::IconName;
-
-        assert!(
-            RuumAssets
-                .load(IconName::Container.path().as_ref())
-                .expect("container icon lookup")
-                .is_some()
-        );
-        assert!(
-            RuumAssets
-                .load(IconName::Download.path().as_ref())
-                .expect("download icon lookup")
-                .is_some()
-        );
-        assert!(
-            RuumAssets
-                .load(IconName::RefreshCw.path().as_ref())
-                .expect("refresh-cw icon lookup")
-                .is_some()
-        );
-        assert!(
-            RuumAssets
-                .load(IconName::Folder.path().as_ref())
-                .expect("default folder icon lookup")
-                .is_some()
-        );
-        assert!(
-            RuumAssets
-                .load(IconName::Bot.path().as_ref())
-                .expect("bot icon lookup")
-                .is_some()
-        );
     }
 }

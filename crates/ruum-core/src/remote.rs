@@ -2088,45 +2088,56 @@ mod tests {
 
         // 2. Old helper rejecting Space protocol triggers depth-0 Scan fallback
         //    and drains the entire stream to `"done"` (no SIGPIPE).
-        let drained_path = fallback_drained.display().to_string();
-        let fallback_report = RemoteSpace::check_with_jobs(
-            || {
-                let mut cmd = Command::new("sh");
-                cmd.args([
-                    "-c",
-                    "read -r _req; \
-                     echo 'Error: Custom { kind: InvalidData, error: Error(\"data did not match any variant of untagged enum Operation\", line: 1, column: 2) }' >&2; \
-                     exit 1",
-                ]);
-                RemoteSpace::spawn_space(cmd, "dev", None, None)
-            },
-            || {
-                let mut cmd = Command::new("sh");
-                let script = format!(
-                    "read -r req; \
-                     case \"$req\" in *'\"max_depth\":0'*) ;; *) exit 2;; esac; \
-                     printf '{{\"version\":1,\"root\":\"/home/dev\",\"home\":\"/home/dev\",\"disk_root\":\"/\",\"space\":{{\"total\":2000,\"free\":900,\"available\":800}},\"platform\":\"linux\",\"identity\":null}}\\n'; \
-                     printf '[\"child\",1,128,1,0,false,0]\\n'; \
-                     printf '[\"dev\",0,0,0,0,false,1]\\n'; \
-                     printf '\"done\"\\n'; \
-                     printf 'drained\\n' > '{drained_path}'"
-                );
-                cmd.args(["-c", &script]);
-                RemoteScan::spawn_command(cmd, "dev", &RemoteSpace::fallback_request(None))
-            },
-        )
-        .unwrap();
-        assert_eq!(fallback_report.space.available, 800);
-        assert_eq!(fallback_report.root, PathBuf::from("/home/dev"));
-        assert!(fallback_drained.exists());
+        for err_msg in [
+            "Error: Custom { kind: InvalidData, error: Error(\"data did not match any variant of untagged enum Operation\", line: 1, column: 2) }",
+            "unsupported space check version",
+        ] {
+            let _ = std::fs::remove_file(&fallback_drained);
+            let drained_path = fallback_drained.display().to_string();
+            let fallback_report = RemoteSpace::check_with_jobs(
+                || {
+                    let mut cmd = Command::new("sh");
+                    cmd.args([
+                        "-c",
+                        &format!("read -r _req; echo '{err_msg}' >&2; exit 1"),
+                    ]);
+                    RemoteSpace::spawn_space(cmd, "dev", None, None)
+                },
+                || {
+                    let mut cmd = Command::new("sh");
+                    let script = format!(
+                        "read -r req; \
+                         case \"$req\" in *'\"max_depth\":0'*) ;; *) exit 2;; esac; \
+                         printf '{{\"version\":1,\"root\":\"/home/dev\",\"home\":\"/home/dev\",\"disk_root\":\"/\",\"space\":{{\"total\":2000,\"free\":900,\"available\":800}},\"platform\":\"linux\",\"identity\":null}}\\n'; \
+                         printf '[\"child\",1,128,1,0,false,0]\\n'; \
+                         printf '[\"dev\",0,0,0,0,false,1]\\n'; \
+                         printf '\"done\"\\n'; \
+                         printf 'drained\\n' > '{drained_path}'"
+                    );
+                    cmd.args(["-c", &script]);
+                    RemoteScan::spawn_command(
+                        cmd,
+                        "dev",
+                        &RemoteSpace::fallback_request(None),
+                    )
+                },
+            )
+            .unwrap();
+            assert_eq!(fallback_report.space.available, 800);
+            assert_eq!(fallback_report.root, PathBuf::from("/home/dev"));
+            assert!(fallback_drained.exists(), "did not drain for {err_msg}");
+        }
 
-        // 3. SSH auth / host key / network / missing helper errors NEVER fall back.
+        // 3. SSH auth / host key / network / handshake / missing helper errors NEVER fall back.
         for err_stderr in [
             "Permission denied (publickey,password).",
             "Host key verification failed.",
             "ssh: connect to host 10.0.0.1 port 22: Connection refused",
             "ruum-scan: command not found",
             "/bin/sh: not found",
+            "unexpected SSH deployment handshake (missing field)",
+            "incomplete SSH deployment handshake",
+            "/bin/sh: not found (missing field)",
         ] {
             let err = RemoteSpace::check_with_jobs(
                 || {
@@ -2267,9 +2278,9 @@ mod tests {
 
     #[cfg(unix)]
     fn find_shell_in_path(name: &str) -> Option<PathBuf> {
-        let mut dirs = std::env::var_os("PATH")
-            .map(|val| std::env::split_paths(&val).collect::<Vec<_>>())
-            .unwrap_or_default();
+        let mut dirs = std::env::var_os("PATH").map_or_default(|val| {
+            std::env::split_paths(&val).collect::<Vec<_>>()
+        });
         for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
             let p = PathBuf::from(extra);
             if !dirs.contains(&p) {
@@ -2665,53 +2676,5 @@ mod tests {
             "{missing_sha}"
         );
         assert!(!missing_sha.contains("Install ruum-scan"), "{missing_sha}");
-    }
-
-    #[test]
-    fn is_unsupported_space_error_rejects_handshake_and_missing_bin_sh() {
-        let non_fallback_errors = [
-            ssh_error(
-                "dev",
-                "",
-                &io::Error::other("unexpected SSH deployment handshake"),
-            ),
-            ssh_error(
-                "dev",
-                "",
-                &io::Error::other("incomplete SSH deployment handshake"),
-            ),
-            ssh_error(
-                "dev",
-                "/bin/sh: not found",
-                &io::Error::other("incomplete SSH deployment handshake"),
-            ),
-            ssh_error(
-                "dev",
-                "No such file or directory: /bin/sh",
-                &io::Error::other("SSH exited with 127"),
-            ),
-            ssh_error(
-                "dev",
-                "'/bin/sh' is not recognized",
-                &io::Error::other("SSH exited with 1"),
-            ),
-            io::Error::other(
-                "unexpected SSH deployment handshake (missing field)",
-            ),
-            io::Error::other("/bin/sh: not found (missing field)"),
-        ];
-        for err in &non_fallback_errors {
-            assert!(
-                !is_unsupported_space_error(err),
-                "must not fall back for: {err}"
-            );
-        }
-
-        assert!(is_unsupported_space_error(&io::Error::other(
-            "data did not match any variant of untagged enum Operation"
-        )));
-        assert!(is_unsupported_space_error(&io::Error::other(
-            "unsupported space check version"
-        )));
     }
 }

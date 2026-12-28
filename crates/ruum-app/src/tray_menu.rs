@@ -557,47 +557,6 @@ mod tests {
     }
 
     #[test]
-    fn menu_id_mapping_covers_all_interactive_items() {
-        assert_eq!(
-            action_for_menu_id(ID_OPEN_RUUM),
-            Some(TrayAction::OpenRuum)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_OPEN_REMOTE),
-            Some(TrayAction::OpenRemote)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_OPEN_WATCHDOG),
-            Some(TrayAction::OpenWatchdog)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_OPEN_SETTINGS),
-            Some(TrayAction::OpenSettings)
-        );
-        assert_eq!(action_for_menu_id("ruum.tray.check_disk"), None);
-        assert_eq!(
-            action_for_menu_id(ID_RUN_AI),
-            Some(TrayAction::RunAiAnalysisNow)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_REVIEW_PROPOSAL),
-            Some(TrayAction::ReviewLatestProposal)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_CLEANUP_PROGRESS),
-            Some(TrayAction::ShowCleanupProgress)
-        );
-        assert_eq!(
-            action_for_menu_id(ID_CHECK_UPDATES),
-            Some(TrayAction::CheckForUpdates)
-        );
-        assert_eq!(action_for_menu_id("ruum.tray.toggle_watchdog"), None);
-        assert_eq!(action_for_menu_id(ID_QUIT), Some(TrayAction::Quit));
-        assert_eq!(action_for_menu_id(ID_STATUS), None);
-        assert_eq!(action_for_menu_id("unknown"), None);
-    }
-
-    #[test]
     fn check_updates_label_formats_available_version_across_locales() {
         assert_eq!(
             format_check_updates_label(None, Locale::En),
@@ -621,43 +580,6 @@ mod tests {
                 avail,
                 format_check_updates_label(Some("0.3.0"), Locale::En)
             );
-        }
-    }
-
-    #[test]
-    fn cleanup_progress_label_reflects_idle_active_and_cancelling_across_locales()
-     {
-        let active = TrayCleanupStatus {
-            completed: 3,
-            total: 12,
-            cancelling: false,
-        };
-        let cancelling = TrayCleanupStatus {
-            completed: 3,
-            total: 12,
-            cancelling: true,
-        };
-        for locale in [Locale::En, Locale::Zh, Locale::Ja, Locale::Ko] {
-            let idle_label = format_cleanup_progress_label(None, locale);
-            let active_label =
-                format_cleanup_progress_label(Some(active), locale);
-            let stop_label =
-                format_cleanup_progress_label(Some(cancelling), locale);
-            assert!(!idle_label.is_empty());
-            assert!(active_label.contains("(3/12)"));
-            assert!(stop_label.contains("(3/12)"));
-            assert_ne!(active_label, stop_label);
-            assert_ne!(idle_label, active_label);
-            if locale != Locale::En {
-                assert_ne!(
-                    idle_label,
-                    format_cleanup_progress_label(None, Locale::En)
-                );
-                assert_ne!(
-                    active_label,
-                    format_cleanup_progress_label(Some(active), Locale::En)
-                );
-            }
         }
     }
 

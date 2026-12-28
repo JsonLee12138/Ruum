@@ -831,10 +831,7 @@ impl WindowsUpdateAdapter {
         else {
             return false;
         };
-        let exe_dir = exe_path
-            .parent()
-            .map(normalize_windows_str)
-            .unwrap_or_default();
+        let exe_dir = exe_path.parent().map_or_default(normalize_windows_str);
         for hive in ["HKCU", "HKLM"] {
             let full = format!("{hive}\\{subkey}");
             let Ok(out) = Command::new("reg.exe")

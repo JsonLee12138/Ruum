@@ -27,7 +27,7 @@ tasks:
   clippy    clippy --workspace --all-targets -- -D warnings
   machete   cargo machete (checks for unused dependencies)
   test      cargo test --workspace
-  ci        lint, then test
+  ci        lint, machete, then test
   portable  Linux: desktop executable with static x86_64/ARM64 scanners
   scanner-pack [--out <path>] [--strict]
             cross-compile static Linux scanners into ruum-scan-linux.pack
@@ -67,7 +67,7 @@ fn main() -> ExitCode {
         "clippy" => clippy(),
         "machete" => machete(),
         "test" => test(),
-        "ci" => lint().and_then(|()| test()),
+        "ci" => lint().and_then(|()| machete()).and_then(|()| test()),
         "bundle" => bundle::bundle(rest),
         "package" => package::package(rest),
         "portable" => portable::build(),

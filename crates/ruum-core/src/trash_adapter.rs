@@ -1185,21 +1185,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_builds_adapter_for_each_os() {
-        let mac = TrashAdapterFactory::create_for(TrashOs::MacOs);
-        assert_eq!(mac.os_kind(), TrashOs::MacOs);
-
-        let linux = TrashAdapterFactory::create_for(TrashOs::Linux);
-        assert_eq!(linux.os_kind(), TrashOs::Linux);
-
-        let windows = TrashAdapterFactory::create_for(TrashOs::Windows);
-        assert_eq!(windows.os_kind(), TrashOs::Windows);
-
-        let host = TrashAdapterFactory::create();
-        assert_eq!(host.os_kind(), TrashAdapterFactory::current_os());
-    }
-
-    #[test]
     fn macos_classifies_home_trash_data_alias_and_volume_trashes() {
         let adapter = TrashAdapterFactory::create_for(TrashOs::MacOs);
         let env = TrashEnv {

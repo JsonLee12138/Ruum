@@ -170,3 +170,39 @@ fn snap_rect(
         Size::new((r - l).max(zero), (b - t).max(zero)),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloud_billing_qr_matrix_encodes_long_alipay_url_with_quiet_zone() {
+        assert_eq!(QUIET_MODULES, 4);
+        assert!(QrMatrix::encode("").is_err());
+        assert!(QrMatrix::encode("   ").is_err());
+
+        let alipay_url = "https://mobilecodec.alipay.com/show.htm?\
+            code=bax0123456789abcdefghijklmnopqrstuvwxyz0123456789\
+            &scene=ruum_pass_year";
+        let matrix = QrMatrix::encode(alipay_url).expect("encode alipay QR");
+        assert!(matrix.width() >= 29, "width={}", matrix.width());
+        assert_eq!(matrix.total_modules(), matrix.width() + 2 * QUIET_MODULES);
+
+        let mut dark_count = 0usize;
+        let mut light_count = 0usize;
+        for y in 0..matrix.width() {
+            for x in 0..matrix.width() {
+                if matrix.is_dark(x, y) {
+                    dark_count += 1;
+                } else {
+                    light_count += 1;
+                }
+            }
+        }
+        assert!(dark_count > 0 && light_count > 0);
+        // Finder patterns occupy top-left, top-right, bottom-left corners.
+        assert!(matrix.is_dark(0, 0));
+        assert!(matrix.is_dark(matrix.width() - 1, 0));
+        assert!(matrix.is_dark(0, matrix.width() - 1));
+    }
+}

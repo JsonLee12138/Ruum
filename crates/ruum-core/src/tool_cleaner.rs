@@ -664,7 +664,6 @@ fn npm_cache_root_for_target(
             if matches_expected(target, home, &[".npm", "_cacache"], os) {
                 return Some(PathBuf::from(parent_display_for_os(target, os)));
             }
-            None
         }
         ToolCleanerOs::Windows => {
             if matches_expected(
@@ -701,9 +700,9 @@ fn npm_cache_root_for_target(
             {
                 return Some(PathBuf::from(parent_display_for_os(target, os)));
             }
-            None
         }
     }
+    None
 }
 
 fn is_pip_cache_target(

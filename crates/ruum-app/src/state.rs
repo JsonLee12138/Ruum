@@ -852,21 +852,6 @@ pub(crate) fn build_docker_confirm_items(
     (items, None)
 }
 
-/// Build a standalone confirmation request from a saved AI cleanup proposal.
-#[cfg(test)]
-pub(crate) fn proposal_confirm_request(
-    root: PathBuf,
-    proposal: &ruum_core::watchdog_config::CleanupProposal,
-    locale: crate::i18n::Locale,
-) -> CleanupConfirmRequest {
-    proposal_confirm_request_with_docker(
-        root,
-        proposal,
-        &DockerProbeStatus::NotInstalled,
-        locale,
-    )
-}
-
 /// Build a standalone confirmation request from a saved local AI cleanup
 /// proposal and live [`DockerProbeStatus`].
 pub(crate) fn proposal_confirm_request_with_docker(
@@ -896,23 +881,6 @@ pub(crate) fn proposal_confirm_request_with_docker(
         docker_items,
         docker_permission_hint,
     }
-}
-
-/// Build a standalone confirmation request from a remote SSH AI proposal.
-#[cfg(test)]
-pub(crate) fn remote_proposal_confirm_request(
-    root: PathBuf,
-    alias: &str,
-    proposal: &ruum_core::watchdog_config::CleanupProposal,
-    locale: crate::i18n::Locale,
-) -> CleanupConfirmRequest {
-    remote_proposal_confirm_request_with_docker(
-        root,
-        alias,
-        proposal,
-        &DockerProbeStatus::NotInstalled,
-        locale,
-    )
 }
 
 /// Build a standalone confirmation request from a remote SSH AI proposal and
@@ -8471,8 +8439,7 @@ impl Ruum {
         slot: Option<&Entity<InputState>>,
         cx: &Context<'_, Self>,
     ) -> String {
-        slot.map(|input| input.read(cx).value().trim().to_owned())
-            .unwrap_or_default()
+        slot.map_or_default(|input| input.read(cx).value().trim().to_owned())
     }
 
     fn resolve_ssh_form_secret(
@@ -14800,24 +14767,6 @@ fn apply_download_to_runtime(
         );
     });
     crate::refresh_tray_update_status(cx);
-}
-
-/// Run local AI analysis on an already-fetched remote [`Snapshot`] using pure
-/// in-memory tree + Docker whitelist validation.
-#[cfg(test)]
-pub(crate) fn analyze_remote_snapshot_with_runner(
-    ai_cfg: &ruum_core::storage::AiConfig,
-    snapshot: &ruum_core::remote::Snapshot,
-    now_secs: u64,
-    runner: &dyn ruum_core::ai_cli::CommandRunner,
-) -> Result<CleanupProposal, String> {
-    analyze_remote_snapshot_with_context(
-        ai_cfg,
-        snapshot,
-        now_secs,
-        runner,
-        &ruum_core::ai::AiExecutionContext::default(),
-    )
 }
 
 /// Run local AI analysis on an already-fetched remote [`Snapshot`] with an

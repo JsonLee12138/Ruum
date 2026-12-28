@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Reusable tri-platform signed self-update engine for Rust desktop (Tauri, GPUI) and CLI apps"
 
 [lints]
@@ -16,7 +17,7 @@ ed25519-dalek = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
-tempfile = "3"
+sha2 = { workspace = true }
+tempfile = { workspace = true }
 ureq = { workspace = true }
 url = { workspace = true }

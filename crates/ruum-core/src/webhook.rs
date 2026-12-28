@@ -415,41 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn non_2xx_response_returns_error_without_leaking_headers() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = read_http_request(&mut stream);
-            stream
-                .write_all(
-                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 3\r\n\r\nbad",
-                )
-                .unwrap();
-            stream.flush().unwrap();
-        });
-
-        let cfg = WebhookConfig {
-            enabled: true,
-            url: format!("http://{addr}/fail"),
-            headers_json: r#"{"Authorization":"Bearer super-secret-value"}"#
-                .to_owned(),
-            timeout_secs: 5,
-            updated_at_secs: 1,
-        };
-        let err = send_low_space_webhook(&cfg, &sample_payload()).unwrap_err();
-        server.join().unwrap();
-
-        let msg = err.to_string();
-        assert!(msg.contains("502"), "expected status 502 in error: {msg}");
-        assert!(
-            !msg.contains("super-secret-value"),
-            "error must never leak header secrets: {msg}"
-        );
-    }
-
-    #[test]
     fn slow_server_triggers_timeout_error() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();

@@ -68,7 +68,7 @@ help:
 	@echo "  make machete     check for unused dependencies via cargo-machete"
 	@echo "  make test        core and window-harness tests"
 	@echo "  make test-ssh    real localhost SSH tests (Linux: bun, openssh)"
-	@echo "  make ci          lint, then test"
+	@echo "  make ci          lint, machete, then test"
 	@echo "  make fmt         format in place"
 	@echo "  make clean       cargo clean"
 
@@ -108,7 +108,7 @@ test:
 test-ssh:
 	bun scripts/test-ssh.ts
 
-ci: lint test
+ci: lint machete test
 
 fmt:
 	$(CARGO) xtask fmt-fix

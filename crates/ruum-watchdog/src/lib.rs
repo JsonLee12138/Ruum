@@ -723,13 +723,50 @@ mod tests {
 
     #[test]
     fn pid_file_guard_preserves_newer_pid_on_drop() {
-        let temp = tempfile::tempdir().unwrap();
-        let pid_path = temp.path().join("watchdog.pid");
-        {
-            let _guard = PidFileGuard::acquire(&pid_path);
-            assert!(pid_path.exists());
-            fs::write(&pid_path, "999999\n").unwrap();
+        struct OverwritePidProbe<'a> {
+            pid_path: &'a Path,
+            cancel: &'a AtomicBool,
         }
+
+        impl SpaceProbe for OverwritePidProbe<'_> {
+            fn probe(&self, _path: &Path) -> io::Result<SpaceSample> {
+                assert_eq!(
+                    fs::read_to_string(self.pid_path)
+                        .unwrap()
+                        .trim()
+                        .parse::<u32>()
+                        .ok(),
+                    Some(std::process::id())
+                );
+                fs::write(self.pid_path, "999999\n").unwrap();
+                self.cancel.store(true, Ordering::SeqCst);
+                Ok(SpaceSample {
+                    available_bytes: 100 * BYTES_PER_GIB,
+                    total_bytes: 200 * BYTES_PER_GIB,
+                })
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("ruum.db");
+        let pid_path = temp.path().join("watchdog.pid");
+        let svc = WatchdogConfigService::open(&db_path).unwrap();
+        svc.save_config(&WatchdogConfig {
+            enabled: true,
+            min_free_gb: 20,
+            poll_interval_secs: 60,
+            ..WatchdogConfig::default()
+        })
+        .unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let probe = OverwritePidProbe {
+            pid_path: &pid_path,
+            cancel: &cancel,
+        };
+        let sink = CapturingSink::default();
+        run_loop(&svc, temp.path(), Some(&pid_path), &cancel, &probe, &sink)
+            .unwrap();
         assert_eq!(fs::read_to_string(&pid_path).unwrap().trim(), "999999");
     }
 

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Filesystem scanning and treemap layout for ruum"
 
 [lints]
@@ -47,12 +48,11 @@ ai-dock = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono = { workspace = true }
 dunce = { workspace = true }
 ed25519-dalek = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
-interprocess = { workspace = true, optional = true }
 keyring = { workspace = true, optional = true }
 r-updater = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
@@ -62,13 +62,13 @@ rustc-hash = { workspace = true }
 rusqlite = { workspace = true, optional = true }
 ruum-watchdog = { workspace = true, optional = true }
 sentry = { workspace = true, optional = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 ssh-key = { workspace = true, optional = true }
 sys-locale = { workspace = true }
-tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
@@ -76,13 +76,15 @@ zeroize = { workspace = true, optional = true }
 
 # rustix has no filesystem calls on Windows; `windows.rs` covers them there.
 [target.'cfg(not(windows))'.dependencies]
-rustix = { version = "1.1", features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
+# Named pipe listener for the in-memory SSH agent on Windows.
+interprocess = { workspace = true, optional = true }
 # The Recycle Bin, through the shell's own file operation.
-trash = { version = "5.2.9", default-features = false, features = ["coinit_apartmentthreaded"] }
-winapi-util = "0.1.11"
-windows-sys = { version = "0.61", features = [
+trash = { workspace = true, features = ["coinit_apartmentthreaded"] }
+winapi-util = { workspace = true }
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -94,8 +96,8 @@ windows-sys = { version = "0.61", features = [
 # without asking to control Finder. Only this backend is used; the crate's
 # Linux and Windows code is not built.
 [target.'cfg(target_os = "macos")'.dependencies]
-trash = { version = "5.2.9", default-features = false }
+trash = { workspace = true }
 
 # CPU-only sampling; the GUI dependency graph already pins this version.
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
+sysinfo = { workspace = true }

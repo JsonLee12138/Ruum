@@ -701,10 +701,9 @@ mod tests {
     use std::path::Path;
     use std::sync::Mutex;
 
-    use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signature, Verifier as _};
-    use sha2::{Digest as _, Sha256};
+    use sha2::Sha256;
 
     use super::*;
     use crate::ai_cli::CommandOutput;

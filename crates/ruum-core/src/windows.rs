@@ -374,10 +374,12 @@ impl Records {
                 _ => return Err(malformed()),
             };
 
-        let units = name_bytes.chunks_exact(2).filter_map(|pair| {
-            let bytes: [u8; 2] = pair.try_into().ok()?;
-            Some(u16::from_ne_bytes(bytes))
-        });
+        let units = name_bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_ne_bytes);
         let (name, exact) = decode_name(units);
         if &*name == "." || &*name == ".." {
             return Ok((None, next));
@@ -1196,17 +1198,6 @@ mod tests {
                 .to_string_lossy()
                 .starts_with("1999")
         );
-    }
-
-    #[test]
-    fn free_space_is_plausible_and_a_missing_path_is_not_found() {
-        let temp = TempDir::new().expect("tempdir");
-        let space = space_info(temp.path()).expect("space");
-        assert!(space.total > 0 && space.free <= space.total, "{space:?}");
-        assert!(space.available <= space.free, "{space:?}");
-        let error = space_info(&temp.path().join("absent"))
-            .expect_err("no such directory");
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

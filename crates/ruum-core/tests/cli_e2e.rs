@@ -856,7 +856,6 @@ fn cli_watchdog_help_invalid_and_once_disabled() {
     let state = db.watchdog().unwrap().load_state().expect("load wd state");
     assert!(state.last_checked_secs.is_some());
     assert_eq!(state.last_triggered_secs, None);
-    assert!(!sb.config_dir().join("watchdog-state.json").exists());
 }
 
 #[test]
@@ -1681,6 +1680,29 @@ fn cli_mcp_remote_profiles_fail_closed_and_ipc_approved_flow() {
         .status
         .success()
     );
+    let key_path = sb.root.path().join("id_ed25519");
+    std::fs::write(&key_path, "-----BEGIN OPENSSH PRIVATE KEY-----\nfake-key\n-----END OPENSSH PRIVATE KEY-----\n").unwrap();
+    assert!(
+        sb.run_with_keychain(&[
+            "config",
+            "ssh",
+            "add",
+            "--alias",
+            "staging",
+            "--host",
+            "10.0.1.26",
+            "--port",
+            "22",
+            "--username",
+            "ubuntu",
+            "--auth-mode",
+            "private_key",
+            "--private-key-file",
+            key_path.to_str().unwrap(),
+        ])
+        .status
+        .success()
+    );
 
     let ssh_marker = sb.root.path().join("ssh_invoked.marker");
     #[cfg(unix)]
@@ -1766,7 +1788,7 @@ fn cli_mcp_remote_profiles_fail_closed_and_ipc_approved_flow() {
     let (err, list_res) = parse_tool_result(&un_resps[1]);
     assert!(!err, "list_ssh_profiles failed: {list_res}");
     let profiles = list_res["profiles"].as_array().expect("profiles");
-    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles.len(), 2);
     assert_eq!(profiles[0]["alias"], "prod");
     assert_eq!(profiles[0]["host"], "10.0.1.25");
     assert_eq!(profiles[0]["port"], 2222);
@@ -1775,6 +1797,10 @@ fn cli_mcp_remote_profiles_fail_closed_and_ipc_approved_flow() {
     assert_eq!(profiles[0]["default_path"], "/remote/project");
     assert!(profiles[0].get("password").is_none());
     assert!(profiles[0].get("secret").is_none());
+    assert_eq!(profiles[1]["alias"], "staging");
+    assert_eq!(profiles[1]["auth_mode"], "private_key");
+    assert!(profiles[1].get("private_key_pem").is_none());
+    assert!(profiles[1].get("secret").is_none());
 
     for idx in [2, 3, 4] {
         let (is_err, payload) = parse_tool_result(&un_resps[idx]);

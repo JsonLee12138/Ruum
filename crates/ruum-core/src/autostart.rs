@@ -52,9 +52,7 @@ impl AutostartEnv {
             .map(PathBuf::from)
             .filter(|p| !p.as_os_str().is_empty());
         let is_macos_app_bundle = if cfg!(target_os = "macos") {
-            std::env::current_exe()
-                .ok()
-                .is_some_and(|p| is_macos_app_bundle_exe(&p))
+            std::env::current_exe().is_ok_and(|p| is_macos_app_bundle_exe(&p))
         } else {
             false
         };

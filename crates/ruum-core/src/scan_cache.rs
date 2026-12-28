@@ -1349,4 +1349,234 @@ mod tests {
             "/var/log"
         );
     }
+
+    #[test]
+    fn scan_coordinators_isolate_local_and_multiple_ssh_hosts_independently() {
+        let local = LocalScanCoordinator::default();
+        let remotes = RemoteScanCoordinators::default();
+        let key_local = normalize_local_cache_key(Path::new("/tmp/root"));
+        let key_r1 = normalize_remote_cache_key(Some(Path::new("/srv1/")));
+        let key_r2 = normalize_remote_cache_key(Some(Path::new("/srv2")));
+        assert_eq!(key_r1, "/srv1");
+        assert_eq!(key_r2, "/srv2");
+
+        let make_remote_snap = |host: &str| {
+            let mut tree = Node::directory(host);
+            tree.children
+                .push(Node::entry("file.bin", NodeKind::File, 512));
+            aggregate(&mut tree, Metric::Bytes);
+            Arc::new(Snapshot {
+                header: crate::remote::Header::new(
+                    PathBuf::from(format!("/{host}")),
+                    None,
+                    "linux".to_owned(),
+                    None,
+                ),
+                tree,
+                docker: crate::docker_adapter::DockerProbeStatus::NotInstalled,
+            })
+        };
+
+        let local_calls = Arc::new(AtomicUsize::new(0));
+        let r1_calls = Arc::new(AtomicUsize::new(0));
+        let r2_calls = Arc::new(AtomicUsize::new(0));
+        let cancel = AtomicBool::new(false);
+
+        let local_calls_c = Arc::clone(&local_calls);
+        let t_local = local
+            .get_or_scan_with(&key_local, &cancel, SCAN_CACHE_TTL, move |_| {
+                local_calls_c.fetch_add(1, Ordering::SeqCst);
+                Ok(Arc::new(Node::directory("local")))
+            })
+            .expect("local scan");
+        assert_eq!(t_local.name.as_ref(), "local");
+
+        // Host 1 blocks briefly while Host 2 runs freely.
+        let r1_started = Arc::new(Barrier::new(2));
+        let r1_release = Arc::new(AtomicBool::new(false));
+        let r1_started_w = Arc::clone(&r1_started);
+        let r1_release_w = Arc::clone(&r1_release);
+        let r1_calls_w = Arc::clone(&r1_calls);
+        let remotes_c1 = remotes.for_profile("srv-1");
+        let snap1_expected = make_remote_snap("srv-1");
+        let k1 = key_r1.clone();
+        let h1 = std::thread::spawn(move || {
+            let cancel1 = AtomicBool::new(false);
+            remotes_c1.get_or_scan_with(
+                &k1,
+                &cancel1,
+                SCAN_CACHE_TTL,
+                move |_| {
+                    r1_calls_w.fetch_add(1, Ordering::SeqCst);
+                    r1_started_w.wait();
+                    while !r1_release_w.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(snap1_expected)
+                },
+            )
+        });
+
+        r1_started.wait();
+        let r2_calls_w = Arc::clone(&r2_calls);
+        let snap2_expected = make_remote_snap("srv-2");
+        let snap2 = remotes
+            .for_profile("srv-2")
+            .get_or_scan_with(&key_r2, &cancel, SCAN_CACHE_TTL, move |_| {
+                r2_calls_w.fetch_add(1, Ordering::SeqCst);
+                Ok(snap2_expected)
+            })
+            .expect("srv-2 must finish independently while srv-1 is busy");
+        assert_eq!(snap2.tree.name.as_ref(), "srv-2");
+
+        r1_release.store(true, Ordering::Release);
+        let snap1 = h1.join().expect("h1 join").expect("srv-1 ok");
+        assert_eq!(snap1.tree.name.as_ref(), "srv-1");
+
+        remotes.invalidate_profile("srv-1");
+        assert!(remotes.for_profile("srv-1").get_fresh(&key_r1).is_none());
+        assert!(remotes.for_profile("srv-2").get_fresh(&key_r2).is_some());
+        assert!(local.get_fresh(&key_local).is_some());
+        assert_eq!(local_calls.load(Ordering::Acquire), 1);
+        assert_eq!(r1_calls.load(Ordering::Acquire), 1);
+        assert_eq!(r2_calls.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn scan_coordinator_60s_cache_coalescing_and_waiter_safe_cancel() {
+        let coord = Arc::new(LocalScanCoordinator::default());
+        let key = PathBuf::from("/tmp/coalesce-root");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let worker_started = Arc::new(Barrier::new(2));
+        let release_worker = Arc::new(AtomicBool::new(false));
+        let worker_saw_cancel = Arc::new(AtomicBool::new(false));
+
+        let c1 = Arc::clone(&coord);
+        let k1 = key.clone();
+        let calls_w = Arc::clone(&calls);
+        let started_w = Arc::clone(&worker_started);
+        let release_w = Arc::clone(&release_worker);
+        let saw_cancel_w = Arc::clone(&worker_saw_cancel);
+        let t_owner = std::thread::spawn(move || {
+            let cancel_owner = AtomicBool::new(false);
+            c1.get_or_scan_with(
+                &k1,
+                &cancel_owner,
+                SCAN_CACHE_TTL,
+                move |worker_cancel| {
+                    calls_w.fetch_add(1, Ordering::SeqCst);
+                    started_w.wait();
+                    while !release_w.load(Ordering::Acquire) {
+                        if worker_cancel.load(Ordering::Acquire) {
+                            saw_cancel_w.store(true, Ordering::Release);
+                            return Err("aborted".to_owned());
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(Arc::new(Node::directory("coalesced")))
+                },
+            )
+        });
+
+        worker_started.wait();
+
+        let c2 = Arc::clone(&coord);
+        let k2 = key.clone();
+        let waiter_cancel = Arc::new(AtomicBool::new(false));
+        let waiter_cancel_bg = Arc::clone(&waiter_cancel);
+        let t_cancelling = std::thread::spawn(move || {
+            c2.get_or_scan_with(&k2, &waiter_cancel_bg, SCAN_CACHE_TTL, |_| {
+                unreachable!("must coalesce onto existing worker")
+            })
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        waiter_cancel.store(true, Ordering::Release);
+        let err = t_cancelling
+            .join()
+            .expect("join waiter")
+            .expect_err("cancelled waiter fails");
+        assert!(crate::ai::is_ai_cancelled_error(&err));
+
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!worker_saw_cancel.load(Ordering::Acquire));
+        release_worker.store(true, Ordering::Release);
+        let owner_res = t_owner.join().expect("join owner").expect("owner ok");
+        assert_eq!(owner_res.name.as_ref(), "coalesced");
+        assert_eq!(calls.load(Ordering::Acquire), 1);
+
+        let cancel_hit = AtomicBool::new(false);
+        let hit = coord
+            .get_or_scan_with(&key, &cancel_hit, SCAN_CACHE_TTL, |_| {
+                unreachable!("60s cache must hit")
+            })
+            .expect("cache hit");
+        assert_eq!(hit.name.as_ref(), "coalesced");
+        assert!(coord.get_fresh_with_ttl(&key, Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn local_scan_coordinator_external_flight_coalesces_survives_cancel_and_unblocks_on_drop()
+     {
+        let coord = Arc::new(LocalScanCoordinator::default());
+        let key = normalize_local_cache_key(Path::new("/tmp/ext"));
+
+        let flight = coord.begin_external_flight(key.clone());
+        let scan_calls = Arc::new(AtomicUsize::new(0));
+
+        let calls_w1 = Arc::clone(&scan_calls);
+        let c1 = Arc::clone(&coord);
+        let k1 = key.clone();
+        let cancel_w1 = Arc::new(AtomicBool::new(false));
+        let cancel_w1_bg = Arc::clone(&cancel_w1);
+        let h1 = std::thread::spawn(move || {
+            c1.get_or_scan_with(&k1, &cancel_w1_bg, SCAN_CACHE_TTL, move |_| {
+                calls_w1.fetch_add(1, Ordering::Relaxed);
+                Ok(Arc::new(Node::directory("unexpected")))
+            })
+        });
+
+        let calls_w2 = Arc::clone(&scan_calls);
+        let c2 = Arc::clone(&coord);
+        let k2 = key.clone();
+        let cancel_w2 = Arc::new(AtomicBool::new(false));
+        let h2 = std::thread::spawn(move || {
+            c2.get_or_scan_with(&k2, &cancel_w2, SCAN_CACHE_TTL, move |_| {
+                calls_w2.fetch_add(1, Ordering::Relaxed);
+                Ok(Arc::new(Node::directory("unexpected")))
+            })
+        });
+
+        std::thread::sleep(Duration::from_millis(25));
+        cancel_w1.store(true, Ordering::Release);
+        assert!(crate::ai::is_ai_cancelled_error(
+            &h1.join().unwrap().unwrap_err()
+        ));
+
+        let mut finished_tree = Node::directory("ext");
+        finished_tree.bytes = 4096;
+        flight.finish(Ok(Arc::new(finished_tree)));
+
+        let res2 = h2
+            .join()
+            .unwrap()
+            .expect("second waiter receives external result");
+        assert_eq!(res2.bytes, 4096);
+        assert_eq!(scan_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(coord.get_fresh(&key).unwrap().bytes, 4096);
+
+        let key_drop = normalize_local_cache_key(Path::new("/tmp/ext-drop"));
+        let dropped_flight = coord.begin_external_flight(key_drop.clone());
+        let c3 = Arc::clone(&coord);
+        let cancel_w3 = Arc::new(AtomicBool::new(false));
+        let h3 = std::thread::spawn(move || {
+            c3.get_or_scan_with(&key_drop, &cancel_w3, SCAN_CACHE_TTL, |_| {
+                Ok(Arc::new(Node::directory("unexpected")))
+            })
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        drop(dropped_flight);
+        let err3 = h3.join().unwrap().unwrap_err();
+        assert_eq!(err3, EXTERNAL_SCAN_CANCELLED);
+        assert!(!crate::ai::is_ai_cancelled_error(&err3));
+    }
 }

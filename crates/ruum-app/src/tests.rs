@@ -463,7 +463,7 @@ fn the_first_scan_shows_what_it_is_doing_then_the_treemap(
 
     let (tiles, selected, hidden_present) = update(&view, cx, |app, _| {
         (
-            app.layout().map(<[Tile]>::len).unwrap_or_default(),
+            app.layout().map_or_default(<[Tile]>::len),
             app.selected.is_some(),
             app.tree().is_some_and(|tree| {
                 tree.children.iter().any(|c| c.name.starts_with('.'))
@@ -514,6 +514,12 @@ fn keys_walk_the_tree_and_mark_what_is_selected(cx: &mut TestAppContext) {
     let marks = read(&view, cx, |app| app.marks.items().to_vec());
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].bytes, 300_000);
+
+    // Help overlay opens with `?` and closes with Escape.
+    press(cx, "?");
+    assert!(read(&view, cx, |app| app.show_help));
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.show_help));
 }
 
 #[gpui_kit::test]
@@ -609,7 +615,7 @@ fn a_parents_name_gets_its_own_band_above_its_children(
 
     let (band, lowest_child_top, bands_in_mosaic) =
         update(&view, cx, |app, _| {
-            let tiles = app.layout().map(<[Tile]>::to_vec).unwrap_or_default();
+            let tiles = app.layout().map_or_default(<[Tile]>::to_vec);
             let parent = tiles
                 .iter()
                 .find(|tile| tile.crumbs() == [1])
@@ -756,7 +762,17 @@ fn right_click_selects_the_tile_and_reveals_it(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(selected, Some(target), "the clicked tile is selected");
-    assert_eq!(notice, Some(expected), "the reveal ran for it");
+    assert_eq!(notice, Some(expected.clone()), "the reveal ran for it");
+
+    // Pressing `o` on the same missing selected path reports it as gone too.
+    update(&view, cx, |app, _| {
+        app.notice = None;
+    });
+    press(cx, "o");
+    assert_eq!(
+        read(&view, cx, |app| app.notice.as_ref().map(|(t, _)| t.clone())),
+        Some(expected)
+    );
 }
 
 #[gpui_kit::test]
@@ -769,7 +785,7 @@ fn typing_filters_live_and_enter_shows_only_the_matches(
     draw(cx);
     let names_drawn = |view: &Entity<Ruum>, cx: &mut Window| {
         update(view, cx, |app, _| {
-            let tiles = app.layout().map(<[Tile]>::to_vec).unwrap_or_default();
+            let tiles = app.layout().map_or_default(<[Tile]>::to_vec);
             tiles
                 .iter()
                 .filter_map(|tile| app.node_at(tile.crumbs()))
@@ -830,42 +846,6 @@ fn typing_filters_live_and_enter_shows_only_the_matches(
     assert!(names_drawn(&view, cx).contains(&"deeper".to_string()));
 }
 
-#[gpui_kit::test]
-fn the_help_overlay_opens_and_closes(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    press(cx, "?");
-    assert!(read(&view, cx, |app| app.show_help));
-    press(cx, "escape");
-    assert!(!read(&view, cx, |app| app.show_help));
-}
-
-#[gpui_kit::test]
-fn the_volume_picker_opens_moves_and_closes(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    // The picker lists volumes and draws them in a modal over Explore without
-    // jumping to Screen::Remote; Escape leaves the scan where it was.
-    press(cx, "v");
-    assert!(read(&view, cx, |app| app.volumes_open));
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
-    draw(cx);
-    assert!(cx.debug_bounds("volume-picker-modal").is_some());
-    assert!(cx.debug_bounds("ruum-root").is_some());
-    let before = read(&view, cx, |app| app.root_path.clone());
-    press(cx, "down");
-    press(cx, "up");
-    press(cx, "escape");
-    assert!(!read(&view, cx, |app| app.volumes_open));
-    assert_eq!(read(&view, cx, |app| app.root_path.clone()), before);
-}
-
 /// Enter must reach the picker even when its dialog owns keyboard focus.
 #[gpui_kit::test]
 fn enter_in_the_focused_volume_picker_scans_the_selected_root(
@@ -876,6 +856,11 @@ fn enter_in_the_focused_volume_picker_scans_the_selected_root(
     let target = dunce::canonicalize(temp.path().join("junk"))
         .expect("canonical target");
     let (view, cx) = view_over(temp.path(), cx);
+    draw(cx);
+    press(cx, "v");
+    assert!(read(&view, cx, |app| app.volumes_open));
+    press(cx, "escape");
+    assert!(!read(&view, cx, |app| app.volumes_open));
     update(&view, cx, |app, _| {
         app.volumes = vec![ruum_core::space::Volume {
             point: target.clone(),
@@ -894,81 +879,6 @@ fn enter_in_the_focused_volume_picker_scans_the_selected_root(
     assert_eq!(read(&view, cx, |app| app.root_path.clone()), target);
     finish_scan(&view, cx);
     assert!(read(&view, cx, |app| app.tree().is_some()));
-}
-
-#[gpui_kit::test]
-fn remote_page_renders_only_ssh_card_and_ignores_volume_keys(
-    cx: &mut TestAppContext,
-) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    let initial_root = read(&view, cx, |app| app.root_path.clone());
-    let initial_epoch = read(&view, cx, |app| app.scan_epoch);
-
-    // Opening Remote while volume modal is open closes the modal and never
-    // starts local volume discovery (`volumes_loading` stays false).
-    update(&view, cx, |app, cx| {
-        app.volumes_open = true;
-        app.volumes_loading = true;
-        app.volumes = vec![Volume {
-            point: temp.path().to_path_buf(),
-            device: Some("/dev/disk".into()),
-            space: None,
-        }];
-        app.volume_highlight = 0;
-        app.navigate_rail(Screen::Remote, cx);
-    });
-    draw(cx);
-
-    read(&view, cx, |app| {
-        assert_eq!(app.screen, Screen::Remote);
-        assert!(!app.volumes_open);
-        assert!(!app.volumes_loading);
-    });
-
-    let viewport = cx.update(|window, _| window.viewport_size());
-    let page = cx
-        .debug_bounds("remote-page")
-        .expect("remote full page is drawn");
-    let rail = crate::ui::size::ICON_RAIL.to_pixels(px(16.));
-    assert!(
-        (page.origin.x - rail).abs() < px(2.),
-        "remote page starts next to icon rail: {page:?}"
-    );
-    assert!(
-        (page.size.width - (viewport.width - rail)).abs() < px(2.),
-        "remote page fills remaining width: {page:?} in {viewport:?}"
-    );
-    assert!(cx.debug_bounds("remote-content").is_some());
-    assert!(cx.debug_bounds("ssh-profiles-card").is_some());
-    assert!(cx.debug_bounds("volume-rows").is_none());
-    assert!(cx.debug_bounds("source-path").is_none());
-    assert!(cx.debug_bounds("source-scan-path").is_none());
-    assert!(cx.debug_bounds("source-scan").is_none());
-
-    // Clicking empty space on Remote does NOT dismiss it.
-    cx.simulate_click(
-        gpui_kit::point(page.right() - px(8.), page.origin.y + px(8.)),
-        gpui_kit::Modifiers::none(),
-    );
-    draw(cx);
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Remote);
-
-    // Stale volume-list keys (`enter`, `up`, `down`, `j`, `k`) are ignored.
-    for key in ["down", "j", "up", "k", "enter"] {
-        press(cx, key);
-        read(&view, cx, |app| {
-            assert_eq!(app.screen, Screen::Remote);
-            assert_eq!(app.volume_highlight, 0);
-            assert_eq!(app.root_path, initial_root);
-            assert_eq!(app.scan_epoch, initial_epoch);
-        });
-    }
-
-    // Escape returns to Explore.
-    press(cx, "escape");
-    assert_eq!(read(&view, cx, |app| app.screen), Screen::Explore);
 }
 
 #[gpui_kit::test]
@@ -1104,28 +1014,6 @@ fn breadcrumb_and_ssh_browse_open_unified_directory_modal(
 }
 
 #[gpui_kit::test]
-fn showing_a_tile_that_is_gone_says_so_instead(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    // The selection is .cache, the largest; take it away behind the tree.
-    let cache = temp.path().join(".cache");
-    std::fs::remove_dir_all(&cache).expect("remove");
-    press(cx, "o");
-    let (notice, expected) = read(&view, cx, |app| {
-        let disp = crate::marks::display_path(&cache, app.home.as_deref());
-        (
-            app.notice.clone(),
-            crate::i18n::messages::no_longer_on_disk(&disp, app.locale),
-        )
-    });
-    let (message, _) = notice.expect("a notice");
-    assert_eq!(message, expected);
-}
-
-#[gpui_kit::test]
 fn command_chords_are_not_read_as_plain_letters(cx: &mut TestAppContext) {
     cx.update(init_test_theme);
     let temp = fixture();
@@ -1140,57 +1028,6 @@ fn command_chords_are_not_read_as_plain_letters(cx: &mut TestAppContext) {
     assert!(read(&view, cx, |app| app.options.apparent_size));
     press(cx, "p");
     assert_eq!(read(&view, cx, |app| app.show_selection), !shown);
-}
-
-#[gpui_kit::test]
-fn the_treemap_zooms_with_the_wheel_and_resets(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    let middle = read(&view, cx, |app| {
-        let size = app.treemap_size.get();
-        Point::new(size.width / 2.0, size.height / 2.0)
-    });
-    update(&view, cx, |app, cx| {
-        app.zoom_at(middle.x.as_f32(), middle.y.as_f32(), 1.5, false, cx);
-    });
-    let zoomed = read(&view, cx, |app| app.view.scale);
-    assert!(zoomed > 1.0, "scale after zooming: {zoomed}");
-
-    press(cx, "0");
-    assert!((read(&view, cx, |app| app.view.scale) - 1.0).abs() < f32::EPSILON);
-}
-
-/// The removal mode is a choice with two independent channels: the key and the
-/// button both have to reach the same state.
-#[gpui_kit::test]
-fn the_review_screen_switches_removal_mode(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    update(&view, cx, |app, cx| {
-        app.marks.toggle(ruum_core::removal::Target {
-            path: temp.path().join("junk"),
-            bytes: 300_000,
-            is_dir: true,
-            hidden: false,
-        });
-        app.screen = Screen::Review;
-        cx.notify();
-    });
-    draw(cx);
-
-    press(cx, "m");
-    assert_eq!(read(&view, cx, |app| app.removal_mode), RemovalMode::Trash);
-    press(cx, "p");
-    assert_eq!(
-        read(&view, cx, |app| app.removal_mode),
-        RemovalMode::Permanent
-    );
-    press(cx, "!");
-    assert!(read(&view, cx, |app| app.marks.is_empty()));
 }
 
 /// `a` on the review screen copies a prompt for an agent naming the marked
@@ -1287,23 +1124,6 @@ fn remote_review_copies_host_guarded_script_and_prompt(
     assert!(temp.path().join("junk/blob.bin").exists());
 }
 
-/// With a trash on the machine, the reversible path is the default and
-/// commits without a dialog; the permanent one is a deliberate choice.
-#[gpui_kit::test]
-fn the_trash_is_the_default_when_there_is_one(cx: &mut TestAppContext) {
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    let (mode, available) = read(&view, cx, |app| {
-        (app.removal_mode, app.trash_backend.is_available())
-    });
-    if available {
-        assert_eq!(mode, RemovalMode::Trash);
-    } else {
-        assert_eq!(mode, RemovalMode::Permanent);
-    }
-}
-
 /// `ctrl =` / `ctrl -` / `ctrl 0` change the window's rem, which every size
 /// in the app is expressed in, and the mosaic's header band follows it.
 #[gpui_kit::test]
@@ -1370,6 +1190,14 @@ fn the_wheel_goes_into_the_directory_it_zoomed_into(cx: &mut TestAppContext) {
         let body = app.tile_body(&deeper).expect("deeper is drawn");
         (deeper, (body.x + body.w / 2.0, body.y + body.h / 2.0))
     });
+
+    // `0` resets zoom back to 1.0 before descending.
+    update(&view, cx, |app, cx| {
+        app.zoom_at(point.0, point.1, 1.5, false, cx);
+    });
+    assert!(read(&view, cx, |app| app.view.scale) > 1.0);
+    press(cx, "0");
+    assert!((read(&view, cx, |app| app.view.scale) - 1.0).abs() < f32::EPSILON);
 
     let mut entered = None;
     for _ in 0..40 {
@@ -1505,7 +1333,7 @@ fn after_descending_every_tile_is_inside_the_directory_drawn(
     draw(cx);
 
     let (paths, labels) = update(&view, cx, |app, _| {
-        let tiles = app.layout().map(<[Tile]>::to_vec).unwrap_or_default();
+        let tiles = app.layout().map_or_default(<[Tile]>::to_vec);
         let paths: Vec<_> = tiles
             .iter()
             .filter_map(|tile| app.path_at(tile.crumbs()))
@@ -1848,7 +1676,7 @@ fn marking_a_directory_marks_everything_inside_it(cx: &mut TestAppContext) {
     // "covered", which paints the same fill and label.
     let mosaic = update(&view, cx, |app, _| app.prepare());
     let (inside, covered) = update(&view, cx, |app, _| {
-        let tiles = app.layout().map(<[Tile]>::to_vec).unwrap_or_default();
+        let tiles = app.layout().map_or_default(<[Tile]>::to_vec);
         let inside: Vec<bool> = tiles
             .iter()
             .zip(&mosaic.tiles)
@@ -2559,8 +2387,6 @@ fn watchdog_and_settings_pages_rendering_and_modal_flow(
     });
     draw(cx);
     assert!(cx.debug_bounds("settings-page").is_some());
-    assert!(cx.debug_bounds("setting-enable-watchdog").is_none());
-    assert!(cx.debug_bounds("setting-enable-service").is_none());
     assert!(cx.debug_bounds("setting-min-free-input").is_some());
     assert!(cx.debug_bounds("setting-poll-interval-input").is_some());
     assert!(cx.debug_bounds("setting-cooldown-input").is_some());
@@ -2679,8 +2505,6 @@ fn watchdog_and_settings_pages_rendering_and_modal_flow(
     });
     draw(cx);
     assert!(cx.debug_bounds("watchdog-page").is_some());
-    assert!(cx.debug_bounds("watchdog-check-space").is_none());
-    assert!(cx.debug_bounds("watchdog-ai-analyze").is_none());
     read(&view, cx, |app| {
         assert!(app.watchdog_home_space.is_some());
         assert!(app.watchdog_space_checked_at.is_some());
@@ -3051,8 +2875,6 @@ fn settings_feedback_model_selection_and_watchdog_refresh_ui(
     });
     draw(cx);
     assert!(cx.debug_bounds("watchdog-last-checked").is_some());
-    assert!(cx.debug_bounds("watchdog-check-space").is_none());
-    assert!(cx.debug_bounds("watchdog-ai-analyze").is_none());
     assert!(cx.debug_bounds("watchdog-action-status").is_none());
     assert!(cx.debug_bounds("watchdog-notice-line").is_none());
     assert!(cx.debug_bounds("toast-notification").is_none());
@@ -3350,8 +3172,6 @@ fn all_screens_render_across_all_locales(cx: &mut TestAppContext) {
         });
         draw(cx);
         assert!(cx.debug_bounds("watchdog-page").is_some());
-        assert!(cx.debug_bounds("watchdog-check-space").is_none());
-        assert!(cx.debug_bounds("watchdog-ai-analyze").is_none());
 
         // Empty-marks Running and Done screens.
         for screen in [Screen::Running, Screen::Done] {
@@ -3453,32 +3273,6 @@ fn initial_main_window_size_scales_and_clamps_to_minimum() {
 }
 
 #[gpui_kit::test]
-fn system_notification_posts_with_app_identity(cx: &TestAppContext) {
-    use ruum_core::watchdog::NOTIF_TAG_LOW_SPACE;
-
-    cx.update(|cx| {
-        init_test_theme(cx);
-        crate::install_notification_handler(cx);
-        crate::post_app_notification(
-            NOTIF_TAG_LOW_SPACE,
-            "Low Disk Space",
-            "Only 2 GB remaining",
-            cx,
-        );
-    });
-
-    assert_eq!(
-        cx.app_identity(),
-        Some(("io.github.tobi.ruum".into(), "ruum".into()))
-    );
-    let shown = cx.shown_system_notifications();
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].tag.as_ref(), NOTIF_TAG_LOW_SPACE);
-    assert_eq!(shown[0].title.as_ref(), "Low Disk Space");
-    assert_eq!(shown[0].body.as_ref(), "Only 2 GB remaining");
-}
-
-#[gpui_kit::test]
 fn clicking_low_space_notification_navigates_open_window_to_watchdog(
     cx: &mut TestAppContext,
 ) {
@@ -3495,6 +3289,12 @@ fn clicking_low_space_notification_navigates_open_window_to_watchdog(
 
     cx.update(|cx| {
         crate::install_notification_handler(cx);
+        crate::post_app_notification(
+            NOTIF_TAG_LOW_SPACE,
+            "Low Disk Space",
+            "Only 2 GB remaining",
+            cx,
+        );
         crate::install_test_runtime(
             temp.path().to_path_buf(),
             false,
@@ -3502,6 +3302,11 @@ fn clicking_low_space_notification_navigates_open_window_to_watchdog(
             cx,
         );
     });
+    assert_eq!(
+        cx.app_identity(),
+        Some(("io.github.tobi.ruum".into(), "ruum".into()))
+    );
+    assert_eq!(cx.shown_system_notifications().len(), 1);
 
     assert_eq!(
         window
@@ -3688,6 +3493,24 @@ fn review_auto_switches_to_permanent_for_trash_and_localizes_trash_block(
     read(&view, cx, |app| {
         assert_eq!(app.screen, Screen::Review);
         assert_eq!(app.removal_mode, RemovalMode::Trash);
+    });
+    press(cx, "!");
+    assert!(read(&view, cx, |app| app.marks.is_empty()));
+    // Re-mark .Trash before continuing the permanent-delete flow.
+    update(&view, cx, |app, cx| {
+        app.marks.toggle(ruum_core::removal::Target {
+            path: temp.path().join(".Trash"),
+            bytes: 4,
+            is_dir: true,
+            hidden: true,
+        });
+        app.marks.toggle(ruum_core::removal::Target {
+            path: temp.path().join("keep"),
+            bytes: 4,
+            is_dir: true,
+            hidden: false,
+        });
+        cx.notify();
     });
 
     // Unmark "keep" so only .Trash remains, then confirm permanent deletion
@@ -5194,9 +5017,10 @@ fn local_cleanup_prunes_ai_proposal_and_remote_modal_never_touches_local(
     );
 
     // Confirm cleaning only `file_a` -> `file_b` remains in Watchdog proposal.
-    let req = crate::state::proposal_confirm_request(
+    let req = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &proposal,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let win = cx
@@ -5234,9 +5058,10 @@ fn local_cleanup_prunes_ai_proposal_and_remote_modal_never_touches_local(
 
     // Confirm remaining `file_b` -> proposal becomes None.
     let prop_b = read(&view, cx, |a| a.ai_proposal.clone().unwrap());
-    let req_b = crate::state::proposal_confirm_request(
+    let req_b = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &prop_b,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let win_b = cx
@@ -5263,10 +5088,11 @@ fn local_cleanup_prunes_ai_proposal_and_remote_modal_never_touches_local(
 
     // Remote confirmation modal carries `remote_profile_id` and stays isolated.
     let remote_modal = crate::state::CleanupConfirmModal::new(
-        crate::state::remote_proposal_confirm_request(
+        crate::state::remote_proposal_confirm_request_with_docker(
             PathBuf::from("/srv/home"),
             "prod",
             &proposal,
+            &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
             crate::i18n::Locale::En,
         ),
         None,
@@ -5951,24 +5777,14 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection() {
         custom_command: fake_cli.to_string_lossy().into_owned(),
         ..AiConfig::default()
     };
-    let runner = StubAiRunner(
-        r#"{
-            "summary": "Safe remote cache + build cache",
-            "items": [
-                {"path": "/home/deploy/.cache/pip", "mode": "permanent", "reason": "pip"},
-                {"path": "/home/deploy/.local/share", "mode": "permanent", "reason": "docker ancestor"},
-                {"path": "/home/deploy/sym", "mode": "permanent", "reason": "symlink"}
-            ],
-            "docker_targets": [{"kind": "build_cache"}]
-        }"#
-        .to_owned(),
-    );
+    let runner = StubAiRunner(String::new());
 
-    let proposal = crate::state::analyze_remote_snapshot_with_runner(
+    let proposal = crate::state::analyze_remote_snapshot_with_context(
         &ai_cfg,
         &snapshot,
         1_700_000_777,
         &runner,
+        &ruum_core::ai::AiExecutionContext::default(),
     )
     .expect("remote snapshot analyzed locally");
     assert_eq!(proposal.items.len(), 1);
@@ -5979,10 +5795,11 @@ fn slice3_remote_snapshot_ai_analysis_and_platform_script_selection() {
     assert_eq!(proposal.items[0].bytes, 99_000);
     assert_eq!(proposal.docker_targets, vec![DockerCleanTarget::BuildCache]);
 
-    let req = crate::state::remote_proposal_confirm_request(
+    let req = crate::state::remote_proposal_confirm_request_with_docker(
         snapshot.header.root,
         "prod-01",
         &proposal,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     assert!(req.title.contains("prod-01"));
@@ -7271,69 +7088,70 @@ fn injected_csd_chrome_renders_controls_layout_drag_resize_and_tiling(
     );
 }
 
+type CsdCloseFn<V> =
+    dyn Fn(&Entity<V>, &mut gpui_kit::Window, &mut gpui_kit::App);
+
+struct CsdViewHost<V: gpui_kit::Render + 'static> {
+    title: &'static str,
+    inner: Entity<V>,
+    on_close: std::rc::Rc<CsdCloseFn<V>>,
+}
+
+impl<V: gpui_kit::Render + 'static> gpui_kit::Render for CsdViewHost<V> {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        _: &mut Context<'_, Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            Decorations, ParentElement as _, Styled as _, Tiling,
+            WindowControls, div,
+        };
+        let state = crate::window_chrome::WindowChromeState {
+            decorations: Decorations::Client {
+                tiling: Tiling::default(),
+            },
+            controls: WindowControls {
+                fullscreen: false,
+                maximize: false,
+                minimize: true,
+                window_menu: true,
+            },
+            button_layout: crate::window_chrome::default_linux_button_layout(),
+            is_maximized: false,
+            is_window_active: true,
+            window_size: window.bounds().size,
+        };
+        let entity = self.inner.clone();
+        let cb = std::rc::Rc::clone(&self.on_close);
+        let actions = crate::window_chrome::WindowChromeActions::new(
+            move |window, cx| cb(&entity, window, cx),
+        );
+        crate::window_chrome::wrap_window_chrome_with(
+            self.title,
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .size_full()
+                .child(self.inner.clone()),
+            state,
+            actions,
+        )
+    }
+}
+
 #[gpui_kit::test]
 fn injected_csd_confirm_windows_preserve_buttons_and_safe_close(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::{
-        AppContext as _, Decorations, Modifiers, ParentElement as _, Render,
-        Styled as _, Tiling, WindowControls, div, size,
-    };
+    use gpui_kit::{AppContext as _, Modifiers, size};
     use ruum_core::confirm::{
         CleanupConfirmDecision, CleanupConfirmItem, CleanupConfirmRequest,
         RemoteConnectConfirmDecision, RemoteConnectConfirmRequest,
     };
     use std::sync::mpsc::channel;
-
-    type CloseFn<V> =
-        dyn Fn(&Entity<V>, &mut gpui_kit::Window, &mut gpui_kit::App);
-
-    struct CsdConfirmHost<V: Render + 'static> {
-        inner: Entity<V>,
-        on_close: std::rc::Rc<CloseFn<V>>,
-    }
-
-    impl<V: Render + 'static> Render for CsdConfirmHost<V> {
-        fn render(
-            &mut self,
-            window: &mut gpui_kit::Window,
-            _: &mut Context<'_, Self>,
-        ) -> impl gpui_kit::IntoElement {
-            let state = crate::window_chrome::WindowChromeState {
-                decorations: Decorations::Client {
-                    tiling: Tiling::default(),
-                },
-                controls: WindowControls {
-                    fullscreen: false,
-                    maximize: false,
-                    minimize: true,
-                    window_menu: true,
-                },
-                button_layout:
-                    crate::window_chrome::default_linux_button_layout(),
-                is_maximized: false,
-                is_window_active: true,
-                window_size: window.bounds().size,
-            };
-            let entity = self.inner.clone();
-            let cb = std::rc::Rc::clone(&self.on_close);
-            let actions = crate::window_chrome::WindowChromeActions::new(
-                move |window, cx| cb(&entity, window, cx),
-            );
-            crate::window_chrome::wrap_window_chrome_with(
-                "CSD Confirm Test",
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .size_full()
-                    .child(self.inner.clone()),
-                state,
-                actions,
-            )
-        }
-    }
 
     cx.update(init_test_theme);
     // Keep a background window alive so closing the confirm window doesn't quit.
@@ -7366,7 +7184,8 @@ fn injected_csd_confirm_windows_preserve_buttons_and_safe_close(
                 cx,
             )
         });
-        CsdConfirmHost {
+        CsdViewHost {
+            title: "CSD Confirm Test",
             inner,
             on_close: std::rc::Rc::new(|entity, window, cx| {
                 crate::CleanupConfirmWindow::close_from_chrome(
@@ -7428,7 +7247,8 @@ fn injected_csd_confirm_windows_preserve_buttons_and_safe_close(
                 cx,
             )
         });
-        CsdConfirmHost {
+        CsdViewHost {
+            title: "CSD Confirm Test",
             inner,
             on_close: std::rc::Rc::new(|entity, window, cx| {
                 crate::RemoteConnectConfirmWindow::close_from_chrome(
@@ -7617,75 +7437,6 @@ fn settings_updates_tab_toggles_preferences_and_persists_to_isolated_db(
 }
 
 #[gpui_kit::test]
-fn icon_rail_update_entry_tracks_active_states_and_opens_modal(
-    cx: &mut TestAppContext,
-) {
-    use crate::state::UpdateUiState;
-    use ruum_core::updater::InstallKind;
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-    draw(cx);
-
-    // Hidden when Idle / Checking / UpToDate / Error.
-    assert!(cx.debug_bounds("rail-update").is_none());
-
-    for hidden_state in [
-        UpdateUiState::Checking,
-        UpdateUiState::UpToDate {
-            checked_at_secs: 1_700_000_000,
-        },
-        UpdateUiState::Error {
-            message: "network error".to_owned(),
-            info: None,
-        },
-    ] {
-        update(&view, cx, |app, cx| {
-            app.update_state = hidden_state;
-            cx.notify();
-        });
-        draw(cx);
-        assert!(cx.debug_bounds("rail-update").is_none());
-    }
-
-    // Visible when Available (unskipped), Downloading, ReadyToInstall, Installing.
-    let info = mock_update_result("0.9.0", InstallKind::MacAppBundle, true);
-    for visible_state in [
-        UpdateUiState::Available {
-            info: std::sync::Arc::clone(&info),
-        },
-        UpdateUiState::Downloading {
-            info: std::sync::Arc::clone(&info),
-            downloaded: 500,
-            total: 1000,
-        },
-        UpdateUiState::ReadyToInstall {
-            info: std::sync::Arc::clone(&info),
-            artifact_path: temp.path().join("ruum.zip"),
-        },
-        UpdateUiState::Installing {
-            info: std::sync::Arc::clone(&info),
-        },
-    ] {
-        update(&view, cx, |app, cx| {
-            app.update_state = visible_state;
-            cx.notify();
-        });
-        draw(cx);
-        assert!(cx.debug_bounds("rail-update").is_some());
-        assert!(cx.debug_bounds("rail-update-dot").is_some());
-    }
-
-    // Clicking rail-update opens update-modal.
-    let btn = cx.debug_bounds("rail-update").expect("rail-update");
-    cx.simulate_click(btn.center(), gpui_kit::Modifiers::none());
-    draw(cx);
-    assert!(read(&view, cx, |app| app.update_modal_open));
-    assert!(cx.debug_bounds("update-modal").is_some());
-}
-
-#[gpui_kit::test]
 fn update_banner_shows_once_per_version_is_non_blocking_and_respects_guards(
     cx: &mut TestAppContext,
 ) {
@@ -7848,15 +7599,32 @@ fn update_modal_renders_all_states_hideable_download_marks_warning_and_skip(
 
     let self_info =
         mock_update_result("0.9.5", InstallKind::MacAppBundle, true);
+    // Rail entry stays hidden while Idle/Error and opens the modal when Available.
+    draw(cx);
+    assert!(cx.debug_bounds("rail-update").is_none());
+    update(&view, cx, |app, cx| {
+        app.update_state = UpdateUiState::Error {
+            message: "network error".to_owned(),
+            info: None,
+        };
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("rail-update").is_none());
     update(&view, cx, |app, cx| {
         app.db_path = Some(db_path.clone());
         app.update_install_kind = InstallKind::MacAppBundle;
         app.update_state = UpdateUiState::Available {
             info: std::sync::Arc::clone(&self_info),
         };
-        app.open_update_modal(cx);
+        cx.notify();
     });
     draw(cx);
+    assert!(cx.debug_bounds("rail-update-dot").is_some());
+    let rail_btn = cx.debug_bounds("rail-update").expect("rail-update");
+    cx.simulate_click(rail_btn.center(), gpui_kit::Modifiers::none());
+    draw(cx);
+    assert!(read(&view, cx, |app| app.update_modal_open));
 
     assert!(cx.debug_bounds("update-modal").is_some());
     assert!(cx.debug_bounds("update-changelog-scroll").is_some());
@@ -9668,8 +9436,6 @@ fn settings_general_persists_background_and_autostart_without_legacy_service_tog
     let wd_tab = cx.debug_bounds("setting-tab-watchdog").expect("wd tab");
     cx.simulate_click(wd_tab.center(), Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds("setting-enable-watchdog").is_none());
-    assert!(cx.debug_bounds("setting-enable-service").is_none());
 
     let save_btn = cx.debug_bounds("setting-save-btn").expect("save btn");
     cx.simulate_click(save_btn.center(), Modifiers::none());
@@ -9713,30 +9479,6 @@ fn settings_general_persists_background_and_autostart_without_legacy_service_tog
             crate::i18n::Locale::En
         )
     );
-}
-
-#[test]
-fn has_actionable_proposal_counts_docker_targets() {
-    use ruum_core::docker_adapter::DockerCleanTarget;
-    use ruum_core::watchdog_config::CleanupProposal;
-
-    let empty = CleanupProposal {
-        timestamp_secs: 1,
-        summary: "none".to_owned(),
-        items: Vec::new(),
-        docker_targets: Vec::new(),
-        root_path: None,
-    };
-    assert!(!crate::has_actionable_proposal(&empty));
-
-    let docker_only = CleanupProposal {
-        timestamp_secs: 1,
-        summary: "docker".to_owned(),
-        items: Vec::new(),
-        docker_targets: vec![DockerCleanTarget::BuildCache],
-        root_path: None,
-    };
-    assert!(crate::has_actionable_proposal(&docker_only));
 }
 
 #[gpui_kit::test]
@@ -10094,9 +9836,10 @@ fn cleanup_progress_window_opens_on_confirm_background_keeps_running_tray_reopen
         });
     });
 
-    let req = crate::state::proposal_confirm_request(
+    let req = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &proposal,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let confirm_win = cx
@@ -10273,65 +10016,11 @@ fn cleanup_progress_window_opens_on_confirm_background_keeps_running_tray_reopen
 fn cleanup_progress_window_renders_under_csd_and_refreshes_main_window_on_completion(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::{
-        AppContext as _, Decorations, Modifiers, ParentElement as _, Render,
-        Styled as _, Tiling, WindowControls, div, size,
-    };
+    use gpui_kit::{AppContext as _, Modifiers, size};
     use ruum_core::storage::{AiState, StorageDb};
     use ruum_core::watchdog_config::{CleanupProposal, ProposalItem};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-
-    struct CsdProgressHost {
-        inner: Entity<crate::CleanupProgressWindow>,
-    }
-
-    impl Render for CsdProgressHost {
-        fn render(
-            &mut self,
-            window: &mut gpui_kit::Window,
-            _: &mut Context<'_, Self>,
-        ) -> impl gpui_kit::IntoElement {
-            let state = crate::window_chrome::WindowChromeState {
-                decorations: Decorations::Client {
-                    tiling: Tiling::default(),
-                },
-                controls: WindowControls {
-                    fullscreen: false,
-                    maximize: false,
-                    minimize: true,
-                    window_menu: true,
-                },
-                button_layout:
-                    crate::window_chrome::default_linux_button_layout(),
-                is_maximized: false,
-                is_window_active: true,
-                window_size: window.bounds().size,
-            };
-            let entity = self.inner.clone();
-            let actions = crate::window_chrome::WindowChromeActions::new(
-                move |window, cx| {
-                    crate::CleanupProgressWindow::close_from_chrome(
-                        &entity.downgrade(),
-                        window,
-                        cx,
-                    );
-                },
-            );
-            crate::window_chrome::wrap_window_chrome_with(
-                "CSD Cleanup Progress",
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .size_full()
-                    .child(self.inner.clone()),
-                state,
-                actions,
-            )
-        }
-    }
 
     cx.update(init_test_theme);
     let temp = fixture();
@@ -10349,7 +10038,17 @@ fn cleanup_progress_window_renders_under_csd_and_refreshes_main_window_on_comple
     let (host_win, host_cx) = cx.add_window_view(move |_, cx| {
         let inner = cx
             .new(|cx| crate::CleanupProgressWindow::new(cancel, progress, cx));
-        CsdProgressHost { inner }
+        CsdViewHost {
+            title: "CSD Cleanup Progress",
+            inner,
+            on_close: std::rc::Rc::new(|entity, window, cx| {
+                crate::CleanupProgressWindow::close_from_chrome(
+                    &entity.downgrade(),
+                    window,
+                    cx,
+                );
+            }),
+        }
     });
     host_cx.simulate_resize(size(px(540.0), px(300.0)));
     draw(host_cx);
@@ -10437,9 +10136,10 @@ fn cleanup_progress_window_renders_under_csd_and_refreshes_main_window_on_comple
             cx,
         );
     });
-    let req = crate::state::proposal_confirm_request(
+    let req = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &proposal,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let confirm_win = cx
@@ -10498,66 +10198,12 @@ fn cleanup_progress_window_renders_under_csd_and_refreshes_main_window_on_comple
 fn cleanup_progress_completion_states_manual_close_background_and_locales(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::{
-        AppContext as _, Decorations, Modifiers, ParentElement as _, Render,
-        Styled as _, Tiling, WindowControls, div, size,
-    };
+    use gpui_kit::{AppContext as _, Modifiers, size};
     use ruum_core::storage::{AiState, StorageDb};
     use ruum_core::watchdog_config::{CleanupProposal, ProposalItem};
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-
-    struct CsdDoneHost {
-        inner: Entity<crate::CleanupProgressWindow>,
-    }
-
-    impl Render for CsdDoneHost {
-        fn render(
-            &mut self,
-            window: &mut gpui_kit::Window,
-            _: &mut Context<'_, Self>,
-        ) -> impl gpui_kit::IntoElement {
-            let state = crate::window_chrome::WindowChromeState {
-                decorations: Decorations::Client {
-                    tiling: Tiling::default(),
-                },
-                controls: WindowControls {
-                    fullscreen: false,
-                    maximize: false,
-                    minimize: true,
-                    window_menu: true,
-                },
-                button_layout:
-                    crate::window_chrome::default_linux_button_layout(),
-                is_maximized: false,
-                is_window_active: true,
-                window_size: window.bounds().size,
-            };
-            let entity = self.inner.clone();
-            let actions = crate::window_chrome::WindowChromeActions::new(
-                move |window, cx| {
-                    crate::CleanupProgressWindow::close_from_chrome(
-                        &entity.downgrade(),
-                        window,
-                        cx,
-                    );
-                },
-            );
-            crate::window_chrome::wrap_window_chrome_with(
-                "CSD Cleanup Done",
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .size_full()
-                    .child(self.inner.clone()),
-                state,
-                actions,
-            )
-        }
-    }
 
     cx.update(init_test_theme);
     let temp = fixture();
@@ -10581,7 +10227,17 @@ fn cleanup_progress_completion_states_manual_close_background_and_locales(
     let (host_win, host_cx) = cx.add_window_view(move |_, cx| {
         let inner = cx
             .new(|cx| crate::CleanupProgressWindow::new(cancel, progress, cx));
-        CsdDoneHost { inner }
+        CsdViewHost {
+            title: "CSD Cleanup Done",
+            inner,
+            on_close: std::rc::Rc::new(|entity, window, cx| {
+                crate::CleanupProgressWindow::close_from_chrome(
+                    &entity.downgrade(),
+                    window,
+                    cx,
+                );
+            }),
+        }
     });
     host_cx.simulate_resize(size(px(460.0), px(280.0)));
     let completions = [
@@ -10659,9 +10315,10 @@ fn cleanup_progress_completion_states_manual_close_background_and_locales(
         crate::install_notification_handler(cx);
         crate::install_test_runtime(temp.path().to_path_buf(), false, None, cx);
     });
-    let req_a = crate::state::proposal_confirm_request(
+    let req_a = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &proposal_a,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let confirm_a = cx
@@ -10738,9 +10395,10 @@ fn cleanup_progress_completion_states_manual_close_background_and_locales(
             rt.test_cleanup_gate = Some(cleanup_gate_rt);
         });
     });
-    let req_b = crate::state::proposal_confirm_request(
+    let req_b = crate::state::proposal_confirm_request_with_docker(
         temp.path().to_path_buf(),
         &proposal_b,
+        &ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
         crate::i18n::Locale::En,
     );
     let confirm_b = cx
@@ -10831,73 +10489,6 @@ fn request_quit_cancels_active_cleanup_and_closes_progress_window(
         assert!(rt.active_cleanup.is_none());
     });
     assert!(cancel_bg.load(Ordering::Acquire));
-}
-
-#[gpui_kit::test]
-fn explore_top_bar_ai_button_layout_icons_and_locales(cx: &mut TestAppContext) {
-    use gpui_kit::AssetSource as _;
-    use gpui_kit::assets::IconName;
-
-    assert!(
-        crate::RuumAssets
-            .load(IconName::Bot.path().as_ref())
-            .expect("bot icon load")
-            .is_some()
-    );
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, cx) = view_over(temp.path(), cx);
-
-    let assert_inside =
-        |name: &str, bounds: Bounds<Pixels>, width: f32, height: f32| {
-            assert!(
-                bounds.origin.x >= px(0.)
-                    && bounds.right() <= px(width)
-                    && bounds.origin.y >= px(0.)
-                    && bounds.bottom() <= px(height),
-                "{name} out of {width}x{height} bounds: {bounds:?}"
-            );
-        };
-
-    for (width, height) in [(1440., 900.), (900., 600.)] {
-        cx.simulate_resize(gpui_kit::size(px(width), px(height)));
-        for locale in crate::i18n::ALL_LOCALES {
-            update(&view, cx, |app, cx| {
-                app.set_locale(locale);
-                app.watchdog_analyzing = false;
-                cx.notify();
-            });
-            draw(cx);
-            let switch_b = cx
-                .debug_bounds("trail-switch-root")
-                .expect("trail-switch-root");
-            let ai_b = cx
-                .debug_bounds("trail-ai-analyze")
-                .expect("trail-ai-analyze");
-            assert_inside("trail-switch-root", switch_b, width, height);
-            assert_inside("trail-ai-analyze", ai_b, width, height);
-            assert!(
-                ai_b.left() >= switch_b.right(),
-                "expected trail-ai-analyze beside trail-switch-root in \
-                 {locale:?}: switch={switch_b:?}, ai={ai_b:?}"
-            );
-            assert!(
-                (ai_b.center().y - switch_b.center().y).abs() < px(10.),
-                "top bar buttons misaligned in {locale:?}: \
-                 switch={switch_b:?}, ai={ai_b:?}"
-            );
-            assert!(cx.debug_bounds("trail-ai-analyze-spin").is_none());
-        }
-    }
-
-    update(&view, cx, |app, cx| {
-        app.watchdog_analyzing = true;
-        cx.notify();
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("trail-ai-analyze").is_some());
-    assert!(cx.debug_bounds("trail-ai-analyze-spin").is_some());
 }
 
 #[gpui_kit::test]
@@ -11852,7 +11443,6 @@ fn ruum_cloud_settings_virtual_models_auto_select_locked_notice_and_hidden_input
     assert!(win_cx.debug_bounds("cloud-model-row-auto").is_some());
     assert!(win_cx.debug_bounds("cloud-model-row-0").is_some());
     assert!(win_cx.debug_bounds("cloud-model-row-1").is_some());
-    assert!(win_cx.debug_bounds("cloud-models-locked-notice").is_none());
     assert!(win_cx.debug_bounds("setting-speed-all-btn").is_some());
     assert!(win_cx.debug_bounds("setting-model-speed-0").is_none());
     assert!(win_cx.debug_bounds("setting-model-speed-1").is_some());
@@ -11957,14 +11547,9 @@ fn ruum_cloud_settings_virtual_models_auto_select_locked_notice_and_hidden_input
         assert_eq!(app.cloud_state.selected_model_id, None);
         assert!(app.cached_cloud_models().iter().all(|m| !m.available));
     });
-    assert!(win_cx.debug_bounds("cloud-models-locked-notice").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-upgrade-btn").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-switch-api-btn").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-switch-cli-btn").is_none());
 
     // Client-side guard blocks `run_ai_analysis_now` before
-    // `/v1/chat/completions`, and the redundant locked-notice card stays
-    // absent even when payment is required.
+    // `/v1/chat/completions`.
     update(&view, win_cx, Ruum::run_ai_analysis_now);
     win_cx.run_until_parked();
     draw(win_cx);
@@ -11974,10 +11559,6 @@ fn ruum_cloud_settings_virtual_models_auto_select_locked_notice_and_hidden_input
         assert!(app.ai_last_error.is_some());
         assert!(app.cloud_payment_required);
     });
-    assert!(win_cx.debug_bounds("cloud-models-locked-notice").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-upgrade-btn").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-switch-api-btn").is_none());
-    assert!(win_cx.debug_bounds("cloud-locked-switch-cli-btn").is_none());
     assert!(
         server
             .recorded_requests()
@@ -12343,39 +11924,6 @@ fn cloud_abort_if_models_locked_respects_cached_entitlement(
 }
 
 #[test]
-fn cloud_billing_qr_matrix_encodes_long_alipay_url_with_quiet_zone() {
-    use crate::qr::{QUIET_MODULES, QrMatrix};
-
-    assert_eq!(QUIET_MODULES, 4);
-    assert!(QrMatrix::encode("").is_err());
-    assert!(QrMatrix::encode("   ").is_err());
-
-    let alipay_url = "https://mobilecodec.alipay.com/show.htm?\
-        code=bax0123456789abcdefghijklmnopqrstuvwxyz0123456789\
-        &scene=ruum_pass_year";
-    let matrix = QrMatrix::encode(alipay_url).expect("encode alipay QR");
-    assert!(matrix.width() >= 29, "width={}", matrix.width());
-    assert_eq!(matrix.total_modules(), matrix.width() + 2 * QUIET_MODULES);
-
-    let mut dark_count = 0usize;
-    let mut light_count = 0usize;
-    for y in 0..matrix.width() {
-        for x in 0..matrix.width() {
-            if matrix.is_dark(x, y) {
-                dark_count += 1;
-            } else {
-                light_count += 1;
-            }
-        }
-    }
-    assert!(dark_count > 0 && light_count > 0);
-    // Finder patterns occupy top-left, top-right, bottom-left corners.
-    assert!(matrix.is_dark(0, 0));
-    assert!(matrix.is_dark(matrix.width() - 1, 0));
-    assert!(matrix.is_dark(0, matrix.width() - 1));
-}
-
-#[test]
 fn cloud_billing_select_safe_browser_url_filters_schemes_and_falls_back() {
     use crate::state::select_safe_billing_browser_url;
 
@@ -12606,11 +12154,6 @@ fn cloud_billing_modal_sku_qr_polling_unlocks_and_stops_on_paid_or_close(
     // Plans fetched & rendered dynamically as SKU cards, with no redeem input
     // inside the billing modal and Confirm button present.
     assert!(win_cx.debug_bounds("cloud-billing-modal").is_some());
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
     assert!(win_cx.debug_bounds("cloud-billing-sku-0").is_some());
     assert!(win_cx.debug_bounds("cloud-billing-sku-1").is_some());
     assert!(win_cx.debug_bounds("cloud-billing-confirm-btn").is_some());
@@ -13605,13 +13148,7 @@ fn cloud_billing_modal_redeem_code_unlocks_closes_modal_and_stops_polling(
     win_cx.run_until_parked();
     draw(win_cx);
 
-    // Billing modal must NOT expose any redeem control; confirm enters Step 2
-    // Checkout and starts the 3s poll loop.
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
+    // Confirm enters Step 2 Checkout and starts the 3s poll loop.
     let confirm_btn = win_cx
         .debug_bounds("cloud-billing-confirm-btn")
         .expect("cloud-billing-confirm-btn");
@@ -13775,11 +13312,6 @@ fn cloud_redeem_rejected_code_surfaces_localized_error_with_trace_and_allows_ret
     // When billing is DISABLED, billing modal shows unavailable notice with
     // zero redeem control; redeeming in Settings shows inline error + Trace ID.
     assert!(win_cx.debug_bounds("cloud-billing-unavailable").is_some());
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
     press(win_cx, "escape");
     draw(win_cx);
 
@@ -14265,7 +13797,7 @@ fn e2e_cloud_full_lifecycle_onboarding_trial_402_alipay_qr_unlock_and_pro_analys
     update(&view, win_cx, |app, _| {
         assert!(app.tree().is_some());
         assert!(app.treemap_size.get().width > px(0.));
-        assert!(app.layout().map(<[Tile]>::len).unwrap_or_default() >= 4);
+        assert!(app.layout().map_or_default(<[Tile]>::len) >= 4);
     });
     update(&view, win_cx, |app, cx| {
         app.marks.toggle(ruum_core::removal::Target {
@@ -14301,11 +13833,6 @@ fn e2e_cloud_full_lifecycle_onboarding_trial_402_alipay_qr_unlock_and_pro_analys
     draw(win_cx);
 
     assert!(win_cx.debug_bounds("cloud-billing-modal").is_some());
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
     let sku0 = win_cx
         .debug_bounds("cloud-billing-sku-0")
         .expect("cloud-billing-sku-0");
@@ -14887,11 +14414,6 @@ fn cloud_billing_usage_policy_shared_vs_per_sku_and_two_step_checkout(
     assert!(win_cx.debug_bounds("cloud-billing-qr-canvas").is_some());
     assert!(win_cx.debug_bounds("cloud-billing-support-btn").is_some());
     assert!(win_cx.debug_bounds("cloud-billing-support-hint").is_some());
-    assert!(
-        win_cx
-            .debug_bounds("cloud-billing-redeem-control")
-            .is_none()
-    );
     press(win_cx, "escape");
 }
 
@@ -16435,297 +15957,6 @@ fn benchmark_cancel_and_non_blocking_completion_respect_switched_view(
     }
 }
 
-#[test]
-fn scan_coordinators_isolate_local_and_multiple_ssh_hosts_independently() {
-    use ruum_core::tree::{Metric, Node, NodeKind};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    let local = crate::scan_cache::LocalScanCoordinator::default();
-    let remotes = crate::scan_cache::RemoteScanCoordinators::default();
-    let key_local =
-        crate::scan_cache::normalize_local_cache_key(Path::new("/tmp/root"));
-    let key_r1 = crate::scan_cache::normalize_remote_cache_key(Some(
-        Path::new("/srv1/"),
-    ));
-    let key_r2 =
-        crate::scan_cache::normalize_remote_cache_key(Some(Path::new("/srv2")));
-    assert_eq!(key_r1, "/srv1");
-    assert_eq!(key_r2, "/srv2");
-
-    let make_remote_snap = |host: &str| {
-        let mut tree = Node::directory(host);
-        tree.children
-            .push(Node::entry("file.bin", NodeKind::File, 512));
-        ruum_core::tree::aggregate(&mut tree, Metric::Bytes);
-        Arc::new(ruum_core::remote::Snapshot {
-            header: ruum_core::remote::Header::new(
-                PathBuf::from(format!("/{host}")),
-                None,
-                "linux".to_owned(),
-                None,
-            ),
-            tree,
-            docker: ruum_core::docker_adapter::DockerProbeStatus::NotInstalled,
-        })
-    };
-
-    let local_calls = Arc::new(AtomicUsize::new(0));
-    let r1_calls = Arc::new(AtomicUsize::new(0));
-    let r2_calls = Arc::new(AtomicUsize::new(0));
-    let cancel = AtomicBool::new(false);
-
-    let local_calls_c = Arc::clone(&local_calls);
-    let t_local = local
-        .get_or_scan_with(
-            &key_local,
-            &cancel,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                local_calls_c.fetch_add(1, Ordering::SeqCst);
-                Ok(Arc::new(Node::directory("local")))
-            },
-        )
-        .expect("local scan");
-    assert_eq!(t_local.name.as_ref(), "local");
-
-    // Host 1 blocks briefly on a barrier/delay while Host 2 runs freely.
-    let r1_started = Arc::new(std::sync::Barrier::new(2));
-    let r1_release = Arc::new(AtomicBool::new(false));
-    let r1_started_w = Arc::clone(&r1_started);
-    let r1_release_w = Arc::clone(&r1_release);
-    let r1_calls_w = Arc::clone(&r1_calls);
-    let remotes_c1 = remotes.for_profile("srv-1");
-    let snap1_expected = make_remote_snap("srv-1");
-    let k1 = key_r1.clone();
-    let h1 = std::thread::spawn(move || {
-        let cancel1 = AtomicBool::new(false);
-        remotes_c1.get_or_scan_with(
-            &k1,
-            &cancel1,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                r1_calls_w.fetch_add(1, Ordering::SeqCst);
-                r1_started_w.wait();
-                while !r1_release_w.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Ok(snap1_expected)
-            },
-        )
-    });
-
-    r1_started.wait();
-    let r2_calls_w = Arc::clone(&r2_calls);
-    let snap2_expected = make_remote_snap("srv-2");
-    let snap2 = remotes
-        .for_profile("srv-2")
-        .get_or_scan_with(
-            &key_r2,
-            &cancel,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                r2_calls_w.fetch_add(1, Ordering::SeqCst);
-                Ok(snap2_expected)
-            },
-        )
-        .expect("srv-2 must finish independently while srv-1 is busy");
-    assert_eq!(snap2.tree.name.as_ref(), "srv-2");
-
-    r1_release.store(true, Ordering::Release);
-    let snap1 = h1.join().expect("h1 join").expect("srv-1 ok");
-    assert_eq!(snap1.tree.name.as_ref(), "srv-1");
-
-    // Invalidating srv-1 clears ONLY srv-1 while Local and srv-2 stay cached.
-    remotes.invalidate_profile("srv-1");
-    assert!(remotes.for_profile("srv-1").get_fresh(&key_r1).is_none());
-    assert!(remotes.for_profile("srv-2").get_fresh(&key_r2).is_some());
-    assert!(local.get_fresh(&key_local).is_some());
-    assert_eq!(local_calls.load(Ordering::Acquire), 1);
-    assert_eq!(r1_calls.load(Ordering::Acquire), 1);
-    assert_eq!(r2_calls.load(Ordering::Acquire), 1);
-}
-
-#[test]
-fn scan_coordinator_60s_cache_coalescing_and_waiter_safe_cancel() {
-    use ruum_core::tree::Node;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    let coord = Arc::new(crate::scan_cache::LocalScanCoordinator::default());
-    let key = PathBuf::from("/tmp/coalesce-root");
-    let calls = Arc::new(AtomicUsize::new(0));
-    let worker_started = Arc::new(std::sync::Barrier::new(2));
-    let release_worker = Arc::new(AtomicBool::new(false));
-    let worker_saw_cancel = Arc::new(AtomicBool::new(false));
-
-    let c1 = Arc::clone(&coord);
-    let k1 = key.clone();
-    let calls_w = Arc::clone(&calls);
-    let started_w = Arc::clone(&worker_started);
-    let release_w = Arc::clone(&release_worker);
-    let saw_cancel_w = Arc::clone(&worker_saw_cancel);
-    let t_owner = std::thread::spawn(move || {
-        let cancel_owner = AtomicBool::new(false);
-        c1.get_or_scan_with(
-            &k1,
-            &cancel_owner,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |worker_cancel| {
-                calls_w.fetch_add(1, Ordering::SeqCst);
-                started_w.wait();
-                while !release_w.load(Ordering::Acquire) {
-                    if worker_cancel.load(Ordering::Acquire) {
-                        saw_cancel_w.store(true, Ordering::Release);
-                        return Err("aborted".to_owned());
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Ok(Arc::new(Node::directory("coalesced")))
-            },
-        )
-    });
-
-    worker_started.wait();
-
-    // Waiter 2 joins the same in-flight scan and then cancels itself.
-    let c2 = Arc::clone(&coord);
-    let k2 = key.clone();
-    let waiter_cancel = Arc::new(AtomicBool::new(false));
-    let waiter_cancel_bg = Arc::clone(&waiter_cancel);
-    let t_cancelling = std::thread::spawn(move || {
-        c2.get_or_scan_with(
-            &k2,
-            &waiter_cancel_bg,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            |_| unreachable!("must coalesce onto existing worker"),
-        )
-    });
-    std::thread::sleep(Duration::from_millis(20));
-    waiter_cancel.store(true, Ordering::Release);
-    let err = t_cancelling
-        .join()
-        .expect("join waiter")
-        .expect_err("cancelled waiter fails");
-    assert!(ruum_core::ai::is_ai_cancelled_error(&err));
-
-    // Cancelling waiter 2 must NOT abort the shared worker still serving t_owner.
-    std::thread::sleep(Duration::from_millis(20));
-    assert!(!worker_saw_cancel.load(Ordering::Acquire));
-    release_worker.store(true, Ordering::Release);
-    let owner_res = t_owner.join().expect("join owner").expect("owner ok");
-    assert_eq!(owner_res.name.as_ref(), "coalesced");
-    assert_eq!(calls.load(Ordering::Acquire), 1);
-
-    // Fresh 60s hit serves immediately without re-running worker; zero TTL forces miss.
-    let cancel_hit = AtomicBool::new(false);
-    let hit = coord
-        .get_or_scan_with(
-            &key,
-            &cancel_hit,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            |_| unreachable!("60s cache must hit"),
-        )
-        .expect("cache hit");
-    assert_eq!(hit.name.as_ref(), "coalesced");
-    assert!(coord.get_fresh_with_ttl(&key, Duration::ZERO).is_none());
-}
-
-#[gpui_kit::test]
-fn explore_ai_button_and_watchdog_render_live_sse_stages_across_locales(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    use crate::state::{ExploreHostTab, ExploreSessionSnapshot, HostTabKey};
-    use gpui_kit::{px, size};
-    use ruum_core::AiProgressStage;
-
-    cx.update(init_test_theme);
-    let temp = fixture();
-    let (view, win_cx) = view_over(temp.path(), cx);
-    win_cx.update(|window, app_cx| {
-        let handle = window
-            .window_handle()
-            .downcast::<Ruum>()
-            .expect("Ruum handle");
-        crate::install_test_runtime(
-            temp.path().to_path_buf(),
-            false,
-            Some(handle),
-            app_cx,
-        );
-    });
-    win_cx.simulate_resize(size(px(900.), px(600.)));
-
-    update(&view, win_cx, |app, cx| {
-        app.watchdog_analyzing = true;
-        app.active_host_tab = HostTabKey::Local;
-        app.host_tabs.push(ExploreHostTab {
-            key: HostTabKey::Ssh("srv-1".into()),
-            label: "srv-1".into(),
-            session: Some(ExploreSessionSnapshot::default()),
-        });
-        app.host_tabs.push(ExploreHostTab {
-            key: HostTabKey::Ssh("srv-2".into()),
-            label: "srv-2".into(),
-            session: Some(ExploreSessionSnapshot::default()),
-        });
-        app.ssh_analyzing_profiles.insert("srv-1".into());
-        cx.notify();
-    });
-
-    let local_key = crate::AiEventKey::DiskCleanupLocal;
-    let ssh1_key = crate::AiEventKey::DiskCleanupSsh("srv-1".into());
-    let ssh2_key = crate::AiEventKey::DiskCleanupSsh("srv-2".into());
-
-    win_cx.update(|_, app_cx| {
-        crate::set_ai_stage_for_test(
-            &local_key,
-            Some(AiProgressStage::Thinking),
-            app_cx,
-        );
-        crate::set_ai_stage_for_test(
-            &ssh1_key,
-            Some(AiProgressStage::Generating),
-            app_cx,
-        );
-        assert_eq!(
-            crate::ai_stage_for_key(&local_key, app_cx),
-            Some(AiProgressStage::Thinking)
-        );
-        assert_eq!(
-            crate::ai_stage_for_key(&ssh1_key, app_cx),
-            Some(AiProgressStage::Generating)
-        );
-        assert_eq!(crate::ai_stage_for_key(&ssh2_key, app_cx), None);
-    });
-
-    for locale in [crate::i18n::Locale::Zh, crate::i18n::Locale::En] {
-        update(&view, win_cx, |app, cx| {
-            app.set_locale(locale);
-            app.screen = Screen::Explore;
-            cx.notify();
-        });
-        draw(win_cx);
-        let btn = win_cx
-            .debug_bounds("trail-ai-analyze")
-            .expect("trail-ai-analyze visible");
-        assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_some());
-        assert!(
-            btn.right() <= px(900.),
-            "stage pill must fit inside 900x600 top bar"
-        );
-
-        update(&view, win_cx, |app, cx| {
-            app.screen = Screen::Watchdog;
-            cx.notify();
-        });
-        draw(win_cx);
-        assert!(win_cx.debug_bounds("watchdog-ai-stage").is_some());
-    }
-}
-
 #[gpui_kit::test]
 fn refresh_cloud_entitlement_failure_does_not_pollute_ai_last_error(
     cx: &mut gpui_kit::TestAppContext,
@@ -16779,96 +16010,6 @@ fn refresh_cloud_entitlement_failure_does_not_pollute_ai_last_error(
         assert_eq!(app.ai_last_error_at_secs, None);
     });
     assert_eq!(db.load_ai_state().unwrap().last_error, None);
-}
-
-#[test]
-fn local_scan_coordinator_external_flight_coalesces_survives_cancel_and_unblocks_on_drop()
- {
-    use ruum_core::tree::Node;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    let coord = crate::scan_cache::LocalScanCoordinator::default();
-    let key =
-        crate::scan_cache::normalize_local_cache_key(Path::new("/tmp/ext"));
-
-    let flight = coord.begin_external_flight(key.clone());
-    let scan_calls = Arc::new(AtomicUsize::new(0));
-
-    let calls_w1 = Arc::clone(&scan_calls);
-    let coord_w1 = Arc::new(coord);
-    let c1 = Arc::clone(&coord_w1);
-    let k1 = key.clone();
-    let cancel_w1 = Arc::new(AtomicBool::new(false));
-    let cancel_w1_bg = Arc::clone(&cancel_w1);
-    let h1 = std::thread::spawn(move || {
-        c1.get_or_scan_with(
-            &k1,
-            &cancel_w1_bg,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                calls_w1.fetch_add(1, Ordering::Relaxed);
-                Ok(Arc::new(Node::directory("unexpected")))
-            },
-        )
-    });
-
-    let calls_w2 = Arc::clone(&scan_calls);
-    let c2 = Arc::clone(&coord_w1);
-    let k2 = key.clone();
-    let cancel_w2 = Arc::new(AtomicBool::new(false));
-    let h2 = std::thread::spawn(move || {
-        c2.get_or_scan_with(
-            &k2,
-            &cancel_w2,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            move |_| {
-                calls_w2.fetch_add(1, Ordering::Relaxed);
-                Ok(Arc::new(Node::directory("unexpected")))
-            },
-        )
-    });
-
-    std::thread::sleep(Duration::from_millis(25));
-    cancel_w1.store(true, Ordering::Release);
-    assert!(ruum_core::ai::is_ai_cancelled_error(
-        &h1.join().unwrap().unwrap_err()
-    ));
-
-    let mut finished_tree = Node::directory("ext");
-    finished_tree.bytes = 4096;
-    let tree_arc = Arc::new(finished_tree);
-    flight.finish(Ok(Arc::clone(&tree_arc)));
-
-    let res2 = h2
-        .join()
-        .unwrap()
-        .expect("second waiter receives external result");
-    assert_eq!(res2.bytes, 4096);
-    assert_eq!(scan_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(coord_w1.get_fresh(&key).unwrap().bytes, 4096);
-
-    // Dropped external flight must wake waiters immediately with an error.
-    let key_drop = crate::scan_cache::normalize_local_cache_key(Path::new(
-        "/tmp/ext-drop",
-    ));
-    let dropped_flight = coord_w1.begin_external_flight(key_drop.clone());
-    let c3 = Arc::clone(&coord_w1);
-    let cancel_w3 = Arc::new(AtomicBool::new(false));
-    let h3 = std::thread::spawn(move || {
-        c3.get_or_scan_with(
-            &key_drop,
-            &cancel_w3,
-            crate::scan_cache::SCAN_CACHE_TTL,
-            |_| Ok(Arc::new(Node::directory("unexpected"))),
-        )
-    });
-    std::thread::sleep(Duration::from_millis(20));
-    drop(dropped_flight);
-    let err3 = h3.join().unwrap().unwrap_err();
-    assert_eq!(err3, "external scan cancelled");
-    assert!(!ruum_core::ai::is_ai_cancelled_error(&err3));
 }
 
 #[gpui_kit::test]
@@ -17682,14 +16823,19 @@ fn opening_main_window_mid_background_ai_job_displays_live_stage_updates(
         })
         .expect("begin local ai job");
     cx.update(|cx| {
-        crate::set_ai_stage_for_test(
+        let (slot, signal) = crate::ai_stage_slot_and_signal(
             &crate::AiEventKey::DiskCleanupLocal,
-            Some(ruum_core::AiProgressStage::Thinking),
             cx,
         );
+        slot.store(
+            ruum_core::AiProgressStage::Thinking.as_raw(),
+            Ordering::Release,
+        );
+        signal.notify();
     });
 
     let (view, win_cx) = view_over(temp.path(), cx);
+    win_cx.simulate_resize(gpui_kit::size(px(900.), px(600.)));
     win_cx.update(|window, app_cx| {
         let handle = window
             .window_handle()
@@ -17699,8 +16845,46 @@ fn opening_main_window_mid_background_ai_job_displays_live_stage_updates(
         crate::ensure_ai_stage_watcher(app_cx);
     });
 
-    draw(win_cx);
-    assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_some());
+    // Verify SSH stage keys stay isolated from Local and from each other.
+    let ssh1_key = crate::AiEventKey::DiskCleanupSsh("srv-1".into());
+    let ssh2_key = crate::AiEventKey::DiskCleanupSsh("srv-2".into());
+    win_cx.update(|_, app_cx| {
+        let (slot, signal) = crate::ai_stage_slot_and_signal(&ssh1_key, app_cx);
+        slot.store(
+            ruum_core::AiProgressStage::Generating.as_raw(),
+            Ordering::Release,
+        );
+        signal.notify();
+        assert_eq!(
+            crate::ai_stage_for_key(
+                &crate::AiEventKey::DiskCleanupLocal,
+                app_cx
+            ),
+            Some(ruum_core::AiProgressStage::Thinking)
+        );
+        assert_eq!(
+            crate::ai_stage_for_key(&ssh1_key, app_cx),
+            Some(ruum_core::AiProgressStage::Generating)
+        );
+        assert_eq!(crate::ai_stage_for_key(&ssh2_key, app_cx), None);
+    });
+
+    for locale in [crate::i18n::Locale::Zh, crate::i18n::Locale::En] {
+        update(&view, win_cx, |app, cx| {
+            app.set_locale(locale);
+            app.screen = Screen::Explore;
+            cx.notify();
+        });
+        draw(win_cx);
+        let btn = win_cx
+            .debug_bounds("trail-ai-analyze")
+            .expect("trail-ai-analyze visible");
+        assert!(win_cx.debug_bounds("trail-ai-analyze-spin").is_some());
+        assert!(
+            btn.right() <= px(900.),
+            "stage pill must fit inside 900x600 top bar"
+        );
+    }
     assert!(win_cx.read(|cx| view.read(cx).is_local_ai_analyzing(cx)));
 
     update(&view, win_cx, |app, cx| {

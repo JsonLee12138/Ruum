@@ -2,6 +2,17 @@
 
 All notable changes to Ruum are documented in this file.
 
+## [0.2.11] - 2026-12-28
+
+### Features
+
+- Add one-click **Empty Trash** across macOS, Linux, and Windows at the end of the local Explore navigation bar and on the post-cleanup summary screen after Trash-mode removals, with a confirmation dialog, background execution, live free-space refresh, and localized copy (`En` / `Zh` / `Ja` / `Ko`).
+- Replace automatic background rescanning on the cleanup completion screen with an explicit **Return and Rescan (`Enter`)** action that triggers a fresh scan upon returning to Explore (including via the sidebar), and remove the redundant top-bar rescan icon button.
+
+### Fixes
+
+- Fix stale scan-cache and concurrency issues after file cleanups: immediately invalidate cached snapshots even when cleanup targets partially or fully fail, prevent older in-flight scans from overwriting post-cleanup state, avoid reusing stale trees when switching display metrics or widening roots, and accurately prune nested marks on symlinked paths (such as macOS `/var`).
+
 ## [0.2.11-beta.1] - 2026-12-19
 
 ### Improvements

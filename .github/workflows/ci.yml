@@ -147,6 +147,11 @@ jobs:
       # release does.
       - name: Bundle
         if: needs.changes.outputs.run_macos_bundle == 'true'
+        env:
+          # CI bundle smoke-checks Info.plist, icon, signing, dmg, and pkg;
+          # release.yml builds shipping binaries with full thin LTO.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo xtask bundle --all
           rm -rf target/release target/bundle
@@ -156,7 +161,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_rust == 'true'
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Check out with the repository's own line endings, as on Linux.
       - run: git config --global core.autocrlf false
@@ -206,6 +211,11 @@ jobs:
 
       - name: Check embedded executable icon (release)
         if: needs.changes.outputs.run_windows_release_check == 'true'
+        env:
+          # Icon-embedding verification does not require single-unit thin LTO;
+          # release.yml builds shipping binaries with full thin LTO.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"

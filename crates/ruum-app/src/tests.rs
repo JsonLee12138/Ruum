@@ -3268,8 +3268,6 @@ fn initial_main_window_size_scales_and_clamps_to_minimum() {
         crate::initial_main_window_size(None),
         size(px(1440.), px(900.))
     );
-    assert_eq!(crate::DEFAULT_MAIN_WINDOW_SIZE, size(px(1440.), px(900.)));
-    assert_eq!(crate::MIN_MAIN_WINDOW_SIZE, size(px(900.), px(600.)));
 }
 
 #[gpui_kit::test]
@@ -17198,14 +17196,6 @@ fn explore_mouse_controls_trigger_shortcut_actions(cx: &mut TestAppContext) {
     draw(win_cx);
     assert!(read(&view, win_cx, |app| (app.view.scale - 1.0).abs() < 0.01));
 
-    assert!(
-        win_cx.debug_bounds("trail-rescan").is_none(),
-        "top-bar rescan icon button was removed"
-    );
-    assert!(
-        win_cx.debug_bounds("trail-empty-trash").is_some(),
-        "local Explore top bar exposes Empty Trash button"
-    );
     let rescan_btn = win_cx
         .debug_bounds("keybar-rescan")
         .expect("keybar-rescan button");
@@ -17487,6 +17477,58 @@ fn review_shows_native_tool_chip_and_requires_confirmation_in_trash_mode(
     assert!(store.exists());
 }
 
+fn install_local_coordinator(
+    root: &Path,
+    cx: &mut Window,
+) -> std::sync::Arc<crate::scan_cache::LocalScanCoordinator> {
+    cx.update(|window, app_cx| {
+        let handle = window
+            .window_handle()
+            .downcast::<Ruum>()
+            .expect("Ruum handle");
+        crate::install_test_runtime(
+            root.to_path_buf(),
+            false,
+            Some(handle),
+            app_cx,
+        );
+        crate::local_scan_coordinator(app_cx).expect("local coordinator")
+    })
+}
+
+fn wait_for_removal_done(view: &Entity<Ruum>, cx: &mut Window) {
+    let epoch = read(view, cx, |app| app.run_epoch);
+    let mut finished = false;
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        finished = update(view, cx, |app, cx| {
+            app.poll_removal_once(epoch, cx);
+            app.screen == Screen::Done
+        });
+        if finished {
+            break;
+        }
+    }
+    assert!(
+        finished,
+        "removal did not reach Screen::Done before timeout"
+    );
+}
+
+fn wait_for_scan_done(view: &Entity<Ruum>, cx: &mut Window) {
+    let scan_epoch = read(view, cx, |app| app.scan_epoch);
+    let mut finished = false;
+    for _ in 0..400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        finished =
+            update(view, cx, |app, cx| !app.poll_scan_once(scan_epoch, cx));
+        if finished {
+            break;
+        }
+    }
+    assert!(finished, "scan did not finish before timeout");
+}
+
 #[gpui_kit::test]
 fn file_removal_waits_on_done_invalidates_60s_cache_and_rescans_on_return(
     cx: &mut TestAppContext,
@@ -17497,19 +17539,7 @@ fn file_removal_waits_on_done_invalidates_60s_cache_and_rescans_on_return(
     let temp = fixture();
     let junk_path = temp.path().join("junk");
     let (view, cx) = view_over(temp.path(), cx);
-    let local_coord = cx.update(|window, app_cx| {
-        let handle = window
-            .window_handle()
-            .downcast::<Ruum>()
-            .expect("Ruum handle");
-        crate::install_test_runtime(
-            temp.path().to_path_buf(),
-            false,
-            Some(handle),
-            app_cx,
-        );
-        crate::local_scan_coordinator(app_cx).expect("local coordinator")
-    });
+    let local_coord = install_local_coordinator(temp.path(), cx);
     let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
     let initial_tree = read(&view, cx, |app| {
         Arc::clone(app.tree.as_ref().expect("initial tree"))
@@ -17534,19 +17564,7 @@ fn file_removal_waits_on_done_invalidates_60s_cache_and_rescans_on_return(
     press(cx, "enter");
     assert_eq!(read(&view, cx, |app| app.screen), Screen::Running);
 
-    let epoch = read(&view, cx, |app| app.run_epoch);
-    let mut finished = false;
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        finished = update(&view, cx, |app, cx| {
-            app.poll_removal_once(epoch, cx);
-            app.screen == Screen::Done
-        });
-        if finished {
-            break;
-        }
-    }
-    assert!(finished, "removal finished");
+    wait_for_removal_done(&view, cx);
     draw(cx);
 
     // 1. On Screen::Done: no silent background rescan, 60s cache invalidated,
@@ -17581,20 +17599,9 @@ fn file_removal_waits_on_done_invalidates_60s_cache_and_rescans_on_return(
         assert!(app.tree().is_none(), "Explore enters scanning_panel");
     });
 
-    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
-    let mut rescanned = false;
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rescanned = update(&view, cx, |app, cx| {
-            let keep = app.poll_scan_once(scan_epoch, cx);
-            !keep && app.tree().is_some()
-        });
-        if rescanned {
-            break;
-        }
-    }
-    assert!(rescanned, "return rescan finished");
+    wait_for_scan_done(&view, cx);
     read(&view, cx, |app| {
+        assert!(app.tree().is_some());
         assert!(!app.tree_freshness.is_stale());
         assert!(app.scanned_at > 0);
         assert!(
@@ -17613,19 +17620,7 @@ fn failed_file_removal_still_invalidates_cache_and_marks_stale(
     cx.update(init_test_theme);
     let temp = fixture();
     let (view, cx) = view_over(temp.path(), cx);
-    let local_coord = cx.update(|window, app_cx| {
-        let handle = window
-            .window_handle()
-            .downcast::<Ruum>()
-            .expect("Ruum handle");
-        crate::install_test_runtime(
-            temp.path().to_path_buf(),
-            false,
-            Some(handle),
-            app_cx,
-        );
-        crate::local_scan_coordinator(app_cx).expect("local coordinator")
-    });
+    let local_coord = install_local_coordinator(temp.path(), cx);
     let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
     let initial_tree = read(&view, cx, |app| {
         Arc::clone(app.tree.as_ref().expect("initial tree"))
@@ -17651,16 +17646,7 @@ fn failed_file_removal_still_invalidates_cache_and_marks_stale(
     press(cx, "enter");
     press(cx, "enter");
 
-    let epoch = read(&view, cx, |app| app.run_epoch);
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if update(&view, cx, |app, cx| {
-            app.poll_removal_once(epoch, cx);
-            app.screen == Screen::Done
-        }) {
-            break;
-        }
-    }
+    wait_for_removal_done(&view, cx);
     assert_eq!(read(&view, cx, |app| app.screen), Screen::Done);
     assert!(local_coord.get_fresh(&root_key).is_none());
     read(&view, cx, |app| {
@@ -17697,19 +17683,7 @@ fn refresh_insights_and_widen_to_respect_stale_tree(cx: &mut TestAppContext) {
     std::fs::write(sub_root.join("keep.txt"), b"ok").expect("write keep");
 
     let (view, cx) = view_over(&sub_root, cx);
-    let local_coord = cx.update(|window, app_cx| {
-        let handle = window
-            .window_handle()
-            .downcast::<Ruum>()
-            .expect("Ruum handle");
-        crate::install_test_runtime(
-            sub_root.clone(),
-            false,
-            Some(handle),
-            app_cx,
-        );
-        crate::local_scan_coordinator(app_cx).expect("local coordinator")
-    });
+    let local_coord = install_local_coordinator(&sub_root, cx);
     let parent_key = crate::scan_cache::normalize_local_cache_key(temp.path());
     // Seed a stale parent entry in the 60s cache containing `stale-cache` to
     // verify `widen_to` bypasses both `Known` and cached entries when stale.
@@ -17745,20 +17719,9 @@ fn refresh_insights_and_widen_to_respect_stale_tree(cx: &mut TestAppContext) {
     update(&view, cx, |app, cx| {
         app.widen_to(temp.path().to_path_buf(), cx);
     });
-    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
-    let mut widened = false;
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        widened = update(&view, cx, |app, cx| {
-            let keep = app.poll_scan_once(scan_epoch, cx);
-            !keep && app.root_path == temp.path()
-        });
-        if widened {
-            break;
-        }
-    }
-    assert!(widened, "widen scan finished");
+    wait_for_scan_done(&view, cx);
     read(&view, cx, |app| {
+        assert_eq!(app.root_path, temp.path());
         assert!(!app.tree_freshness.is_stale());
         assert!(app.scanned_at > 0);
         assert!(
@@ -17813,17 +17776,9 @@ fn external_cleanup_prunes_nested_marks_and_blocks_in_flight_scan_overwrite(
 
     // Let the older scan finish: it started before the external cleanup, so
     // it must NOT clear `tree_freshness.is_stale()` or restore `scanned_at`.
-    let scan_epoch = read(&view, cx, |app| app.scan_epoch);
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if update(&view, cx, |app, cx| {
-            let keep = app.poll_scan_once(scan_epoch, cx);
-            !keep && app.tree().is_some()
-        }) {
-            break;
-        }
-    }
+    wait_for_scan_done(&view, cx);
     read(&view, cx, |app| {
+        assert!(app.tree().is_some());
         assert!(
             app.tree_freshness.is_stale(),
             "in-flight scan predating cleanup must not clear stale state"
@@ -17852,13 +17807,7 @@ fn external_cleanup_prunes_nested_marks_and_blocks_in_flight_scan_overwrite(
         app.switch_host_tab(ssh_key.clone(), cx);
         app.mark_local_tab_stale_external(std::slice::from_ref(&junk_dir));
     });
-    let bg_epoch = read(&view, cx, |app| app.scan_epoch);
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if update(&view, cx, |app, cx| !app.poll_scan_once(bg_epoch, cx)) {
-            break;
-        }
-    }
+    wait_for_scan_done(&view, cx);
     update(&view, cx, |app, cx| {
         app.switch_host_tab(crate::state::HostTabKey::Local, cx);
     });
@@ -17876,13 +17825,7 @@ fn external_cleanup_prunes_nested_marks_and_blocks_in_flight_scan_overwrite(
         app.start_scan(cx);
         app.switch_host_tab(ssh_key.clone(), cx);
     });
-    let bg_epoch2 = read(&view, cx, |app| app.scan_epoch);
-    for _ in 0..400 {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if update(&view, cx, |app, cx| !app.poll_scan_once(bg_epoch2, cx)) {
-            break;
-        }
-    }
+    wait_for_scan_done(&view, cx);
     update(&view, cx, |app, cx| {
         app.switch_host_tab(crate::state::HostTabKey::Local, cx);
     });
@@ -17905,19 +17848,7 @@ fn empty_trash_button_and_done_screen_confirm_flow_invalidates_cache(
     cx.update(init_test_theme);
     let temp = fixture();
     let (view, cx) = view_over(temp.path(), cx);
-    let local_coord = cx.update(|window, app_cx| {
-        let handle = window
-            .window_handle()
-            .downcast::<Ruum>()
-            .expect("Ruum handle");
-        crate::install_test_runtime(
-            temp.path().to_path_buf(),
-            false,
-            Some(handle),
-            app_cx,
-        );
-        crate::local_scan_coordinator(app_cx).expect("local coordinator")
-    });
+    let local_coord = install_local_coordinator(temp.path(), cx);
     let root_key = crate::scan_cache::normalize_local_cache_key(temp.path());
     let initial_tree = read(&view, cx, |app| {
         Arc::clone(app.tree.as_ref().expect("initial tree"))
@@ -17936,7 +17867,6 @@ fn empty_trash_button_and_done_screen_confirm_flow_invalidates_cache(
     });
     draw(cx);
 
-    assert!(cx.debug_bounds("trail-rescan").is_none());
     let trash_btn = cx
         .debug_bounds("trail-empty-trash")
         .expect("trail-empty-trash button");

@@ -199,7 +199,14 @@ assert_is_empty = "allow"
 
 [profile.dev]
 debug = "line-tables-only"
+opt-level = 0
+
+# Optimize third-party crates once (cached by rust-cache) and drop their debug
+# info so GPUI tests stay responsive while workspace crates compile rapidly
+# and Windows MSVC PDB linking / cache sizes shrink substantially.
+[profile.dev.package."*"]
 opt-level = 1
+debug = 0
 
 [profile.release]
 lto = "thin"

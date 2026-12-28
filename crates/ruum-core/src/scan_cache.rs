@@ -1031,7 +1031,29 @@ impl LocalScanCoordinator {
 /// symlinks (such as macOS `/var` -> `/private/var`) and avoiding Windows
 /// `\\?\` extended prefixes via [`dunce::canonicalize`].
 pub fn normalize_local_cache_key(root: &Path) -> PathBuf {
-    normalize(&dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+    let normalized = normalize(root);
+    if let Ok(canonical) = dunce::canonicalize(&normalized) {
+        return normalize(&canonical);
+    }
+    // When the target path does not exist (e.g. already deleted during
+    // external cleanup), canonicalize the nearest existing ancestor so
+    // symlinked prefixes like macOS `/var` -> `/private/var` still match.
+    let mut missing = Vec::new();
+    let mut cursor = normalized.as_path();
+    while let Some(name) = cursor.file_name() {
+        missing.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        cursor = parent;
+        if let Ok(mut canonical) = dunce::canonicalize(cursor) {
+            for segment in missing.into_iter().rev() {
+                canonical.push(segment);
+            }
+            return normalize(&canonical);
+        }
+    }
+    normalized
 }
 
 /// Normalize a remote SSH root path into a stable cache key per profile.
@@ -1578,5 +1600,20 @@ mod tests {
         let err3 = h3.join().unwrap().unwrap_err();
         assert_eq!(err3, EXTERNAL_SCAN_CANCELLED);
         assert!(!crate::ai::is_ai_cancelled_error(&err3));
+    }
+
+    #[test]
+    fn normalize_local_cache_key_canonicalizes_missing_path_ancestor() {
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let root_key = normalize_local_cache_key(temp.path());
+        let missing = temp.path().join("missing/nested/file.bin");
+        let missing_key = normalize_local_cache_key(&missing);
+        assert!(
+            missing_key.starts_with(&root_key),
+            "expected {} to start with {}",
+            missing_key.display(),
+            root_key.display()
+        );
+        assert!(missing_key.ends_with(Path::new("missing/nested/file.bin")));
     }
 }

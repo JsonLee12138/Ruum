@@ -1845,9 +1845,6 @@ fn top_bar(
         // Where you are is navigation, and it belongs to the whole window.
         .child(trail(app, theme, cx))
         .child(switch_root_button(app, cx))
-        .when(app.remote.is_none(), |bar| {
-            bar.child(empty_trash_button(app, cx))
-        })
         .child(explore_ai_button(app, cx))
         .when(
             app.remote.is_some()
@@ -1857,7 +1854,10 @@ fn top_bar(
                 ),
             |bar| bar.child(remote_docker_button(app, cx)),
         )
-        .child(inline_filter(app, theme, window, cx));
+        .child(inline_filter(app, theme, window, cx))
+        .when(app.remote.is_none(), |bar| {
+            bar.child(empty_trash_button(app, cx))
+        });
 
     div()
         .flex()

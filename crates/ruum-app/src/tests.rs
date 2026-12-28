@@ -17940,6 +17940,17 @@ fn empty_trash_button_and_done_screen_confirm_flow_invalidates_cache(
     let trash_btn = cx
         .debug_bounds("trail-empty-trash")
         .expect("trail-empty-trash button");
+    let ai_btn = cx
+        .debug_bounds("trail-ai-analyze")
+        .expect("trail-ai-analyze button");
+    let filter_btn = cx
+        .debug_bounds("trail-filter")
+        .expect("trail-filter button");
+    assert!(
+        trash_btn.origin.x > ai_btn.origin.x
+            && trash_btn.origin.x > filter_btn.origin.x,
+        "Empty Trash button must sit at the end of nav after AI and filter"
+    );
     cx.simulate_click(trash_btn.center(), gpui_kit::Modifiers::none());
     draw(cx);
     assert!(read(&view, cx, |app| app.empty_trash_confirm_open));
